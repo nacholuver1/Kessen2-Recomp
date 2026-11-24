@@ -1,0 +1,130 @@
+// Kessen II PC: entry point. Loads the player's boot ELF, points the runtime at their disc image
+// and runs the recompiled game.
+//
+//   kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N]
+//
+// --seconds N stops the run after N seconds of wall time (for unattended test runs).
+#include "ps2_runtime.h"
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <thread>
+
+namespace
+{
+    struct Options
+    {
+        std::filesystem::path iso = "game/Kessen II (USA).iso";
+        std::filesystem::path elf = "game/disc/SLUS_202.75";
+        int seconds = 0;
+    };
+
+    bool parseArgs(int argc, char *argv[], Options &opt)
+    {
+        for (int i = 1; i < argc; ++i)
+        {
+            const std::string a = argv[i];
+            auto next = [&]() -> const char * { return (i + 1 < argc) ? argv[++i] : nullptr; };
+            if (a == "--iso" || a == "--elf" || a == "--seconds")
+            {
+                const char *v = next();
+                if (!v)
+                {
+                    std::cerr << "[kessen2] missing value for " << a << "\n";
+                    return false;
+                }
+                if (a == "--iso")
+                    opt.iso = v;
+                else if (a == "--elf")
+                    opt.elf = v;
+                else
+                    opt.seconds = std::atoi(v);
+            }
+            else
+            {
+                std::cerr << "[kessen2] unknown argument " << a
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N]\n";
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+int main(int argc, char *argv[])
+{
+    Options opt;
+    if (!parseArgs(argc, argv, opt))
+    {
+        return 2;
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(opt.iso, ec) || !std::filesystem::is_regular_file(opt.elf, ec))
+    {
+        std::cerr << "[kessen2] need the disc image (" << opt.iso.string() << ") and the boot ELF ("
+                  << opt.elf.string() << ")\n";
+        return 2;
+    }
+
+    try
+    {
+        PS2Runtime runtime;
+        if (!runtime.initialize("Kessen II PC"))
+        {
+            std::cerr << "[kessen2] runtime initialisation failed\n";
+            return 1;
+        }
+        if (!runtime.loadELF(std::filesystem::absolute(opt.elf).string()))
+        {
+            std::cerr << "[kessen2] could not load " << opt.elf.string() << "\n";
+            return 1;
+        }
+        // loadELF sets the IO roots from the ELF's folder; add the disc image so CD reads and
+        // file lookups use the real disc (see the ISO 9660 lookup in our PS2Recomp fork).
+        PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();
+        paths.cdImage = std::filesystem::absolute(opt.iso);
+        PS2Runtime::setIoPaths(paths);
+        std::cout << "[kessen2] elf=" << paths.elfPath.string() << " iso=" << paths.cdImage.string() << std::endl;
+
+        std::atomic<bool> done{false};
+        std::thread watchdog;
+        if (opt.seconds > 0)
+        {
+            watchdog = std::thread([&runtime, &done, s = opt.seconds]()
+                                   {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(s);
+                while (!done.load() && std::chrono::steady_clock::now() < until)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (done.load())
+                    return;
+                std::cout << "[kessen2] --seconds " << s << " reached, stopping" << std::endl;
+                runtime.requestStop();
+                for (int i = 0; i < 150 && !done.load(); ++i)   // 15 s grace, then hard exit
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (!done.load())
+                {
+                    std::cout << "[kessen2] did not stop in time, exiting" << std::endl;
+                    std::cout.flush();
+                    std::_Exit(3);
+                } });
+        }
+
+        runtime.run();
+        done.store(true);
+        if (watchdog.joinable())
+            watchdog.join();
+        std::cout << "[kessen2] run ended" << std::endl;
+    }
+    catch (const std::exception &e)
+    {
+        std::cerr << "[kessen2] fatal exception: " << e.what() << std::endl;
+        return 1;
+    }
+    std::cout.flush();
+    std::cerr.flush();
+    std::_Exit(0);
+}

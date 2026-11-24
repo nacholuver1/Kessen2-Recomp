@@ -31,3 +31,7 @@ SLPM_*
 # Local tool settings
 .claude/settings.local.json
 .vs/
+
+# Runtime logs written to the working folder
+ps2_log.txt
+*.log

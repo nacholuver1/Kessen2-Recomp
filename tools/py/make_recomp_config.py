@@ -16,6 +16,13 @@ SKIP = [
 ]
 
 
+# Library functions the SCE symbol database does not match, bound by hand to runtime handlers.
+EXTRA_STUBS = [
+    ('sceCdDiskReady@0x00114C80', 'libcdvd: delay loop, then SIF RPC bind to 0x8000059A with the '
+                                  'mode as a 4-byte request; spins forever on the IOP without CDVDFSV'),
+]
+
+
 def fwd(p):
     p = p.replace('\\', '/')
     assert '"' not in p, f'path contains a double quote: {p}'
@@ -42,6 +49,8 @@ def main():
                  'instructions = []\n\n', t, 'drop analyzer patches')
     skip = 'skip = [\n' + ''.join(f'  "{s}",  # {why}\n' for s, why in SKIP) + ']'
     t = sub_once(r'^skip = \[\]$', skip, t, 'skip list')
+    extra = ''.join(f'  "{s}",  # hand binding: {why}\n' for s, why in EXTRA_STUBS)
+    t = sub_once(r'^stubs = \[\n', lambda m: m.group(0) + extra, t, 'extra stubs')
     # End-state checks on the parsed config, not on the text.
     cfg = tomllib.loads(t)
     g = cfg['general']
@@ -49,6 +58,11 @@ def main():
     assert g['output'] == 'D:/Kessen II/generated/', 'output path not applied'
     assert cfg['patches'] == {'instructions': []}, f'patches section is not empty: {cfg["patches"]}'
     assert g['skip'] == [s for s, _ in SKIP], f'skip list differs: {g["skip"]}'
+    for s, _ in EXTRA_STUBS:
+        assert g['stubs'].count(s) == 1, f'hand binding {s} missing or duplicated'
+        addr = s.split('@')[1].lower()
+        others = [x for x in g['stubs'] + g.get('untracked_stubs', []) if x.lower().endswith(addr) and x != s]
+        assert not others, f'{addr} is already bound by the analyzer: {others}'
     named = len(g.get('stubs', [])) + len(g.get('untracked_stubs', []))
     assert named >= 200, f'only {named} stub names: did the SCE symbol database load?'
     open(out, 'w').write(t)

@@ -191,6 +191,34 @@ addresses: 2 at 0x7F1800 and 111 at 0x860000.
    - Output: 30,060 files (246 MB) in `generated/` (gitignored).
    - Not yet built or run. The swappable overlays (0x7F1800 and 0x860000) are not included yet.
 
+## Build and first boot (2026-11-24)
+- **Build:** `cmake -S . -B out/kessen2`, then `cmake --build out/kessen2 --config Release --target kessen2`.
+  - The top-level CMakeLists.txt builds only the toolkit's runtime and IOP, plus `k2_generated`
+    (unity batches of 64) and `app/main.cpp`.
+  - The FFmpeg DLLs are staged next to the exe.
+  - Configure takes about 7 minutes and the build about 17 minutes on 16 threads. A regeneration
+    rewrites every generated file, so the next build is a full rebuild.
+- **Run:** `out/kessen2/Release/kessen2.exe [--iso ...] [--elf ...] [--seconds N]`. The defaults are
+  `game/Kessen II (USA).iso` and `game/disc/SLUS_202.75`. The disc root is `game/disc`, which needs
+  the MODULES/ folder extracted (`iso_extract.py ... MODULES/`): the IOP loads its IRX files from
+  there.
+- **Fork commit e5f6d39 on branch `kessen2`:** with `--iso` set, sceCdSearchFile reads the image's
+  ISO 9660 directory and returns real LSNs.
+  - Verified: `\LINKDATA.BNS;1` comes back as lsn 0x9D0F2 = 643314, its real sector.
+  - The toolkit's old pseudo LBNs started at 0x100000, inside this disc's real sector range.
+- **Boot 1:** stopped within 2.5 s, before any window, because the FFmpeg DLLs were missing.
+  Fixed by staging them.
+- **Boot 2:** ran 120 s and exited cleanly, but MODHSYN.IRX could not be opened and has no HLE
+  replacement. The game retried the load 3.8 million times.
+  - Five other modules fell back to HLE.
+  - Fixed by extracting MODULES/. All 8 IRX then load as real modules, KOEISND included.
+- **Boot 3:** found LINKDATA.BNS at the real LSN, then spun at PC 0x114D20 inside 0x114C80, as
+  predicted.
+  - Bound as `sceCdDiskReady@0x00114C80` in `make_recomp_config.py` (EXTRA_STUBS).
+  - Boot 4 is pending the rebuild.
+- **The toolkit's aggressive logging is on by default:** a 2-minute run wrote 290 MB. Turn it off or
+  filter it before long runs.
+
 ## Decision (2026-11-24)
 This is our own independent project: no fork of creativeprofit22/kessen2 and no contact with its author.
 - Its public bring-up log may be read for leads.
