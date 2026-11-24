@@ -45,6 +45,8 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     it.
   - Don't ask for a BIOS, and never download one.
 - **PS2Recomp toolkit build:** `out\ps2recomp` (Release), built from `external\PS2Recomp`.
+  - Run `ps2x_tests.exe` from `external\PS2Recomp`, because it reads the source headers.
+  - 446 of 446 tests pass at e5636981.
 
 ## Game facts
 - Target build: US release, SLUS-20275 (PCSX2 CRC 53A803AF). Record the boot ELF's SHA-256 in
