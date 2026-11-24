@@ -52,8 +52,8 @@ best-trodden path: both the existing project and PCSX2's patches use it.
   - Kessen III did come out as a PS2 Classic on PS3: https://digitallydownloaded.net/?p=49880
   - Kessen 1 was in Japan's 2012 PS2 Game Archives lineup:
     https://www.gematsu.com/2012/07/ps2-game-downloads-coming-to-ps3-in-japan
-- PCGamingWiki is behind a Cloudflare bot check, even in the built-in browser, so the user checks it
-  by hand (UNVERIFIED).
+- PCGamingWiki, checked 2026-11-24 in Chrome after the user passed the bot check: a full-text search
+  for "Kessen" returns no results, so no Kessen game has a PC page.
 
 ## PCSX2
 - **GameIndex** (bin/resources/GameIndex.yaml): every Kessen II entry carries a "COP2 flag instance patch
