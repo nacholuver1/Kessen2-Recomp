@@ -5,9 +5,13 @@
 #   sh tools/content-check.sh <dir|file>... check a folder, e.g. an unpacked release
 # Exit 0 = clean, 1 = blocked content found, 2 = usage error.
 #
-# Generated sources must carry the marker below (the recompile fixup step adds it).
-# The marker is assembled at runtime so that this script does not match itself.
+# It fails closed: a file it cannot read, or a path it cannot represent safely, is blocked.
+# Generated sources are recognised by the marker below (once the fixup step adds it) and by
+# PS2Recomp's own output shape: per-instruction address/opcode comments and its function table.
+# Patterns are assembled at runtime so that this script does not match itself.
 MARKER="KESSEN2-""GENERATED-CODE"
+GEN_INSN='^[[:space:]]*// 0x[0-9a-f]{5,8}'': 0x[0-9a-f]{8} '   # one comment per guest instruction
+GEN_TABLE='g_ps2Recompiled''FunctionTable\['                 # the generated registration table
 MAX_BYTES=5242880   # 5 MB: anything bigger in a commit is suspicious
 
 fail=0
@@ -16,17 +20,17 @@ report() { echo "content-check: BLOCKED $1: $2" >&2; fail=1; }
 # check_file <display name> <path to the bytes>
 check_file() {
     name=$1; f=$2
-    case "$name" in
-        game/*|generated/*|work/*) report "$name" "path is inside a game/generated/work folder"; return ;;
+    case "/$name" in
+        */game/*|*/generated/*|*/work/*) report "$name" "path is inside a game/generated/work folder"; return ;;
     esac
     lower=$(printf '%s' "$name" | tr 'A-Z' 'a-z')
     case "$lower" in
-        *.iso|*.bin|*.cue|*.img|*.mdf|*.chd|*.elf|*.irx|*.erx|*.bns|*.cns|*.pss|*.mcd|*.ps2|*.vag|*.adx|*.tm2)
+        *.iso|*.bin|*.cue|*.img|*.mdf|*.chd|*.cso|*.nrg|*.elf|*.irx|*.erx|*.bns|*.cns|*.ans|*.pss|*.mcd|*.mc2|*.ps2|*.vag|*.adx|*.tm2)
             report "$name" "game-data file type"; return ;;
-        *slus_*|*sles_*|*slpm_*|*scus_*|*scps_*)
-            report "$name" "file named like a PS2 boot executable"; return ;;
+        *slus_*|*sles_*|*slpm_*|*scus_*|*scps_*|*linkdata*)
+            report "$name" "file named like game data"; return ;;
     esac
-    [ -f "$f" ] || return
+    [ -f "$f" ] || { report "$name" "could not be read"; return; }
     size=$(wc -c < "$f" | tr -d ' ')
     [ "$size" -gt "$MAX_BYTES" ] && { report "$name" "larger than 5 MB ($size bytes)"; return; }
     magic=$(head -c 4 "$f" | od -An -c | tr -d ' \n')
@@ -37,6 +41,9 @@ check_file() {
     if grep -q -a "$MARKER" "$f" 2>/dev/null; then
         report "$name" "contains the generated-code marker"; return
     fi
+    if grep -q -a -E "$GEN_INSN" "$f" 2>/dev/null || grep -q -a -E "$GEN_TABLE" "$f" 2>/dev/null; then
+        report "$name" "looks like PS2Recomp generated code"; return
+    fi
 }
 
 tmp=$(mktemp -d 2>/dev/null || mktemp -d -t cc)
@@ -44,32 +51,45 @@ trap 'rm -rf "$tmp"' EXIT
 
 case "$1" in
     --staged|--tracked)
+        # core.quotePath=false keeps non-ASCII names readable; names git still has to quote
+        # (newline, tab, quote, backslash) start with a double quote and are blocked outright.
         if [ "$1" = "--staged" ]; then
-            list=$(git diff --cached --name-only --diff-filter=ACMR)
+            git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMRT > "$tmp/list"
         else
-            list=$(git ls-files)
+            git -c core.quotePath=false ls-files > "$tmp/list"
         fi
-        printf '%s\n' "$list" | while IFS= read -r p; do
+        git -c core.quotePath=false ls-files -s | awk '$1 == "160000" { sub(/^[^\t]*\t/, ""); print }' > "$tmp/gitlinks"
+        while IFS= read -r p; do
             [ -n "$p" ] || continue
+            case "$p" in
+                \"*) report "$p" "file name with a newline, tab, quote or backslash"; continue ;;
+            esac
             [ "$p" = "tools/content-check.sh" ] && continue
+            grep -qxF -- "$p" "$tmp/gitlinks" && continue      # submodule pointer, not a file
             if [ "$1" = "--staged" ]; then
-                git show ":$p" > "$tmp/blob" 2>/dev/null || continue
-                check_file "$p" "$tmp/blob"
+                if git show ":$p" > "$tmp/blob" 2>/dev/null; then
+                    check_file "$p" "$tmp/blob"
+                else
+                    report "$p" "staged content could not be read"
+                fi
             else
                 check_file "$p" "$p"
             fi
-            [ "$fail" = 1 ] && echo x > "$tmp/failed"
-        done
-        [ -f "$tmp/failed" ] && fail=1
+        done < "$tmp/list"
         ;;
     ""|-h|--help)
         sed -n '2,8p' "$0"; exit 2 ;;
     *)
         for root in "$@"; do
-            find "$root" -type f > "$tmp/files"
+            [ -e "$root" ] || { report "$root" "does not exist"; continue; }
+            nl=$(find "$root" -name '*
+*' | head -1)
+            [ -n "$nl" ] && report "$root" "contains a file name with a newline"
+            root=${root%/}
+            base=$(basename "$root")        # keep the root's own name, so a game/ or generated/
+            find "$root" -type f > "$tmp/files"   # root is caught, but not its parent folders
             while IFS= read -r p; do
-                rel=${p#"$root"/}
-                check_file "$rel" "$p"
+                check_file "$base/${p#"$root"/}" "$p"
             done < "$tmp/files"
         done
         ;;

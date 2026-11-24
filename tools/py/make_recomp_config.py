@@ -7,7 +7,7 @@ Ghidra CSV provides the function boundaries. The overrides below are ours and ar
 docs/research.md ("Analysis pipeline"). Every override checks that it applied, so a change in
 the analyzer's output shows up here instead of slipping through silently.
 """
-import re, sys
+import re, sys, tomllib
 
 # Data that Ghidra marks as switch-case code: never recompile it.
 SKIP = [
@@ -17,7 +17,9 @@ SKIP = [
 
 
 def fwd(p):
-    return p.replace('\\', '/')
+    p = p.replace('\\', '/')
+    assert '"' not in p, f'path contains a double quote: {p}'
+    return p
 
 
 def sub_once(pattern, repl, text, what):
@@ -40,13 +42,18 @@ def main():
                  'instructions = []\n\n', t, 'drop analyzer patches')
     skip = 'skip = [\n' + ''.join(f'  "{s}",  # {why}\n' for s, why in SKIP) + ']'
     t = sub_once(r'^skip = \[\]$', skip, t, 'skip list')
-    # End-state checks.
-    assert 'value = "0x0"' not in t, 'analyzer patches still present'
-    for s, _ in SKIP:
-        assert f'"{s}"' in t, f'skip entry {s} missing'
-    assert t.count('@0x') >= 500, 'far fewer SDK names than expected: did the symbol database load?'
+    # End-state checks on the parsed config, not on the text.
+    cfg = tomllib.loads(t)
+    g = cfg['general']
+    assert g['input'] == fwd(elf) and g['ghidra_output'] == fwd(csv), 'input paths not applied'
+    assert g['output'] == 'D:/Kessen II/generated/', 'output path not applied'
+    assert cfg['patches'] == {'instructions': []}, f'patches section is not empty: {cfg["patches"]}'
+    assert g['skip'] == [s for s, _ in SKIP], f'skip list differs: {g["skip"]}'
+    named = len(g.get('stubs', [])) + len(g.get('untracked_stubs', []))
+    assert named >= 200, f'only {named} stub names: did the SCE symbol database load?'
     open(out, 'w').write(t)
-    print(f'wrote {out}: {t.count("@0x")} named entries, {len(SKIP)} skips, analyzer patches removed')
+    print(f'wrote {out}: {named} stub names, {len(g.get("entry_points", []))} entry points, '
+          f'{len(SKIP)} skips, analyzer patches removed')
 
 
 if __name__ == '__main__':

@@ -34,9 +34,14 @@ def find_root_file(f, wanted):
         if ln == 0:
             pos = (pos // SECTOR + 1) * SECTOR
             continue
+        assert ln >= 34 and pos + ln <= len(data), 'malformed directory record'
         name = data[pos + 33:pos + 33 + data[pos + 32]].decode('ascii', 'replace').split(';')[0]
         if name == wanted:
-            return struct.unpack_from('<I', data, pos + 2)[0], struct.unpack_from('<I', data, pos + 10)[0]
+            assert not data[pos + 25] & 0x80, f'{wanted} is a multi-extent file: not supported'
+            lba, size = struct.unpack_from('<I', data, pos + 2)[0], struct.unpack_from('<I', data, pos + 10)[0]
+            f.seek(0, 2)
+            assert (lba * SECTOR + size) <= f.tell(), f'{wanted} extent runs past the end of the image'
+            return lba, size
         pos += ln
     raise SystemExit(f'{wanted} not found in the root directory')
 
@@ -54,7 +59,11 @@ def main():
                 continue
             idx, load, img, extra, bss, a18, a1c = struct.unpack_from('<7I', head, 4)
             name = head[0x20:0x40].split(b'\0')[0].decode('ascii')
+            assert sec * SECTOR + HDR + img + extra <= size, f'overlay {idx} runs past the end of LINKDATA.BNS'
+            assert a18 == a1c == (load + img + extra + 0x7f) & ~0x7f, f'overlay {idx}: unexpected header layout'
+            assert name and all(c.isalnum() or c in '._' for c in name), f'overlay {idx}: odd file name {name!r}'
             payload = f.read(img + extra)
+            assert len(payload) == img + extra, f'overlay {idx}: short read'
             fn = f'{idx:03d}_{name}'
             with open(os.path.join(out, fn), 'wb') as o:
                 o.write(payload)

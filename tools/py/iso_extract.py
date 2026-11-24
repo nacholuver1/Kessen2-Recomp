@@ -15,6 +15,7 @@ def read_dir(f, lba, size):
         if ln == 0:                     # pad to next sector
             pos = (pos // SECTOR + 1) * SECTOR
             continue
+        assert ln >= 34 and pos + ln <= len(data), 'malformed directory record'
         rec = data[pos:pos + ln]
         ext_lba = struct.unpack_from('<I', rec, 2)[0]
         ext_size = struct.unpack_from('<I', rec, 10)[0]
@@ -40,10 +41,14 @@ def main():
             print(f'{name:24} lba={lba:8} size={size:11}{" <dir>" if is_dir else ""}')
             base = name.split(';')[0]
             if base in names and not is_dir:
+                f.seek(0, 2)
+                assert lba * SECTOR + size <= f.tell(), f'{name} extent runs past the end of the image'
                 os.makedirs(out, exist_ok=True)
                 f.seek(lba * SECTOR)
+                data = f.read(size)
+                assert len(data) == size, f'{name}: short read'
                 with open(os.path.join(out, base), 'wb') as o:
-                    o.write(f.read(size))
+                    o.write(data)
 
 if __name__ == '__main__':
     main()

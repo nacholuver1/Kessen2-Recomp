@@ -9,15 +9,24 @@ game's executable with PS2Recomp. The game files come from the player's own disc
   - no assets, and no extracted text or images;
   - no disassembly dumps, and no generated (recompiled) code.
 
-  `game/`, `generated/` and `work/` are gitignored. `tools/content-check.sh` runs as the pre-commit
-  hook (installed with `sh tools/install-hooks.sh`), and it must also be run over every release
-  folder. Never bypass it with `--no-verify`.
+  `game/`, `generated/` and `work/` are gitignored.
+  - `tools/content-check.sh` runs as the pre-commit hook (install with `sh tools/install-hooks.sh`)
+    and in CI. Run it over every release folder too: `sh tools/content-check.sh <folder>`. Never
+    bypass it with `--no-verify`.
+  - It is a safety net, not proof. It fails closed on paths it can't read. It catches:
+    - known game file types and names;
+    - ELF and ISO content;
+    - files over 5 MB;
+    - PS2Recomp's generated-code shapes.
+
+    It can miss an unknown asset format under 5 MB. When we learn a new game format, add it.
 - **Never hand-edit generated code.** Fixes go in:
   - the analysis or recompiler config (TOML), keyed by function address or name;
   - the runtime and override layer;
   - our PS2Recomp fork, as separate commits.
 
-  Every fixup script checks its own end state.
+  Every fixup script checks its own end state on the parsed result, not just the text
+  (`make_recomp_config.py` parses its TOML with tomllib).
 - **Licenses.** PS2Recomp is GPL-3.0, so this project is GPL-3.0.
   - creativeprofit22/kessen2 is an independent project on the same game. Its public notes may be read
     for leads; anything we use is credited in THIRD_PARTY_NOTICES. Write our own code, and send that

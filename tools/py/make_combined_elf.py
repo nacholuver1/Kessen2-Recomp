@@ -16,34 +16,38 @@ def main():
     phoff, shoff = struct.unpack_from('<II', d, 28)
     phnum, shentsize, shnum = struct.unpack_from('<HHH', d, 44)
     used_ph, used_sh = set(), set()
+    assert struct.unpack_from('<H', d, 42)[0] == 32 and shentsize == 40, 'unexpected ELF header sizes'
     for name in wanted:
         e = meta[name]
         load = int(e['load'], 16)
         payload = open(os.path.join(ov_dir, name), 'rb').read()
-        while len(d) % 16:
-            d.append(0)
-        off = len(d)
-        d += payload
         ph = next(i for i in range(phnum)
                   if i not in used_ph and struct.unpack_from('<I', d, phoff + i * 32 + 8)[0] == load
                   and struct.unpack_from('<I', d, phoff + i * 32 + 16)[0] == 0)
         used_ph.add(ph)
         base = phoff + ph * 32
-        memsz = struct.unpack_from('<I', d, base + 20)[0]
-        assert len(payload) <= memsz, f'{name} does not fit its segment'
-        struct.pack_into('<I', d, base + 4, off)            # p_offset
-        struct.pack_into('<I', d, base + 16, len(payload))  # p_filesz
-        struct.pack_into('<I', d, base + 24, 5)             # p_flags = R+X
         sh = next(i for i in range(shnum)
                   if i not in used_sh and struct.unpack_from('<I', d, shoff + i * shentsize + 12)[0] == load
                   and struct.unpack_from('<I', d, shoff + i * shentsize + 20)[0] == 0)
         used_sh.add(sh)
         sbase = shoff + sh * shentsize
+        # File offset must be congruent with the address modulo the segment/section alignment.
+        align = max(16, struct.unpack_from('<I', d, base + 28)[0], struct.unpack_from('<I', d, sbase + 32)[0])
+        while len(d) % align != load % align:
+            d.append(0)
+        off = len(d)
+        d += payload
+        memsz = struct.unpack_from('<I', d, base + 20)[0]
+        assert len(payload) <= memsz, f'{name} does not fit its segment'
+        struct.pack_into('<I', d, base + 4, off)            # p_offset
+        struct.pack_into('<I', d, base + 16, len(payload))  # p_filesz
+        struct.pack_into('<I', d, base + 24, 5)             # p_flags = R+X
         struct.pack_into('<I', d, sbase + 4, 1)             # SHT_PROGBITS
         struct.pack_into('<I', d, sbase + 8, 6)             # SHF_ALLOC | SHF_EXECINSTR
         struct.pack_into('<I', d, sbase + 16, off)          # sh_offset
         struct.pack_into('<I', d, sbase + 20, len(payload)) # sh_size
-        print(f'{name}: {len(payload):#x} bytes at {load:#x} (ph {ph}, sh {sh}, file offset {off:#x})')
+        assert off % align == load % align
+        print(f'{name}: {len(payload):#x} bytes at {load:#x} (ph {ph}, sh {sh}, file offset {off:#x}, align {align:#x})')
     os.makedirs(os.path.dirname(out_path) or '.', exist_ok=True)
     open(out_path, 'wb').write(d)
 
