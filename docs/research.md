@@ -41,8 +41,8 @@ best-trodden path: both the existing project and PCSX2's patches use it.
     - the `sceGsSetDefDBuffDc` buffer layout;
     - the guest vblank following host time.
 - Nobody else turned up: the Recompendium catalogue (4 MB) and the local survey cache have no Kessen
-  entry, and a GitHub repo search shows no other Kessen recomp, decomp or port. recomp.fyi is
-  UNVERIFIED because the page is JavaScript-only; search it by hand.
+  entry, and a GitHub repo search shows no other Kessen recomp, decomp or port. recomp.fyi, checked in
+  the browser on 2026-11-24: 0 of 7,170 rows match "kessen", so kessen2 isn't listed there either.
 
 ## Official PC port / remaster / remake: none found
 - I found no PC port, Steam or GOG release, remaster or remake. GOG has only a "dreamlist" request page:
@@ -52,7 +52,8 @@ best-trodden path: both the existing project and PCSX2's patches use it.
   - Kessen III did come out as a PS2 Classic on PS3: https://digitallydownloaded.net/?p=49880
   - Kessen 1 was in Japan's 2012 PS2 Game Archives lineup:
     https://www.gematsu.com/2012/07/ps2-game-downloads-coming-to-ps3-in-japan
-- PCGamingWiki was not reachable (it blocks bots), so check it in a browser.
+- PCGamingWiki is behind a Cloudflare bot check, even in the built-in browser, so the user checks it
+  by hand (UNVERIFIED).
 
 ## PCSX2
 - **GameIndex** (bin/resources/GameIndex.yaml): every Kessen II entry carries a "COP2 flag instance patch
@@ -74,6 +75,35 @@ best-trodden path: both the existing project and PCSX2's patches use it.
 - PS2Recomp (ran-j, GPL-3.0) is the de facto toolkit (`kb/consoles/ps2.md`).
 - Its GS and VU1 are slow, so plan a native renderer later. Reference projects are listed in the KB.
 - The existing project is also GPL, so forking it or contributing to it is license-compatible.
+
+## Overlays: state of the toolkit (2026-11-24)
+This is the main design problem. LINKDATA.BNS holds 114 overlays, and many of them load at the same
+addresses: 2 at 0x7F1800 and 111 at 0x860000.
+- **Upstream PS2Recomp** has one generated function table and one set of global symbols. It has no
+  overlay support, and a grep of its source finds none.
+- **Open RFC:** https://github.com/ran-j/PS2Recomp/issues/438, "support multiple recompiled images in
+  one executable", by Tzeentchnet, 2026-11-10. It names overlays sharing an address as a use case. No
+  maintainer had answered yet.
+- **Prototype, GPL-3.0 fork:** Tzeentchnet/PS2Recomp, commits 4301048 and d042263. It adds three
+  config keys: `symbol_prefix`, `table_register_function` and `table_end_min`.
+  - It lets several generated sets link into one exe, each registering its function table.
+  - It does not yet swap in an overlay when the game loads one.
+- **Other forks** (BigDaddyJRich, Sinan-Karakaya, sp00nznet): no overlay commits.
+- **KB leads from other consoles** (`kb/topics/cpu-recompiler.md`, "Self-modifying code, overlays"):
+  - **PS1:** link each overlay under its own namespace.
+  - **DS:** call a function directly when only one overlay can be at the target address; go through
+    the runtime table when several can.
+  - **PSP:** identify the loaded overlay by hashing guest memory, with an `unregister_functions(range)`
+    hook.
+  - **N64:** wrap the game's own loader, call unload_overlay then load_overlay, and still run the
+    original loader.
+- **Plan (to confirm after the dump):**
+  1. Generate each overlay separately with its own symbol prefix. Follow #438 so we stay close to
+     where upstream goes.
+  2. Hook the game's overlay loader (the sceCdRead into 0x5A4800/0x7F1800/0x860000).
+  3. Identify which overlay was loaded by its LINKDATA index or a hash of its bytes.
+  4. Swap that address range's entries in the dispatch table.
+  5. Make an overlay we can't identify a hard error.
 
 ## Decision (2026-11-24)
 This is our own independent project: no fork of creativeprofit22/kessen2 and no contact with its author.

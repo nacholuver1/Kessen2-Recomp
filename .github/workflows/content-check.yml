@@ -1,0 +1,15 @@
+name: content-check
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  content-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Block game data and generated code
+        run: sh tools/content-check.sh --tracked
