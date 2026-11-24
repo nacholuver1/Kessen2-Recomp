@@ -13,4 +13,6 @@ Look up a symptom here first, then in `D:\Tools\ai-home\recomp-references\kb\sym
 | Game loop runs very slowly, no errors | The VSync callback gets the wrong `a0` (libgraph passes the INTC cause, 2), or guest vblank is tied to EE cycle counts *(lead)* | Count VSync handler calls per second. |
 | Hangs after a few disc reads, no sound | KOEISND.IRX RPC failing: an IOP sysmem allocation, or `sceCdReadIOPm` writing to EE RAM *(lead)* | Trace the IOP RPC return values. |
 | Movie freezes or doubles vertically | libmpeg HLE: stream type values, Nodata callback, `sceMpegCreate` reset, toIPU DMA, `sceGsSetDefDBuffDc` layout *(lead)* | Compare with PCSX2 at the same frame. |
+| Black screen in certain scenes while audio and the game run on | A GS feature the hardware renderer gets wrong (in PCSX2 the scene needs software mode) *(lead, PCSX2 wiki)* | Compare the same scene in PCSX2 hardware and software modes, then capture the frame. |
+| Battles slow with many soldiers on screen | CPU-bound: EE/VU0 work per unit (up to 500 soldiers) *(lead, PCSX2 wiki)* | Profile a busy battle and see whether the game or the runtime dominates. |
 | Wrong unit positions or AI decisions, glitches on magic attacks | COP2 (VU0 macro) MAC-flag timing (PCSX2 patches this) *(lead)* | Check the flag-read site that PCSX2's game database patches. |

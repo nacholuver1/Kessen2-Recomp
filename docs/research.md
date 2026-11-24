@@ -11,6 +11,9 @@ Date: 2026-11-24. Leads with links; items marked UNVERIFIED need checking.
 | PAL-G | SLES-50580 | 33611180 | |
 | NTSC-J | SLPM-65015 | 7C012435 | JP release 2001-03-29 |
 | NTSC-K | SLPM-67531 | 46CFF455 | |
+| NTSC-J | SLPM-74413 | ? | PlayStation 2 the Best, 2004-02-26 |
+| NTSC-J | SLPM-66093 | ? | Koei Teiban Series, 2005-08-11 |
+| PS3 PSN | NPUD-20275 | ? | PS2 Classics (US), 2013-03-12: an emulated re-release of the PS2 game, not a port |
 
 When the dump is done, record which disc it is, the boot ELF's SHA-256 and the CRC. The US disc is the
 best-trodden path: both the existing project and PCSX2's patches use it.
@@ -47,8 +50,8 @@ best-trodden path: both the existing project and PCSX2's patches use it.
 ## Official PC port / remaster / remake: none found
 - I found no PC port, Steam or GOG release, remaster or remake. GOG has only a "dreamlist" request page:
   https://gog.com/dreamlist/game/kessen-ii-2001
-- Wikipedia lists "PlayStation Network" among its platforms (https://wikipedia.com/wiki/Kessen_2), but
-  nothing confirms a PS2 Classics or Game Archives release of Kessen II (UNVERIFIED). Related re-releases:
+- Re-release on PS3: PS2 Classics NPUD-20275 (US), 2013-03-12, confirmed by the PCSX2 wiki. It is an
+  emulated PS2 release, not a remaster. Related re-releases:
   - Kessen III did come out as a PS2 Classic on PS3: https://digitallydownloaded.net/?p=49880
   - Kessen 1 was in Japan's 2012 PS2 Game Archives lineup:
     https://www.gematsu.com/2012/07/ps2-game-downloads-coming-to-ps3-in-japan
@@ -66,8 +69,15 @@ best-trodden path: both the existing project and PCSX2's patches use it.
   - Statically recompiled VU0 macro mode (COP2) must produce the MAC flags exactly.
   - Check the flag-read sites against what the hardware does. The PCSX2 patch addresses show where they
     are (US: see the SLUS entry in GameIndex).
-- **PCSX2 wiki:** minor graphical errors on magic attacks, otherwise playable. Source:
-  https://wiki.pcsx2.net/Kessen_II (403 to bots).
+- **PCSX2 wiki** (https://wiki.pcsx2.net/Kessen_II, read in Chrome 2026-11-24): NTSC-U rated Playable
+  on Windows and Linux. Test reports:
+  - **CPU-heavy:** with many soldiers on the field an FX-4300 struggles. The game advertises "Agen
+    Technology" with up to 500 soldiers on screen, so EE/VU performance matters.
+  - **Black screens:** some scenes show a black screen in hardware rendering and need software mode.
+    This is a GS feature our renderer must get right; find which scenes.
+  - **Magic attacks** have minor graphical errors.
+  - **Speed:** menus and movies can run at 200% speed. That is a lead that movie and menu timing come
+    from vsync rather than wall-clock time (to check).
 - **pcsx2_patches:** widescreen hacks for US, F, J and K (SLUS-20275_53A803AF.pnach etc.). They are a
   source of known camera and FOV addresses. There is no 60 fps patch.
 
