@@ -141,6 +141,56 @@ addresses: 2 at 0x7F1800 and 111 at 0x860000.
   4. Swap that address range's entries in the dispatch table.
   5. Make an overlay we can't identify a hard error.
 
+## LINKDATA.BNS overlays (extracted 2026-11-24)
+- `tools/py/bns_overlays.py` finds 114 `MWo3` overlays at sector boundaries in LINKDATA.BNS. Their
+  indices run 1 to 114 with no gaps. It writes them to `game/overlays/` along with `overlays.json`.
+- **Header:** 0x80 bytes, documented in the script.
+  - +0x08 load address, +0x0C image size, +0x10 extra size, +0x14 BSS size.
+  - +0x18 = +0x1C = BSS start = load + image + extra, rounded up to 0x80. This holds for all 114.
+  - +0x20 file name.
+  - None of the overlays runs past its ELF slot.
+- **0x5A4800:** `app.bin`, the main game, loaded at boot. Its image is 0xD10C0 bytes and its BSS ends
+  at 0x7F1200.
+- **0x7F1800:** `evs.bin` and `efbase.bin`.
+- **0x860000:** 111 overlays.
+  - `sopen`, `politact` and `warconf`, likely the opening, the political/strategy actions and the war
+    council.
+  - 108 effect overlays, `ef*`: one per magic attack or event effect, e.g. `efthund`, `eftornad`,
+    `efhail`, `efevt01`. The PCSX2 wiki's glitches on magic attacks point at this group.
+- **Boot index:** the BNS file starts with a 66-entry table (count 0x42), not yet decoded.
+
+## Analysis pipeline (first run 2026-11-24)
+1. `python -I tools/py/iso_extract.py <iso> game/disc SYSTEM.CNF SLUS_202.75`
+2. `python -I tools/py/bns_overlays.py <iso> game/overlays`
+3. `python -I tools/py/make_combined_elf.py game/disc/SLUS_202.75 game/overlays game/analysis/SLUS_202.75.app.elf 001_app.bin`
+   puts app.bin into its NOLOAD segment so it gets analysed with the boot code.
+4. Run Ghidra 12.2 headless (`tools/ghidra-headless.ps1`): import with the r5900 language, auto
+   analysis, then PS2Recomp's `ExportPS2Functions.java` as a post-script.
+   - It exports 5,426 functions and 24,626 code labels, but names only 49 kernel syscall wrappers.
+   - In headless mode the script's `.properties` keys must include the button text, e.g.
+     `Choose output TOML config file Save = <path>`.
+5. Run `ps2_analyzer` (embedded SCE symbol database) on the same ELF.
+   - It matches 521 SDK functions, among them libmpeg, libcdvd, libmc, libgraph and SIF RPC.
+   - Spot-checked against kessen2's BRINGUP log: `sceGsSyncVCallback` 0x101020,
+     `sceGsSetDefDBuffDc` 0x1012A0 and `sceMpegCreate` 0x1085D0 all agree.
+   - It also names the Metrowerks overlay loader, **`mwOverlayInit` at 0x100190**: the hook point
+     for overlay swapping.
+   - **Gap:** the libcdvd function at 0x114C80 (a `sceCdDiskReady` variant that binds CDVDFSV) is not
+     matched. Kessen2's BRINGUP log hit it as its first hang (an idea credited to that project);
+     it needs a hand binding.
+6. `python -I tools/py/make_recomp_config.py ...` merges the analyzer names with the Ghidra CSV and
+   applies our overrides, each checked:
+   - **Removes the analyzer's 51 NOP patches.** They are false positives: it took stores to data (e.g.
+     sceMpegAddBs writing 0x1C85C0) for self-modifying code.
+   - **Skips** `caseD_3@0x241978` and `caseD_5@0x24B610`. That range is the officer-name table
+     (data), which Ghidra took for switch-case code; it caused all 1,798 "unhandled instruction"
+     errors.
+7. Run `ps2_recomp work/recomp/kessen2.toml`. Result: 30,052 functions, 29,740 recompiled, 231 stubs,
+   81 skipped; 0 decode failures, 0 unhandled instructions, 0 `// ERROR` markers. 427 warnings remain
+   for unresolved JR/JALR, which go through the fallback dispatch table.
+   - Output: 30,060 files (246 MB) in `generated/` (gitignored).
+   - Not yet built or run. The swappable overlays (0x7F1800 and 0x860000) are not included yet.
+
 ## Decision (2026-11-24)
 This is our own independent project: no fork of creativeprofit22/kessen2 and no contact with its author.
 - Its public bring-up log may be read for leads.
