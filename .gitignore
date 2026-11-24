@@ -1,0 +1,33 @@
+# Game data: never committed (see CLAUDE.md)
+/game/
+*.iso
+*.bin
+*.cue
+*.img
+*.mdf
+*.chd
+*.elf
+*.ELF
+*.irx
+*.IRX
+SLUS_*
+SLES_*
+SLPM_*
+*.BNS
+*.CNS
+*.pss
+*.PSS
+*.mcd
+*.ps2
+
+# Generated (recompiled) code and build output
+/generated/
+/out/
+/build/
+
+# Scratch shared by Bash and PowerShell
+/work/
+
+# Local tool settings
+.claude/settings.local.json
+.vs/

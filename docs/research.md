@@ -1,0 +1,82 @@
+# Kessen II (PS2) — recomp research notes
+
+Date: 2026-11-24. Leads with links; items marked UNVERIFIED need checking.
+
+## Releases and serials
+| Region | Serial | PCSX2 CRC | Notes |
+|---|---|---|---|
+| NTSC-U | SLUS-20275 | 53A803AF | GameIndex compat 5 (perfect) with the COP2 patch |
+| PAL-E | SLES-50578 | 9FAC4FF3 | |
+| PAL-F | SLES-50579 | FD4E2837 | |
+| PAL-G | SLES-50580 | 33611180 | |
+| NTSC-J | SLPM-65015 | 7C012435 | JP release 2001-03-29 |
+| NTSC-K | SLPM-67531 | 46CFF455 | |
+
+When the dump is done, record which disc it is, the boot ELF's SHA-256 and the CRC. The US disc is the
+best-trodden path: both the existing project and PCSX2's patches use it.
+
+## Is it in progress elsewhere? YES
+**github.com/creativeprofit22/kessen2** is a PS2Recomp static recomp of SLUS-20275, licensed GPL-3.0-or-later.
+- History: created 2026-09-26, 37 commits, last push 2026-10-06 (about 7 weeks idle), 0 stars.
+- The README says "does not boot yet". That is stale: `docs/BRINGUP.md` is further along.
+- Furthest point reached: the Koei logo, "A Kou Shibusawa Production" and the opening FMV play, once and
+  letterboxed. The title screen is not yet confirmed and the next blocker is not identified.
+- It is set up the way the SOP asks: AGENTS.md, a guard hook against committing game data, ADRs, probe
+  diagnostics, PS2Recomp pinned as a submodule, and engine fixes kept as a `patches/ps2recomp/000N` series.
+- What its BRINGUP log has found so far. Most of these apply to any PS2Recomp project:
+  - **Code overlays.** Kessen II loads code overlays from `LINKDATA.BNS` (Metrowerks `MWo3` header):
+    - one fixed overlay at 0x5A4800;
+    - 2 alternates at 0x7F1800;
+    - 111 alternates at 0x860000.
+    - PS2Recomp has a single address-to-function table, so overlays that share an address need a core
+      design change. It is still open (#4) and is the big structural blocker.
+  - **Libraries and middleware:** Koei sound driver `KOEISND.IRX` (KSND/KSNE/KSNF/KSNG RPC), Sony libmpeg
+    PSS movies, libcdvd and libgraph. No CRI middleware has been seen so far.
+  - **HLE and IOP bugs fixed:**
+    - the VSync callback cause value;
+    - the IOP AllocSysMemory pool;
+    - `sceCdReadIOPm` writing to EE RAM instead of IOP RAM;
+    - the libmpeg stream type values, the Nodata callback and `sceMpegCreate` resetting its status;
+    - toIPU DMA;
+    - the `sceGsSetDefDBuffDc` buffer layout;
+    - the guest vblank following host time.
+- Nobody else turned up: the Recompendium catalogue (4 MB) and the local survey cache have no Kessen
+  entry, and a GitHub repo search shows no other Kessen recomp, decomp or port. recomp.fyi is
+  UNVERIFIED because the page is JavaScript-only; search it by hand.
+
+## Official PC port / remaster / remake: none found
+- I found no PC port, Steam or GOG release, remaster or remake. GOG has only a "dreamlist" request page:
+  https://gog.com/dreamlist/game/kessen-ii-2001
+- Wikipedia lists "PlayStation Network" among its platforms (https://wikipedia.com/wiki/Kessen_2), but
+  nothing confirms a PS2 Classics or Game Archives release of Kessen II (UNVERIFIED). Related re-releases:
+  - Kessen III did come out as a PS2 Classic on PS3: https://digitallydownloaded.net/?p=49880
+  - Kessen 1 was in Japan's 2012 PS2 Game Archives lineup:
+    https://www.gematsu.com/2012/07/ps2-game-downloads-coming-to-ps3-in-japan
+- PCGamingWiki was not reachable (it blocks bots), so check it in a browser.
+
+## PCSX2
+- **GameIndex** (bin/resources/GameIndex.yaml): every Kessen II entry carries a "COP2 flag instance patch
+  by refraction". The patch reorders code because the game does "a mac flag check just after a vsub".
+  There are no gameFixes, clamp modes or speed hacks.
+- **Open meta issue:** https://github.com/PCSX2/pcsx2/issues/4439 (COP2 timing). Related:
+  - https://github.com/PCSX2/pcsx2/pull/6842 (J patch moved)
+  - https://github.com/PCSX2/pcsx2/pull/9303 (F/G patches)
+- **Recomp implication:**
+  - Statically recompiled VU0 macro mode (COP2) must produce the MAC flags exactly.
+  - Check the flag-read sites against what the hardware does. The PCSX2 patch addresses show where they
+    are (US: see the SLUS entry in GameIndex).
+- **PCSX2 wiki:** minor graphical errors on magic attacks, otherwise playable. Source:
+  https://wiki.pcsx2.net/Kessen_II (403 to bots).
+- **pcsx2_patches:** widescreen hacks for US, F, J and K (SLUS-20275_53A803AF.pnach etc.). They are a
+  source of known camera and FOV addresses. There is no 60 fps patch.
+
+## Toolkit
+- PS2Recomp (ran-j, GPL-3.0) is the de facto toolkit (`kb/consoles/ps2.md`).
+- Its GS and VU1 are slow, so plan a native renderer later. Reference projects are listed in the KB.
+- The existing project is also GPL, so forking it or contributing to it is license-compatible.
+
+## Decision (2026-11-24)
+This is our own independent project: no fork of creativeprofit22/kessen2 and no contact with its author.
+- Its public bring-up log may be read for leads.
+- Credit it in THIRD_PARTY_NOTICES for any idea we use.
+- Write our own code rather than copying theirs.

@@ -1,0 +1,45 @@
+# Kessen II PC (PS2 static recompilation)
+
+This is a native PC port of Kessen II (Koei, PS2, 2001). It is built by statically recompiling the
+game's executable with PS2Recomp. The game files come from the player's own disc.
+
+## Hard rules
+- **Content boundary.** Never commit game data:
+  - no ISO, ELF, IRX or LINKDATA files;
+  - no assets, and no extracted text or images;
+  - no disassembly dumps, and no generated (recompiled) code.
+
+  `game/`, `generated/` and `work/` are gitignored. `tools/content-check.sh` runs as the pre-commit
+  hook (installed with `sh tools/install-hooks.sh`), and it must also be run over every release
+  folder. Never bypass it with `--no-verify`.
+- **Never hand-edit generated code.** Fixes go in:
+  - the analysis or recompiler config (TOML), keyed by function address or name;
+  - the runtime and override layer;
+  - our PS2Recomp fork, as separate commits.
+
+  Every fixup script checks its own end state.
+- **Licenses.** PS2Recomp is GPL-3.0, so this project is GPL-3.0.
+  - creativeprofit22/kessen2 is an independent project on the same game. Its public notes may be read
+    for leads; anything we use is credited in THIRD_PARTY_NOTICES. Write our own code, and send that
+    project no PRs or issues.
+  - The free AI tools (Codex, Gemini) must never get game data, disassembly or generated code.
+- **Commits** that Claude contributed to carry a `Co-Authored-By: Claude` line.
+
+## Layout
+- `docs/research.md`: what we know about the game, its serials, PCSX2 notes and other projects.
+- `docs/agents/symptoms.md`: symptom → cause → first cheap check. Add a row for every bug solved.
+- `external/PS2Recomp`: our fork (nacholuver1/PS2Recomp), with the `upstream` remote pointing at
+  ran-j. Pinned at e5636981 (2026-10-22). Move the pin one fix at a time. Credit cherry-picked
+  upstream PRs and keep their authors.
+- `tools/`: content check, hooks and build scripts.
+- `game/`: the player's disc image and extracted files (gitignored).
+- `work/`: scratch space shared by Bash and PowerShell (gitignored).
+
+## Game facts
+- Target build: US release, SLUS-20275 (PCSX2 CRC 53A803AF). Record the boot ELF's SHA-256 in
+  docs/research.md once the disc is dumped.
+- Code overlays are loaded from `LINKDATA.BNS` (Metrowerks `MWo3` header), several of them sharing an
+  address. PS2Recomp can't handle that as it stands.
+- Every region's entry in PCSX2's game database carries a COP2 MAC-flag timing patch, so VU0
+  macro-mode flags must be exact.
+- Reference behaviour: PCSX2. The KB is at `D:\Tools\ai-home\recomp-references\kb\consoles\ps2.md`.
