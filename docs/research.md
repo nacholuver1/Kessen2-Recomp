@@ -15,8 +15,34 @@ Date: 2026-11-24. Leads with links; items marked UNVERIFIED need checking.
 | NTSC-J | SLPM-66093 | ? | Koei Teiban Series, 2005-08-11 |
 | PS3 PSN | NPUD-20275 | ? | PS2 Classics (US), 2013-03-12: an emulated re-release of the PS2 game, not a port |
 
-When the dump is done, record which disc it is, the boot ELF's SHA-256 and the CRC. The US disc is the
-best-trodden path: both the existing project and PCSX2's patches use it.
+## Our disc (dumped 2026-11-24)
+- **ISO:** `game/Kessen II (USA).iso`, 4,373,020,672 bytes.
+  - SHA-1 5e90db4309b289e4ca24197167d34af28d2bf21d, MD5 46470562a1015bb123e45a9f0148e4c7.
+  - Matches the Redump entry Kessen II, PS2, v1.00 Original, SLUS 20275 (redump.org quicksearch on the
+    SHA-1).
+- **SYSTEM.CNF:** `BOOT2 = cdrom0:\SLUS_202.75;1`, `VER = 1.00`, `VMODE = NTSC`.
+- **Boot ELF SLUS_202.75:** 1,371,008 bytes.
+  - SHA-256 8eb60179b67e4abc74724db092959d345c7a0eed25126c19fac3236028d5b4d1, CRC32 BAFBDE3F.
+  - Entry 0x00100008.
+- **Compiler:** `.comment` says "MW MIPS C Compiler (2.4.1.01)", Metrowerks CodeWarrior, not ee-gcc.
+- **Sony SDK 2.3.0:** the version strings are PsIIlibcdvd, libdma, libgraph, libipu, libkernl and libpad
+  at 2300, and libmc at 2320.
+- **Symbols:** none (`.symtab` and `.strtab` are empty). Analysis has to start from a stripped binary.
+- **Segments:** one loaded segment, 0x100000 with 0x14C580 bytes in the file and 0x4A4800 in memory.
+  Then 114 NOLOAD overlay segments:
+  - 1 at 0x5A4800 (0x24D000);
+  - 2 at 0x7F1800;
+  - 111 at 0x860000 (up to 0xFD000 each);
+  - one empty end marker at 0x95D000.
+- **Root files:**
+  - SYSTEM.CNF and SLUS_202.75;
+  - LINKDATA.ANS, 1.25 GB, at LSN 30923;
+  - LINKDATA.BNS, 538 MB, at LSN 643314. Its first word is 0x42, with a table after it;
+  - LINKDATA.CNS, 2.52 GB, at LSN 905850.
+- **IOP modules in MODULES/:**
+  - IOPRP23.IMG;
+  - Koei's own driver, KOEISND.IRX;
+  - Sony's standard modules: LIBSD, MCMAN, MCSERV, MODHSYN, MODMSIN, PADMAN, SIO2MAN.
 
 ## Is it in progress elsewhere? YES
 **github.com/creativeprofit22/kessen2** is a PS2Recomp static recomp of SLUS-20275, licensed GPL-3.0-or-later.

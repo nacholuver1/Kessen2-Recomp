@@ -35,6 +35,17 @@ game's executable with PS2Recomp. The game files come from the player's own disc
 - `game/`: the player's disc image and extracted files (gitignored).
 - `work/`: scratch space shared by Bash and PowerShell (gitignored).
 
+## Tools (installed 2026-11-24 in D:\Tools, each checked against its published SHA-256)
+- **Ghidra 12.2** (`D:\Tools\ghidra_12.2_PUBLIC`) with ghidra-emotionengine-reloaded v2.1.39, the
+  12.2 build. Ghidra 12.2 needs JDK 25: Temurin 25.0.5.1 in `D:\Tools\jdk`. Run headless through
+  `tools\ghidra-headless.ps1`, which sets JAVA_HOME for that process only.
+- **PCSX2 v2.8.2**, portable, in `D:\Tools\pcsx2-v2.8.2` (`pcsx2-qt.exe`), but there is no BIOS.
+  - The user decided (2026-11-24) not to run comparisons in an emulator.
+  - "Check the reference emulator" means reading PCSX2's source code, GameIndex and docs, not running
+    it.
+  - Don't ask for a BIOS, and never download one.
+- **PS2Recomp toolkit build:** `out\ps2recomp` (Release), built from `external\PS2Recomp`.
+
 ## Game facts
 - Target build: US release, SLUS-20275 (PCSX2 CRC 53A803AF). Record the boot ELF's SHA-256 in
   docs/research.md once the disc is dumped.
