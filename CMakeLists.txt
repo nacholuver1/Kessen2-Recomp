@@ -39,6 +39,19 @@ endif()
 # The generated registration table must be linked even though nothing references it by name.
 target_link_libraries(kessen2 PRIVATE ps2_runtime "$<LINK_LIBRARY:WHOLE_ARCHIVE,k2_generated>")
 
+# Debug symbols for profiling (lldb or any sampling profiler): the runtime, the IOP and our own
+# sources get /Zi and the exe a PDB. Generated code stays without symbols, so only the runtime and
+# our sources recompile. Optimisation is unchanged.
+option(K2_SYMBOLS "Build the runtime and the app with debug symbols (PDB)" OFF)
+if(K2_SYMBOLS AND MSVC)
+    foreach(K2_SYM_TARGET ps2_runtime ps2_iop kessen2)
+        if(TARGET ${K2_SYM_TARGET})
+            target_compile_options(${K2_SYM_TARGET} PRIVATE /Zi /FS)
+        endif()
+    endforeach()
+    target_link_options(kessen2 PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+endif()
+
 # FFmpeg runtime DLLs (movie playback) next to the exe, the same way the toolkit stages its runner.
 ps2x_stage_ffmpeg_runtime_dlls(kessen2)
 
