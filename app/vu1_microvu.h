@@ -1,0 +1,30 @@
+// VU1 through PCSX2's microVU (the kzvu library) instead of the toolkit's interpreter.
+#pragma once
+
+#include <string>
+
+class PS2Runtime;
+
+namespace kessen2
+{
+    enum class Vu1Engine
+    {
+        MicroVU,        // PCSX2's VU recompiler (default)
+        Pcsx2Interp,    // PCSX2's VU interpreter (slow; a second reference)
+        ToolkitInterp,  // PS2Recomp's own VU1Interpreter (the old path)
+    };
+
+    bool parseVu1Engine(const std::string &name, Vu1Engine &out); // "microvu", "pcsx2interp", "interp"
+
+    // Before PS2Runtime::initialize(): starts the engine and lends its VU1 memory to the runtime.
+    // Returns false (with a message on stderr) if the engine cannot start; the caller then keeps
+    // the toolkit's interpreter.
+    bool prepareVu1(Vu1Engine engine);
+
+    // After loadELF(): routes MSCAL/MSCNT and XGKICK through the engine. No-op for ToolkitInterp
+    // or when prepareVu1 failed.
+    void installVu1(PS2Runtime &runtime);
+
+    // One line for the exit statistics.
+    std::string vu1Stats();
+}

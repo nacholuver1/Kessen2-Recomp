@@ -23,7 +23,7 @@ if(NOT K2_GENERATED_SOURCES)
 endif()
 
 add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp
-    app/overlay_manager.cpp)
+    app/overlay_manager.cpp app/vu1_microvu.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)
@@ -51,6 +51,16 @@ if(K2_SYMBOLS AND MSVC)
     endforeach()
     target_link_options(kessen2 PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 endif()
+
+# VU1 through PCSX2's microVU: the kzvu library (external/kzvu, GPL-3.0+) compiles the VU sources of
+# a pinned PCSX2 tree (external/pcsx2, fetched by tools/fetch-pcsx2.sh, never committed).
+set(KZVU_PCSX2_DIR "${CMAKE_SOURCE_DIR}/external/pcsx2" CACHE PATH "PCSX2 source tree for kzvu")
+if(NOT EXISTS "${KZVU_PCSX2_DIR}/pcsx2/x86/microVU.cpp")
+    message(FATAL_ERROR "PCSX2 source not found in ${KZVU_PCSX2_DIR}: run `sh tools/fetch-pcsx2.sh`.")
+endif()
+set(KZVU_BUILD_TEST OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/kzvu)
+target_link_libraries(kessen2 PRIVATE kzvu)
 
 # FFmpeg runtime DLLs (movie playback) next to the exe, the same way the toolkit stages its runner.
 ps2x_stage_ffmpeg_runtime_dlls(kessen2)

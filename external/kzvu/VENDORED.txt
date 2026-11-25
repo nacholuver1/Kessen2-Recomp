@@ -1,0 +1,5 @@
+kzvu: PCSX2 VU1 (microVU) as a static library.
+Source: https://github.com/drakolordx7/KillzoneRecomp (ext/kzvu), commit 23bcab5777f8192a96552f5013057a2730b80c27 (2026-11-16), by drakolordx7.
+Licence: GPL-3.0+ (see README.md "License" and LICENSE-GPL-3.0).
+Copied unmodified except: the test/ folder is left out (it is not needed to build the library).
+It compiles PCSX2 source from external/pcsx2 (PCSX2 commit 646df006a4688063e56c0826e7ea4b8bb0c112c4, GPL-3.0+), which is fetched, not committed.

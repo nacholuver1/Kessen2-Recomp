@@ -517,3 +517,44 @@ Open problems there: only terrain and shadows are drawn (no units, the dialog bo
 text), and it runs at about 17 VBlank/s.
 
 **PCSX2:** allowed by the user since 2026-11-25, with their own BIOS dumps. Plan: `docs/pcsx2-plan.md`.
+
+## VU1: speed and missing units (2026-11-25, evening)
+**Measured first** (Codex and Gemini both asked for it): in the battle the GS thread is 85% idle
+(`PS2X_GS_STATS=1`), `PS2X_GS_THREADS=14` and `PS2X_GS_ASYNC=0` change nothing, and one host thread
+sits at 94% of a core (`work/thread_cpu.ps1`). A build with `-DK2_SYMBOLS=ON` sampled with lldb
+(`work/lldb_sample.py`) puts about two thirds of that thread in the toolkit's `VU1Interpreter`
+(`commitReadyPipelines`, exact FMAC flags). Everything outside movies ran at about 20 VBlank/s.
+
+**Surveys** (research agents; `docs/surveys/`): other PS2Recomp projects hit the same wall and two
+of them (KillzoneRecomp, battlestadium-don) replaced the interpreter with PCSX2's microVU built as
+a library. Killzone's profile: about 70% of the game thread before, 8 to 10% after.
+
+**What was done**
+- Upstream PRs #312, #418, #306 (speed: about 20 to 24 VBlank/s), #305, #303, #437 cherry-picked.
+  The first three did not bring the units back.
+- Two limits lifted, each with a log line when hit: DMA source chains stopped silently after 4096
+  tags (a Koei battle list in another project is about 25,000), and a VU1 program was cut off after
+  65536 cycles.
+- **microVU:** `external/kzvu` (vendored, GPL-3.0+) compiles PCSX2's VU sources from
+  `external/pcsx2` (pinned commit, fetched by `tools/fetch-pcsx2.sh`). It built with our MSVC on
+  the first try; its own test passes 1608 checks. `app/vu1_microvu.cpp` routes MSCAL/MSCNT and
+  XGKICK through it; the fork lets the engine own VU1 memory. Settings follow PCSX2's defaults:
+  the game database entry for SLUS-20275 has no VU clamp mode or VU fix, only the COP2 patch at
+  0x16EFB0. `--vu1 interp` selects the old interpreter, `--vu1 pcsx2interp` PCSX2's.
+- Ruled out: macro-mode stores to the VU1 register window (the Dynasty Warriors 2 "black models"
+  bug). The generated code has no VLQI/VSQI/VILWR/VISWR at all.
+
+**Measured in the first battle** (same scripted run, 90 s, same build, `--vu1` A/B):
+| | VBlank/s in battle | main-loop passes/s | picture |
+|---|---|---|---|
+| toolkit interpreter, old 4096-tag cap (before) | about 20 to 24 | 5 to 7 | terrain and shadows only |
+| toolkit interpreter, cap lifted (`--vu1 interp`) | 3.9 | 1.3 | complete |
+| PCSX2 microVU, cap lifted (default) | 30 to 33 | 9 to 12 | complete |
+- The log line `[dma] longest chain so far: 36486 tags` settles the missing units: the battle's
+  display list is about nine times the old cap, so nine tenths of each frame was never sent.
+  With the cap gone the units, textures and HUD draw (Liu Bei, troop count, the balance bar).
+- microVU ran 8.4 million programs (2.39 billion VU cycles, 8.4 million XGKICKs) in 90 s with no
+  budget stop and no JIT cache reset, about 7.7 times the interpreter's rate on the same list.
+- The renderer now has real work: about 486,000 primitives per second (13,000 before) and the GS
+  thread is 68% busy. The battle is at half speed; the next profile decides between the game
+  thread and the renderer.

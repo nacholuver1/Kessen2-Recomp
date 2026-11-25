@@ -10,6 +10,8 @@
 // --input SCRIPT   scripted controller input, e.g. "8:cross 20:start 25:cross*10" (seconds:button,
 //                  +button for chords, *N to repeat every second N times)
 // --probe LIST     count and log calls of recompiled functions (hex addresses, comma separated)
+// --vu1 ENGINE     VU1 engine: microvu (PCSX2 recompiler, default), pcsx2interp (PCSX2 interpreter),
+//                  interp (the toolkit's interpreter; slow)
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
@@ -17,6 +19,7 @@
 #include "kessen2_overrides.h"
 #include "overlay_manager.h"
 #include "probes.h"
+#include "vu1_microvu.h"
 #include "runtime/ee_scheduler.h"
 #include "screenshots.h"
 
@@ -39,6 +42,7 @@ namespace
         int seconds = 0;
         bool idleSkip = true;
         bool hostCatchUp = true;
+        kessen2::Vu1Engine vu1 = kessen2::Vu1Engine::MicroVU;
         std::string shotsDir;
         int shotEvery = 10;
     };
@@ -67,7 +71,7 @@ namespace
             {
                 opt.hostCatchUp = false;
             }
-            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input")
+            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input" || a == "--vu1")
             {
                 const char *v = next();
                 if (!v)
@@ -89,6 +93,14 @@ namespace
                         return false;
                     }
                 }
+                else if (a == "--vu1")
+                {
+                    if (!kessen2::parseVu1Engine(v, opt.vu1))
+                    {
+                        std::cerr << "[kessen2] --vu1 takes microvu, pcsx2interp or interp" << std::endl;
+                        return false;
+                    }
+                }
                 else if (a == "--probe")
                 {
                     if (!kessen2::requestProbes(v))
@@ -106,7 +118,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -206,6 +218,8 @@ int main(int argc, char *argv[])
                                         [](PS2Runtime &, void *) {},
                                         nullptr);
         }
+        // Before initialize(): the VU1 engine lends its memory to the runtime.
+        kessen2::prepareVu1(opt.vu1);
         if (!runtime.initialize("Kessen II PC"))
         {
             std::cerr << "[kessen2] runtime initialisation failed\n";
@@ -223,6 +237,7 @@ int main(int argc, char *argv[])
         PS2Runtime::setIoPaths(paths);
         kessen2::installOverlays();
         kessen2::installProbes(runtime);
+        kessen2::installVu1(runtime);
         runtime.eeScheduler().setHostTimeCatchUp(opt.hostCatchUp);
         std::cout << "[kessen2] elf=" << paths.elfPath.string() << " iso=" << paths.cdImage.string() << std::endl;
 
@@ -273,6 +288,7 @@ int main(int argc, char *argv[])
                   << " ee_cycles=" << eeCycles << " caught_up=" << (eeCycles ? 100.0 * caughtUp / eeCycles : 0.0) << "%" << std::endl;
         kessen2::printOverlayStats();
         kessen2::printProbeTotals();
+        std::cout << kessen2::vu1Stats() << std::endl;
         std::cout << "[kessen2] run ended" << std::endl;
     }
     catch (const std::exception &e)
