@@ -38,8 +38,10 @@ game's executable with PS2Recomp. The game files come from the player's own disc
 - `docs/research.md`: what we know about the game, its serials, PCSX2 notes and other projects.
 - `docs/agents/symptoms.md`: symptom → cause → first cheap check. Add a row for every bug solved.
 - `external/PS2Recomp`: our fork (nacholuver1/PS2Recomp), with the `upstream` remote pointing at
-  ran-j. Pinned at e5636981 (2026-10-22). Move the pin one fix at a time. Credit cherry-picked
-  upstream PRs and keep their authors.
+  ran-j. Branch `kessen2`: upstream e5636981 (2026-10-22), plus cherry-picked upstream PRs (#410,
+  #328, #332, #331, #336, #376, #412) and our own fixes; the list is in THIRD_PARTY_NOTICES.md and
+  docs/research.md. Move the pin one fix at a time. Credit cherry-picked upstream PRs and keep
+  their authors.
 - `app/`: our exe.
   - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`.
   - `kessen2_overrides.cpp`: game-specific hooks, keyed by address.
@@ -60,7 +62,9 @@ game's executable with PS2Recomp. The game files come from the player's own disc
   - Don't ask for a BIOS, and never download one.
 - **PS2Recomp toolkit build:** `out\ps2recomp` (Release), built from `external\PS2Recomp`.
   - Run `ps2x_tests.exe` from `external\PS2Recomp`, because it reads the source headers.
-  - 446 of 446 tests pass at e5636981.
+  - 459 of 459 tests pass on branch `kessen2` at 190deb4 (446 at upstream e5636981).
+  - Rebuild and rerun them after every fork change, and check the test exe is fresh: a stale
+    exe once reported "446 passed" over a test file that did not compile.
 
 ## How to debug a stall (cheapest first)
 1. `kessen2.exe --seconds 30 --shots-dir work/shots/x`. Read the `[kessen2] stats` and

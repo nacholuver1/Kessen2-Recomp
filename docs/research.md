@@ -366,3 +366,25 @@ after the FMV (title screen), input.
 - **Yield loops:** collapse yields by a thread alone at its priority, then jump time to the next
   event (Metropolismania-PC STATUS item 13). Our host-time catch-up covers the second half.
 - **Movie audio** goes through ADMA into SPU2, not only the ring callback (Tobiichi, socom).
+
+## State at the end of 2026-11-24
+- **Fork** branch `kessen2` at 190deb4 (not pushed): upstream e5636981, 7 upstream PRs (18 commits by
+  their authors) and 10 commits of ours.
+- **Toolkit tests:** 459/459. Codex reviewed our fork commits in two rounds: "No issues found".
+- **Game:** a 200-second unattended run boots, plays the KOEI logo movie to its end
+  (`sceMpegIsEnd` = 1), reopens the stream and plays the opening movie continuously, with a
+  different full picture at every 12-second sample.
+  - 59.95 VBlank/s.
+  - No missing-target jumps, dropped callbacks or arena errors in the log.
+- **Not verified:**
+  - sound (nobody has listened);
+  - what follows the opening movie (it is longer than 200 s; the title screen needs Start);
+  - controller input;
+  - the 113 swappable overlays, which are not recompiled yet. Anything past the title screen that
+    loads `sopen`, `politact`, `warconf` or an effect overlay will stop there.
+- **Next, in order:**
+  1. Known-blockers survey for input and pad (libpad/PADMAN), movie audio (ADMA/SPU2) and the
+     title screen. SOP §1 was updated today to require this before each new subsystem.
+  2. A run with the user pressing Start to get past the movie.
+  3. Overlay swapping: the design is in "Overlays: state of the toolkit" above. Start from
+     Sinan-Karakaya 1d4c4dc1 "dispatch overlaid code" and upstream issue #438.
