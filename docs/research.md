@@ -416,3 +416,54 @@ The user ran the build by hand, with screenshots every 5 s (`work/shots/play`, l
     (BSD) and PCSX2 `pcsx2/SPU2` (GPL-3.0).
 - **Log tip:** PowerShell's `*>` writes UTF-16. Convert before grepping:
   `iconv -f UTF-16LE -t UTF-8 play.log`.
+
+## Overlay swapping (built 2026-11-24/25)
+**Survey first** (SOP §1). Two PS2Recomp game projects had already solved MWo3 overlays:
+- Sinan-Karakaya/DQ8-Recompiled and victor-takai/rogue-galaxy-recomp. Each overlay gets its own
+  recompiler run and its own function table, and the runtime asks a host resolver for addresses the
+  resident table does not have (Sinan-Karakaya/PS2Recomp 1d4c4dc1).
+- Upstream issue #438 is still an RFC with no replies. Its prototype (Tzeentchnet 4301048, by drako)
+  gives the recompiler `symbol_prefix`, `table_register_function` and `table_end_min`.
+
+**What we built**
+- **Fork (0caa98f):**
+  - the prototype commit cherry-picked;
+  - `PS2Runtime::setOverlayResolver` (ours, smaller than the FunctionRegion design);
+  - a register-function set may omit the ELF entry point.
+- **`tools/py/make_overlay_sets.py`**, per overlay:
+  1. Analysis ELF = boot + app.bin + the overlay.
+  2. Ghidra export, about a minute each, cached with a manifest.
+  3. Keep the rows inside the overlay's **code part** only.
+  4. Run ps2_recomp with prefix `ovlNNN_` into `generated/ovl/NNN`.
+  - `--jobs N` runs sets in parallel.
+- **MWo3 header, corrected:** +0x0C is the size of the code part (header included) and +0x10 the size
+  of the data part.
+  - Resident code calls fixed slot addresses (0x868A70, 0x860660, 0x868940, 0x860080 ...), so Ghidra
+    makes a "function" there in every overlay, code or not.
+  - In the first full run 31 of 113 sets failed with 43,105 unhandled instructions. Every one was
+    in a data part and none in a code part.
+  - With the filter: **113 sets, 32,827 functions, 0 errors.**
+- **`app/overlay_manager.cpp`:** on each lookup the resolver reads the MWo3 header in guest memory at
+  the slot base (magic, index at +4, load address at +8) and uses that overlay's table.
+  - There is no loader hook, so nothing can get out of step.
+  - It is safe because the game loads an overlay with one synchronous sceCdRead, and the runtime
+    stores guest addresses, never host function pointers.
+- **Loader:** resident 0x142AF0(a0 = MWo3 index) loads an overlay. The scene state machine at
+  0x641DB0 loads one and then calls a fixed entry in the slot.
+- **`tools/py/merge_resident_csv.py`:** resident functions that only overlays refer to were missing
+  (`missing-target source=0x868f78 target=0x148590`). The resident list now gains:
+  - the rows the overlay analyses found inside resident code areas;
+  - gap-filled unreferenced code.
+  - The added rows are listed in `work/recomp/resident-added-rows.csv`.
+- **Scripted input:** `--input "t:button ..."` in game time (VBlank count / 59.94).
+
+**Result with sets 2-6:** the game ran past "new game" through sopen -> politact -> sopen -> evs ->
+warconf -> efbase (77,322 overlay lookups, 7 switches) and stopped at effect overlay #105
+(efevtt01), not generated at that point. All 113 are generated now.
+
+**Codex review of the overlay code:** 10 points.
+- **Fixed:** manifests for cached sets; the Size column after clamping; duplicate indices; the
+  registry includes validated sets only; a report of added resident rows; a header load-address
+  check.
+- **Not bugs here, with reasons recorded in the code:** torn header (single synchronous read);
+  stale function pointers (none stored); the time-critical lookup path (77k lookups in 150 s).

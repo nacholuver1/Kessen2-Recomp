@@ -10,8 +10,9 @@ load + 0x80 (boot 4 showed that stripping it shifts every function by 0x80).
   +0x00 'MWo3'
   +0x04 overlay index (1-based)
   +0x08 load address
-  +0x0C size of the loaded image, counted from the start of the file (header included)
-  +0x10 size of a second block that follows it (purpose not yet known)
+  +0x0C size of the CODE part, counted from the start of the file (header included)
+  +0x10 size of the DATA part that follows the code (initialised data; Ghidra "functions" found
+        there are false positives: see make_overlay_sets.py)
   +0x14 BSS size
   +0x18 / +0x1C BSS start: always load + image + extra, rounded up to 0x80. The two fields are equal
                 in all 114 overlays.

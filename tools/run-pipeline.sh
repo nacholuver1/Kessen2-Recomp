@@ -61,9 +61,9 @@ fi
 if [ $do_overlays = 1 ]; then
     # Overlay sets to build, by MWo3 index (see game/overlays/overlays.json). About a minute each;
     # existing sets are kept unless K2_OVERLAYS_FORCE=1.
-    log "overlays: ${K2_OVERLAYS:-2 3 4 5 6}"
+    log "overlays: ${K2_OVERLAYS:-all}"
     # shellcheck disable=SC2086
-    python -I tools/py/make_overlay_sets.py ${K2_OVERLAYS_FORCE:+--force} ${K2_OVERLAYS:-2 3 4 5 6}
+    python -I tools/py/make_overlay_sets.py ${K2_OVERLAYS_FORCE:+--force} --jobs ${K2_JOBS:-4} ${K2_OVERLAYS:-all}
     cmake -S . -B out/kessen2 > work/build/configure.log 2>&1 || { tail -5 work/build/configure.log; exit 1; }
 fi
 if [ $do_config = 1 ]; then
@@ -87,9 +87,11 @@ fi
 if [ $do_build = 1 ]; then
     big=$(find generated -name "*.cpp" -size +4M ! -name register_functions.cpp | head -3)
     [ -z "$big" ] || { echo "generated files over 4 MB (a folded Ghidra function?): $big"; exit 1; }
-    log "build (full rebuild after a regeneration: ~17 minutes)"
+    # One project at a time: each project already compiles on every core (/MP), and 113 overlay
+    # projects in parallel ran a 16 GB machine out of memory. K2_BUILD_JOBS raises it.
+    log "build (full rebuild after a regeneration: ~25 minutes)"
     before=$(stat -c %Y out/kessen2/Release/kessen2.exe 2>/dev/null || echo 0)
-    cmake --build out/kessen2 --config Release --target kessen2 --parallel > work/build/build.log 2>&1 || { grep -a -E ' error |fatal error' work/build/build.log | head; exit 1; }
+    cmake --build out/kessen2 --config Release --target kessen2 --parallel ${K2_BUILD_JOBS:-1} > work/build/build.log 2>&1 || { grep -a -E ' error |fatal error' work/build/build.log | head; exit 1; }
     after=$(stat -c %Y out/kessen2/Release/kessen2.exe)
     [ "$after" -gt "$before" ] || { echo "kessen2.exe was not relinked: the build ran old code"; exit 1; }
     log "built out/kessen2/Release/kessen2.exe"

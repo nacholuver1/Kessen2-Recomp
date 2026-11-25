@@ -140,6 +140,13 @@ def main():
     gaps = [g for g in gaps if int(g[1], 16) not in starts and int(g[1], 16) >= BOOT_BASE + 8
             and not (APP_BASE <= int(g[1], 16) < APP_BASE + 0x80)]
 
+    # A reviewable list of what was added (work/ is gitignored).
+    os.makedirs(ROOT + '/work/recomp', exist_ok=True)
+    with open(ROOT + '/work/recomp/resident-added-rows.csv', 'w', newline='') as f:
+        w = csv.writer(f, lineterminator='\n')
+        w.writerow(['Source', 'Name', 'Start', 'End', 'Size'])
+        w.writerows([['overlay-analysis'] + r for r in added_overlay] + [['gap-fill'] + g for g in gaps])
+
     merged = rows + added_overlay + gaps
     merged.sort(key=lambda r: (int(r[1], 16), r[0]))
     with open(dst, 'w', newline='') as f:

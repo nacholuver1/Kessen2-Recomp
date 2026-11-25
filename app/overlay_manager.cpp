@@ -8,6 +8,14 @@
 // Which overlay is active is read from guest memory on every lookup: the game loads the whole
 // file, 0x80-byte header included, so the word at slot + 4 is the index of the overlay that is in
 // the slot right now. Nothing has to hook the loader and nothing can get out of step with it.
+//
+// Why that is safe here: the game reads an overlay with one sceCdRead, which the runtime
+// performs as a single copy on the guest executor thread, so guest code never runs between
+// "header written" and "code written". The runtime keeps guest ADDRESSES for handlers,
+// callbacks and thread entries and looks the function up when it invokes them, so no host
+// function pointer outlives a swap (checked 2026-11-25: no RecompiledFunction is stored
+// anywhere outside the tables). If a game ever streamed an overlay in pieces while its old
+// code could still run, this would need a load hook instead.
 #include "overlay_manager.h"
 
 #include "overlay_registry.h"
@@ -62,9 +70,11 @@ namespace
             {
                 continue;
             }
-            if (readU32(rdram, slot.base) != kMagicMWo3)
+            // The header must name this slot as its load address: anything else is not an
+            // overlay image the game loaded here (nothing loaded yet, or the slot reused).
+            if (readU32(rdram, slot.base) != kMagicMWo3 || readU32(rdram, slot.base + 8u) != slot.base)
             {
-                return nullptr; // nothing loaded in this slot (yet)
+                return nullptr;
             }
             const uint32_t index = readU32(rdram, slot.base + 4u);
             const auto it = g_tables.find(index);
