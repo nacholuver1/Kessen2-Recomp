@@ -1,10 +1,17 @@
 // Kessen II PC: entry point. Loads the player's boot ELF, points the runtime at their disc image
 // and runs the recompiled game.
 //
-//   kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N]
+//   kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip]
+//           [--shots-dir <folder> [--shot-every N]]
 //
-// --seconds N stops the run after N seconds of wall time (for unattended test runs).
+// --seconds N      stop after N seconds of wall time (for unattended test runs)
+// --no-idle-skip   let the main loop spin while it waits for VBlank (for A/B measurements)
+// --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
+
+#include "kessen2_overrides.h"
+#include "runtime/ee_scheduler.h"
+#include "screenshots.h"
 
 #include <atomic>
 #include <chrono>
@@ -21,7 +28,20 @@ namespace
         std::filesystem::path iso = "game/Kessen II (USA).iso";
         std::filesystem::path elf = "game/disc/SLUS_202.75";
         int seconds = 0;
+        bool idleSkip = true;
+        std::string shotsDir;
+        int shotEvery = 10;
     };
+
+    bool parseCount(const char *v, long max, int &out)
+    {
+        char *end = nullptr;
+        const long s = std::strtol(v, &end, 10);
+        if (end == v || *end != '\0' || s <= 0 || s > max)
+            return false;
+        out = static_cast<int>(s);
+        return true;
+    }
 
     bool parseArgs(int argc, char *argv[], Options &opt)
     {
@@ -29,7 +49,11 @@ namespace
         {
             const std::string a = argv[i];
             auto next = [&]() -> const char * { return (i + 1 < argc) ? argv[++i] : nullptr; };
-            if (a == "--iso" || a == "--elf" || a == "--seconds")
+            if (a == "--no-idle-skip")
+            {
+                opt.idleSkip = false;
+            }
+            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every")
             {
                 const char *v = next();
                 if (!v)
@@ -41,13 +65,18 @@ namespace
                     opt.iso = v;
                 else if (a == "--elf")
                     opt.elf = v;
-                else
-                    opt.seconds = std::atoi(v);
+                else if (a == "--shots-dir")
+                    opt.shotsDir = v;
+                else if (!parseCount(v, 86400, a == "--seconds" ? opt.seconds : opt.shotEvery))
+                {
+                    std::cerr << "[kessen2] " << a << " needs a whole number from 1 to 86400\n";
+                    return false;
+                }
             }
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -70,9 +99,31 @@ int main(int argc, char *argv[])
         return 2;
     }
 
+    // Declared outside the try block so that every exit path, an exception included, can stop
+    // and join the watchdog (destroying a joinable std::thread calls std::terminate).
+    std::atomic<bool> done{false};
+    std::thread watchdog;
+    auto stopWatchdog = [&]()
+    {
+        done.store(true);
+        if (watchdog.joinable())
+            watchdog.join();
+    };
+
     try
     {
+        kessen2::setIdleSkip(opt.idleSkip);
         PS2Runtime runtime;
+        if (!opt.shotsDir.empty())
+        {
+            std::filesystem::create_directories(opt.shotsDir);
+            kessen2::configureScreenshots(std::filesystem::absolute(opt.shotsDir).generic_string(), opt.shotEvery);
+            // The runtime calls the draw callback once per presented frame; it must be set before initialize().
+            runtime.setDebugUiCallbacks([](PS2Runtime &, void *) {},
+                                        [](PS2Runtime &, void *) { kessen2::screenshotTick(); },
+                                        [](PS2Runtime &, void *) {},
+                                        nullptr);
+        }
         if (!runtime.initialize("Kessen II PC"))
         {
             std::cerr << "[kessen2] runtime initialisation failed\n";
@@ -90,8 +141,6 @@ int main(int argc, char *argv[])
         PS2Runtime::setIoPaths(paths);
         std::cout << "[kessen2] elf=" << paths.elfPath.string() << " iso=" << paths.cdImage.string() << std::endl;
 
-        std::atomic<bool> done{false};
-        std::thread watchdog;
         if (opt.seconds > 0)
         {
             watchdog = std::thread([&runtime, &done, s = opt.seconds]()
@@ -113,15 +162,28 @@ int main(int argc, char *argv[])
                 } });
         }
 
+        const auto started = std::chrono::steady_clock::now();
         runtime.run();
-        done.store(true);
-        if (watchdog.joinable())
-            watchdog.join();
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        stopWatchdog();
+        const kessen2::Stats st = kessen2::stats();
+        const uint64_t vsyncs = runtime.eeScheduler().currentVSyncTick();
+        std::cout << "[kessen2] stats seconds=" << elapsed << " vsync=" << vsyncs << " (" << vsyncs / elapsed << "/s)"
+                  << " frames=" << st.framesReleased << " (" << st.framesReleased / elapsed << "/s)"
+                  << " polls=" << st.polls << " waits=" << st.waits
+                  << " idle_skip=" << (opt.idleSkip ? "on" : "off") << std::endl;
         std::cout << "[kessen2] run ended" << std::endl;
     }
     catch (const std::exception &e)
     {
+        stopWatchdog();
         std::cerr << "[kessen2] fatal exception: " << e.what() << std::endl;
+        return 1;
+    }
+    catch (...)
+    {
+        stopWatchdog();
+        std::cerr << "[kessen2] fatal exception: unknown" << std::endl;
         return 1;
     }
     std::cout.flush();

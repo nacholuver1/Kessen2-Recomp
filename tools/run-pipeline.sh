@@ -2,14 +2,21 @@
 # Full analysis + recompile + build pipeline, from the player's disc image to kessen2.exe.
 #   sh tools/run-pipeline.sh [--from STEP]
 # Steps: extract, elf, ghidra, analyzer, config, recomp, build. Every output is under game/,
-# work/, generated/ or out/ (all gitignored). Ghidra runs headless through tools/ghidra-headless.ps1.
-set -e
+# work/, generated/ or out/ (all gitignored).
+# Needs, once per clone (docs/research.md, "Build and first boot"):
+#   cmake -S external/PS2Recomp -B out/ps2recomp && cmake --build out/ps2recomp --config Release
+#   cmake -S . -B out/kessen2        (after the first recomp step: it needs generated/ to exist)
+set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 ISO="game/Kessen II (USA).iso"
-FROM=${2:-extract}
-[ "$1" = "--from" ] || FROM=extract
 steps="extract elf ghidra analyzer config recomp build"
+case "$#:${1:-}" in
+    0:) FROM=extract ;;
+    2:--from) FROM=$2 ;;
+    *) echo "usage: sh tools/run-pipeline.sh [--from STEP]   (steps: $steps)"; exit 2 ;;
+esac
+mkdir -p work/build work/recomp game/analysis
 run=0
 for s in $steps; do [ "$s" = "$FROM" ] && run=1; eval "do_$s=$run"; done
 [ $run = 1 ] || { echo "unknown step $FROM (one of: $steps)"; exit 2; }
@@ -30,7 +37,11 @@ if [ $do_ghidra = 1 ]; then
     export JAVA_HOME="${K2_JDK:-D:\\Tools\\jdk\\jdk-25.0.5.1+2}"
     rm -rf work/ghidra && mkdir -p work/ghidra/proj work/ghidra/scripts
     rm -f game/analysis/kessen2_ghidra.csv game/analysis/kessen2_ghidra.toml   # no stale exports
-    cp external/PS2Recomp/ps2xRecomp/tools/ghidra/ExportPS2Functions.java tools/ghidra/ExportPS2Functions.properties work/ghidra/scripts/
+    cp external/PS2Recomp/ps2xRecomp/tools/ghidra/ExportPS2Functions.java work/ghidra/scripts/
+    # Headless answers for the script's two askFile prompts (the key is prompt text + button text).
+    A=$(cygpath -m "$ROOT/game/analysis")
+    printf 'Choose output TOML config file Save = %s/kessen2_ghidra.toml\nChoose output CSV file Save = %s/kessen2_ghidra.csv\n' \
+        "$A" "$A" > work/ghidra/scripts/ExportPS2Functions.properties
     # Called through cmd so that no PowerShell execution policy is involved.
     cmd.exe //c "$(cygpath -w "$GHIDRA/support/analyzeHeadless.bat")" "$(cygpath -w "$ROOT/work/ghidra/proj")" kessen2 \
         -import "$(cygpath -w "$ROOT/game/analysis/SLUS_202.75.app.elf")" -overwrite \

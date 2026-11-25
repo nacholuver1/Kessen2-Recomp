@@ -9,6 +9,9 @@ set(PS2X_BUILD_RECOMP OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_ANALYZER OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_TEST OFF CACHE BOOL "" FORCE)
 set(PS2X_BUILD_STUDIO OFF CACHE BOOL "" FORCE)
+# The per-function enter/exit log writes two flushed lines per guest call (1.7 GB in 2 minutes);
+# turn it on only to trace a specific call path: -DPS2X_ENABLE_FUNCTION_LOG_TRACKER=ON
+set(PS2X_ENABLE_FUNCTION_LOG_TRACKER OFF CACHE BOOL "Log every guest function enter/exit (very slow)")
 add_subdirectory(external/PS2Recomp)
 
 # Generated code comes from tools/py/make_recomp_config.py + ps2_recomp; it is never committed.
@@ -19,7 +22,7 @@ if(NOT K2_GENERATED_SOURCES)
                         "(docs/research.md, 'Analysis pipeline').")
 endif()
 
-add_executable(kessen2 app/main.cpp)
+add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)

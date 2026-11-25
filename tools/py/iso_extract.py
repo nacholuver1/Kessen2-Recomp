@@ -42,11 +42,24 @@ def extract(f, iso_size, name, lba, size, dest):
         o.write(data)
 
 
-def extract_tree(f, iso_size, lba, size, dest):
+def safe_name(name):
+    """ISO record name -> a plain file name; refuses anything that could leave the output folder."""
+    base = name.split(';')[0]
+    ok = base and base not in ('.', '..') and all(c.isalnum() or c in '._-' for c in base)
+    assert ok, f'refusing unsafe name in the disc image: {name!r}'
+    return base
+
+
+def extract_tree(f, iso_size, lba, size, dest, depth=0, seen=None):
+    seen = set() if seen is None else seen
+    assert depth <= 8, 'directory nesting deeper than ISO 9660 allows: malformed image?'
+    assert lba not in seen, 'directory loop in the disc image'
+    seen.add(lba)
+    assert size <= 16 << 20 and lba * SECTOR + size <= iso_size, 'directory extent out of range'
     for name, l, s, is_dir in read_dir(f, lba, size):
-        base = name.split(';')[0]
+        base = safe_name(name)
         if is_dir:
-            extract_tree(f, iso_size, l, s, os.path.join(dest, base))
+            extract_tree(f, iso_size, l, s, os.path.join(dest, base), depth + 1, seen)
         else:
             extract(f, iso_size, name, l, s, os.path.join(dest, base))
             print(f'  {os.path.join(dest, base)} ({s} bytes)')
@@ -69,9 +82,9 @@ def main():
             print(f'{name:24} lba={lba:8} size={size:11}{" <dir>" if is_dir else ""}')
             base = name.split(';')[0]
             if is_dir and base in dirs:
-                extract_tree(f, iso_size, lba, size, os.path.join(out, base))
+                extract_tree(f, iso_size, lba, size, os.path.join(out, safe_name(name)))
             elif not is_dir and base in names:
-                extract(f, iso_size, name, lba, size, os.path.join(out, base))
+                extract(f, iso_size, name, lba, size, os.path.join(out, safe_name(name)))
 
 
 if __name__ == '__main__':
