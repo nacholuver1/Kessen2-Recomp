@@ -1,14 +1,16 @@
 """Extract Kessen II code overlays (Metrowerks 'MWo3') from LINKDATA.BNS inside the disc image.
 
 Usage: python -I tools/py/bns_overlays.py <iso> <out_dir>
-Writes <out_dir>/NNN_<name>.bin (payload only, header stripped) and <out_dir>/overlays.json.
+Writes <out_dir>/NNN_<name>.bin (the loaded image, header included) and <out_dir>/overlays.json.
 All output is game data: keep it under game/ (gitignored).
 
-MWo3 header (0x80 bytes, little-endian), worked out from the US disc:
+MWo3 header (0x80 bytes, little-endian), worked out from the US disc. The header is part of the
+loaded image: the file is loaded from its first byte at the load address, so code starts at
+load + 0x80 (boot 4 showed that stripping it shifts every function by 0x80).
   +0x00 'MWo3'
   +0x04 overlay index (1-based)
   +0x08 load address
-  +0x0C size of the loaded image (code + initialised data)
+  +0x0C size of the loaded image, counted from the start of the file (header included)
   +0x10 size of a second block that follows it (purpose not yet known)
   +0x14 BSS size
   +0x18 / +0x1C BSS start: always load + image + extra, rounded up to 0x80. The two fields are equal
@@ -59,11 +61,12 @@ def main():
                 continue
             idx, load, img, extra, bss, a18, a1c = struct.unpack_from('<7I', head, 4)
             name = head[0x20:0x40].split(b'\0')[0].decode('ascii')
-            assert sec * SECTOR + HDR + img + extra <= size, f'overlay {idx} runs past the end of LINKDATA.BNS'
+            assert sec * SECTOR + img + extra <= size, f'overlay {idx} runs past the end of LINKDATA.BNS'
             assert a18 == a1c == (load + img + extra + 0x7f) & ~0x7f, f'overlay {idx}: unexpected header layout'
             assert name and all(c.isalnum() or c in '._' for c in name), f'overlay {idx}: odd file name {name!r}'
-            payload = f.read(img + extra)
+            payload = head + f.read(img + extra - HDR)   # header included: it is loaded too
             assert len(payload) == img + extra, f'overlay {idx}: short read'
+            assert payload[:4] == b'MWo3'
             fn = f'{idx:03d}_{name}'
             with open(os.path.join(out, fn), 'wb') as o:
                 o.write(payload)

@@ -9,10 +9,12 @@ the analyzer's output shows up here instead of slipping through silently.
 """
 import re, sys, tomllib
 
-# Data that Ghidra marks as switch-case code: never recompile it.
+# Ranges that must never be recompiled, as ("@0xADDRESS", reason): address only.
+# NEVER write "name@0xADDR" here: ps2_recomp then also skips EVERY function with that name.
+# Two entries named caseD_3/caseD_5 once skipped 128 real switch-case blocks across the game.
+# Empty now: the officer-name table that needed skipping was only mistaken for code while
+# app.bin was extracted 0x80 bytes off (docs/research.md, boot 4).
 SKIP = [
-    ('caseD_3@0x00241978', 'data: officer name table, not code (Ghidra switch-target false positive)'),
-    ('caseD_5@0x0024B610', 'data: tail of the same table'),
 ]
 
 
@@ -47,8 +49,15 @@ def main():
     t = sub_once(r'^\[patches\].*?(?=^\[performance\])',
                  '[patches]\n# analyzer NOP patches removed: false positives (stores to data, not code)\n'
                  'instructions = []\n\n', t, 'drop analyzer patches')
-    skip = 'skip = [\n' + ''.join(f'  "{s}",  # {why}\n' for s, why in SKIP) + ']'
-    t = sub_once(r'^skip = \[\]$', skip, t, 'skip list')
+    starts = {int(line.split(',')[1], 16) for line in open(csv).read().splitlines()[1:] if line.count(',') >= 3}
+    for s, _ in SKIP:
+        assert s.startswith('@0x'), f'skip entry {s} must be address-only ("@0x..."), never name@address'
+        assert int(s[1:], 16) in starts, f'skip entry {s} is not a function start in the Ghidra CSV (stale?)'
+    for s, _ in EXTRA_STUBS:
+        assert int(s.split('@')[1], 16) in starts, f'hand binding {s} is not a function start in the Ghidra CSV'
+    if SKIP:
+        skip = 'skip = [\n' + ''.join(f'  "{s}",  # {why}\n' for s, why in SKIP) + ']'
+        t = sub_once(r'^skip = \[\]$', skip, t, 'skip list')
     extra = ''.join(f'  "{s}",  # hand binding: {why}\n' for s, why in EXTRA_STUBS)
     t = sub_once(r'^stubs = \[\n', lambda m: m.group(0) + extra, t, 'extra stubs')
     # End-state checks on the parsed config, not on the text.

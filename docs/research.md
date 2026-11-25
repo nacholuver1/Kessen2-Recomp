@@ -215,7 +215,40 @@ addresses: 2 at 0x7F1800 and 111 at 0x860000.
 - **Boot 3:** found LINKDATA.BNS at the real LSN, then spun at PC 0x114D20 inside 0x114C80, as
   predicted.
   - Bound as `sceCdDiskReady@0x00114C80` in `make_recomp_config.py` (EXTRA_STUBS).
-  - Boot 4 is pending the rebuild.
+- **Boot 4:** got past the disc-ready check: the vsync callback was set, DMA started and the first GS
+  primitive was drawn. Then it jumped to address 0 from inside app.bin.
+  - Cause: the MWo3 header is part of the loaded image (code starts at load + 0x80), but the
+    extractor had stripped it, so every app.bin function was recompiled 0x80 bytes too low.
+  - Evidence:
+
+    | Distinct call targets that land on a function start | Header kept | Header stripped |
+    |---|---|---|
+    | Boot ELF calls into app.bin (246) | 140 | 4 |
+    | app.bin internal calls (1,792) | 1,186 | 52 |
+    | sopen.bin internal calls (138) | 71 | 5 |
+
+  - Codex agreed it was the best explanation and asked for exactly this check before rebuilding.
+  - With the correct layout Ghidra no longer takes the officer-name table for code, so the
+    caseD_3/caseD_5 skips are gone.
+  - Those skips also had a bug: `name@addr` skip entries skip every function with that name, which
+    here meant 128 real switch cases. The config script now allows only address-only skips.
+- **Big function:** the next build hung on a 12 MB generated file. Ghidra had folded the shared tail
+  0x5F83F0 into FUN_005d10e0, a 60-byte body exported with a 160 KB range over 403 other functions.
+  - `tools/py/fix_ghidra_csv.py` trims such ranges to the next function start; it trimmed 1.
+  - The pipeline now refuses generated files over 4 MB (register_functions.cpp excepted).
+  - The same problem appears as #3a in kessen2's BRINGUP log.
+- **Boot 5:** no more jumps to missing code. The main loop then spun at 0x14D754 waiting for the
+  frame-busy flag.
+- **Fork commit 895c078:** the sceGsSyncVCallback handler is now called like an INTC handler, with
+  a0 = 2 (VBLANK_S) and a1 = 0. The runtime had passed the tick count, and Kessen's handler
+  returns early unless a0 == 2. Codex agreed that this should be fixed generically. Same finding as
+  kessen2 BRINGUP #5.
+- **Boot 6:** the frame loop runs. The double buffer swaps, textured sprites are drawn, DMA counts
+  rise and 73 frames were presented.
+  - It is very slow: 31 buffer swaps in 120 s.
+  - The main thread still sits in the poll at 0x14D754. Guest time follows counted EE cycles, so a
+    vsync spin burns host time (kessen2 BRINGUP #6/#8c).
+  - Next: an idle-loop skip and EE events following host time.
 - **The toolkit's aggressive logging is on by default:** a 2-minute run wrote 290 MB. Turn it off or
   filter it before long runs.
 
