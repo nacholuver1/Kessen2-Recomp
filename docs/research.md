@@ -388,3 +388,31 @@ after the FMV (title screen), input.
   2. A run with the user pressing Start to get past the movie.
   3. Overlay swapping: the design is in "Overlays: state of the toolkit" above. Start from
      Sinan-Karakaya 1d4c4dc1 "dispatch overlaid code" and upstream issue #438.
+
+## First play session by the user (2026-11-24, late)
+The user ran the build by hand, with screenshots every 5 s (`work/shots/play`, log `work/boot/play.log`).
+- **Works:**
+  - the KOEI logo and the opening movie, skippable with the pad;
+  - the **title screen** renders correctly through the toolkit's GS: title art, translucent text boxes,
+    font, button icons;
+  - the memory-card check runs and reports no save data ("There is no Chronological data on the
+    memory card ... Continue?");
+  - input reaches the game through the HLE libpad (`scePad*` are bound stubs);
+  - Start begins a new game, and a third movie stream plays (CdStreamStart generation 3) and can be
+    skipped.
+- **Black screen after that movie.** `[guest-branch:missing-target] kind=DirectCall op=JAL
+  source=0x641eb0 target=0x868a70`: app.bin calls into the 0x860000 overlay slot, which is not
+  recompiled. Of the 111 overlays for that slot, only `sopen.bin` (index 4) has a function start at
+  0x868A70, so the game had loaded **sopen**. This is the overlay blocker predicted in "Overlays:
+  state of the toolkit".
+- **No sound at all.** The toolkit has no SPU2 emulation.
+  - `ps2xIOP` keeps the SPU2 register range (0x1F900000) as plain storage.
+  - `ps2xRuntime/src/lib/ps2_audio.cpp` only plays VAG samples for one specific HLE sound-driver
+    profile.
+  - Kessen runs the real LIBSD, MODHSYN and KOEISND modules on the IOP, so its voices are written to
+    SPU2 registers that nothing mixes.
+  - It needs an SPU2 core. Leads for the survey: upstream forks sp00nznet `pr/iop-devices`
+    (c1b51425 SPU2 auto-DMA) and Sinan-Karakaya (SPU2 input path tests); Play! `Source/iop/Iop_Spu2*`
+    (BSD) and PCSX2 `pcsx2/SPU2` (GPL-3.0).
+- **Log tip:** PowerShell's `*>` writes UTF-16. Convert before grepping:
+  `iconv -f UTF-16LE -t UTF-8 play.log`.
