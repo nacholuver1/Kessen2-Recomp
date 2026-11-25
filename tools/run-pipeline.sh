@@ -1,7 +1,7 @@
 #!/bin/sh
 # Full analysis + recompile + build pipeline, from the player's disc image to kessen2.exe.
 #   sh tools/run-pipeline.sh [--from STEP]
-# Steps: extract, elf, ghidra, analyzer, config, recomp, build. Every output is under game/,
+# Steps: extract, elf, ghidra, analyzer, overlays, config, recomp, build. Every output is under game/,
 # work/, generated/ or out/ (all gitignored).
 # Needs, once per clone (docs/research.md, "Build and first boot"):
 #   cmake -S external/PS2Recomp -B out/ps2recomp && cmake --build out/ps2recomp --config Release
@@ -10,7 +10,7 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 ISO="game/Kessen II (USA).iso"
-steps="extract elf ghidra analyzer config recomp build"
+steps="extract elf ghidra analyzer overlays config recomp build"
 case "$#:${1:-}" in
     0:) FROM=extract ;;
     2:--from) FROM=$2 ;;
@@ -29,6 +29,8 @@ if [ $do_extract = 1 ]; then
 fi
 if [ $do_elf = 1 ]; then
     log elf
+    # The resident image: the boot ELF plus app.bin (overlay 1, loaded once at boot). The other
+    # 113 overlays share two load addresses and are recompiled as separate sets (step "overlays").
     python -I tools/py/make_combined_elf.py game/disc/SLUS_202.75 game/overlays game/analysis/SLUS_202.75.app.elf 001_app.bin
 fi
 if [ $do_ghidra = 1 ]; then
@@ -56,15 +58,26 @@ if [ $do_analyzer = 1 ]; then
     (cd game/analysis && "$ROOT/out/ps2recomp/ps2xAnalyzer/Release/ps2_analyzer.exe" SLUS_202.75.app.elf kessen2_analyzer.toml > "$ROOT/work/analyzer.log" 2>&1)
     grep -a 'SCE SDK symbol' work/analyzer.log
 fi
+if [ $do_overlays = 1 ]; then
+    # Overlay sets to build, by MWo3 index (see game/overlays/overlays.json). About a minute each;
+    # existing sets are kept unless K2_OVERLAYS_FORCE=1.
+    log "overlays: ${K2_OVERLAYS:-2 3 4 5 6}"
+    # shellcheck disable=SC2086
+    python -I tools/py/make_overlay_sets.py ${K2_OVERLAYS_FORCE:+--force} ${K2_OVERLAYS:-2 3 4 5 6}
+    cmake -S . -B out/kessen2 > work/build/configure.log 2>&1 || { tail -5 work/build/configure.log; exit 1; }
+fi
 if [ $do_config = 1 ]; then
     log config
     python -I tools/py/fix_ghidra_csv.py game/analysis/kessen2_ghidra.csv game/analysis/kessen2_ghidra.fixed.csv
-    python -I tools/py/make_recomp_config.py game/analysis/kessen2_analyzer.toml "$ROOT/game/analysis/kessen2_ghidra.fixed.csv" \
+    # Add what only the overlays know: resident functions they call, and unreferenced code.
+    python -I tools/py/merge_resident_csv.py game/analysis/kessen2_ghidra.fixed.csv game/analysis/kessen2_ghidra.merged.csv
+    python -I tools/py/make_recomp_config.py game/analysis/kessen2_analyzer.toml "$ROOT/game/analysis/kessen2_ghidra.merged.csv" \
         "$ROOT/game/analysis/SLUS_202.75.app.elf" work/recomp/kessen2.toml
 fi
 if [ $do_recomp = 1 ]; then
     log recomp
-    mkdir -p generated && find generated -mindepth 1 -delete
+    # Clear the resident set only: generated/ovl holds the overlay sets (a minute of Ghidra each).
+    mkdir -p generated && find generated -mindepth 1 -maxdepth 1 ! -name ovl -exec rm -rf {} +
     (cd generated && "$ROOT/out/ps2recomp/ps2xRecomp/Release/ps2_recomp.exe" "$ROOT/work/recomp/kessen2.toml" > "$ROOT/work/recomp/recomp.log" 2>&1)
     grep -a -E '^Functions processed|^Unhandled|^Warnings' work/recomp/recomp.log
     grep -a -q '^Unhandled instructions: 0$' work/recomp/recomp.log || { echo "recompiler reported unhandled instructions"; exit 1; }

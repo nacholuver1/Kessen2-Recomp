@@ -22,7 +22,8 @@ if(NOT K2_GENERATED_SOURCES)
                         "(docs/research.md, 'Analysis pipeline').")
 endif()
 
-add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp)
+add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp
+    app/overlay_manager.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)
@@ -40,3 +41,33 @@ target_link_libraries(kessen2 PRIVATE ps2_runtime "$<LINK_LIBRARY:WHOLE_ARCHIVE,
 
 # FFmpeg runtime DLLs (movie playback) next to the exe, the same way the toolkit stages its runner.
 ps2x_stage_ffmpeg_runtime_dlls(kessen2)
+
+# Swappable code overlays: one recompiled set per overlay (tools/py/make_overlay_sets.py), each in
+# generated/ovl/NNN with its own headers of the same names, so each set is its own library with its
+# own include directory. overlay_registry.cpp lists the sets and pulls them in.
+set(K2_OVERLAY_DIR "${K2_GENERATED_DIR}/ovl")
+if(NOT EXISTS "${K2_OVERLAY_DIR}/overlay_registry.cpp")
+    file(WRITE "${K2_OVERLAY_DIR}/overlay_registry.cpp"
+        "// No overlay sets generated yet (tools/py/make_overlay_sets.py).\n#include \"overlay_registry.h\"\n"
+        "extern const K2OverlaySet kK2OverlaySets[] = {{0u, nullptr, 0u, nullptr, nullptr}};\n")
+endif()
+add_library(k2_overlay_registry STATIC "${K2_OVERLAY_DIR}/overlay_registry.cpp")
+target_include_directories(k2_overlay_registry PRIVATE "${CMAKE_SOURCE_DIR}/app")
+target_link_libraries(k2_overlay_registry PUBLIC ps2_runtime)
+target_link_libraries(kessen2 PRIVATE k2_overlay_registry)
+
+file(GLOB K2_OVERLAY_SET_DIRS CONFIGURE_DEPENDS LIST_DIRECTORIES true "${K2_OVERLAY_DIR}/[0-9][0-9][0-9]")
+foreach(K2_OVL_DIR IN LISTS K2_OVERLAY_SET_DIRS)
+    get_filename_component(K2_OVL_TAG "${K2_OVL_DIR}" NAME)
+    file(GLOB K2_OVL_SOURCES CONFIGURE_DEPENDS "${K2_OVL_DIR}/*.cpp")
+    if(K2_OVL_SOURCES)
+        add_library(k2_ovl_${K2_OVL_TAG} STATIC ${K2_OVL_SOURCES})
+        target_include_directories(k2_ovl_${K2_OVL_TAG} PRIVATE "${K2_OVL_DIR}")
+        target_link_libraries(k2_ovl_${K2_OVL_TAG} PUBLIC ps2_runtime)
+        set_target_properties(k2_ovl_${K2_OVL_TAG} PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 64 FOLDER "overlays")
+        if(MSVC)
+            target_compile_options(k2_ovl_${K2_OVL_TAG} PRIVATE /MP /bigobj /FS)
+        endif()
+        target_link_libraries(k2_overlay_registry PUBLIC k2_ovl_${K2_OVL_TAG})
+    endif()
+endforeach()

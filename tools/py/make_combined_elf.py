@@ -21,9 +21,13 @@ def main():
         e = meta[name]
         load = int(e['load'], 16)
         payload = open(os.path.join(ov_dir, name), 'rb').read()
-        ph = next(i for i in range(phnum)
-                  if i not in used_ph and struct.unpack_from('<I', d, phoff + i * 32 + 8)[0] == load
-                  and struct.unpack_from('<I', d, phoff + i * 32 + 16)[0] == 0)
+        # Several overlays share a load address and each has its own (empty) segment; they differ in
+        # size, so take the first unused one this payload fits in.
+        ph = next((i for i in range(phnum)
+                   if i not in used_ph and struct.unpack_from('<I', d, phoff + i * 32 + 8)[0] == load
+                   and struct.unpack_from('<I', d, phoff + i * 32 + 16)[0] == 0
+                   and struct.unpack_from('<I', d, phoff + i * 32 + 20)[0] >= len(payload)), None)
+        assert ph is not None, f'{name}: no empty segment at {load:#x} is large enough'
         used_ph.add(ph)
         base = phoff + ph * 32
         sh = next(i for i in range(shnum)

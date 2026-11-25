@@ -26,7 +26,7 @@ def main():
     assert all(len(r) == 4 for r in rows), 'row with an unexpected number of fields'
     all_starts = {int(r[1], 16) for r in rows}
     fun_starts = sorted({int(r[1], 16) for r in rows if r[0].startswith('FUN_')})
-    trimmed, unsafe = [], []
+    trimmed, unsafe, nested = [], [], []
     for r in rows:
         if not r[0].startswith('FUN_'):
             continue
@@ -41,6 +41,11 @@ def main():
         if start + body <= nxt and far_has_row:
             trimmed.append((r[0], start, end, nxt, inside, body))
             r[2] = f'0x{nxt:08X}'
+        elif end - start <= 2 * body + 0x100:
+            # The body really spans the range: another function starts inside this one (a second
+            # entry into shared code). That is ordinary and the recompiler handles it like any
+            # entry label; trimming would drop instructions. Keep it as it is.
+            nested.append((r[0], start, end, nxt, body))
         else:
             unsafe.append((r[0], start, end, nxt, body))
     if unsafe:
@@ -54,7 +59,9 @@ def main():
         w.writerows(rows)
     for name, s, e, n, k, b in trimmed:
         print(f'  trimmed {name}: {s:#x}-{e:#x} -> {s:#x}-{n:#x} (body {b} bytes; {k} functions were inside)')
-    print(f'wrote {dst}: {len(rows)} rows, {len(trimmed)} trimmed')
+    for name, s, e, n, b in nested:
+        print(f'  kept nested {name}: {s:#x}-{e:#x} (body {b} bytes), another function starts at {n:#x}')
+    print(f'wrote {dst}: {len(rows)} rows, {len(trimmed)} trimmed, {len(nested)} nested kept')
 
 
 if __name__ == '__main__':

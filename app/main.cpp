@@ -7,11 +7,15 @@
 // --seconds N      stop after N seconds of wall time (for unattended test runs)
 // --no-idle-skip   let the main loop spin while it waits for VBlank (for A/B measurements)
 // --no-host-catchup  events wait for accounted EE cycles only (for A/B measurements)
+// --input SCRIPT   scripted controller input, e.g. "8:cross 20:start 25:cross*10" (seconds:button,
+//                  +button for chords, *N to repeat every second N times)
 // --probe LIST     count and log calls of recompiled functions (hex addresses, comma separated)
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
+#include "input_script.h"
 #include "kessen2_overrides.h"
+#include "overlay_manager.h"
 #include "probes.h"
 #include "runtime/ee_scheduler.h"
 #include "screenshots.h"
@@ -63,7 +67,7 @@ namespace
             {
                 opt.hostCatchUp = false;
             }
-            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe")
+            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input")
             {
                 const char *v = next();
                 if (!v)
@@ -77,6 +81,14 @@ namespace
                     opt.elf = v;
                 else if (a == "--shots-dir")
                     opt.shotsDir = v;
+                else if (a == "--input")
+                {
+                    if (!kessen2::parseInputScript(v))
+                    {
+                        std::cerr << "[kessen2] --input: bad script (expected e.g. \"8:cross 20:start 25:cross*10\")" << std::endl;
+                        return false;
+                    }
+                }
                 else if (a == "--probe")
                 {
                     if (!kessen2::requestProbes(v))
@@ -164,9 +176,18 @@ int main(int argc, char *argv[])
         {
             std::filesystem::create_directories(opt.shotsDir);
             kessen2::configureScreenshots(std::filesystem::absolute(opt.shotsDir).generic_string(), opt.shotEvery);
+        }
+        if (!opt.shotsDir.empty() || kessen2::hasInputScript())
+        {
             // The runtime calls the draw callback once per presented frame; it must be set before initialize().
             runtime.setDebugUiCallbacks([](PS2Runtime &, void *) {},
-                                        [](PS2Runtime &, void *) { kessen2::screenshotTick(); },
+                                        [](PS2Runtime &rt, void *)
+                                        {
+                                            // Game time (VBlanks at 59.94 Hz), not wall time: a loaded machine
+                                            // must not shift the script against what is on screen.
+                                            kessen2::applyInputScript(rt, static_cast<double>(rt.eeScheduler().currentVSyncTick()) / 59.94);
+                                            kessen2::screenshotTick();
+                                        },
                                         [](PS2Runtime &, void *) {},
                                         nullptr);
         }
@@ -185,6 +206,7 @@ int main(int argc, char *argv[])
         PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();
         paths.cdImage = std::filesystem::absolute(opt.iso);
         PS2Runtime::setIoPaths(paths);
+        kessen2::installOverlays();
         kessen2::installProbes(runtime);
         runtime.eeScheduler().setHostTimeCatchUp(opt.hostCatchUp);
         std::cout << "[kessen2] elf=" << paths.elfPath.string() << " iso=" << paths.cdImage.string() << std::endl;
@@ -234,6 +256,7 @@ int main(int argc, char *argv[])
                   << " idle_skip=" << (opt.idleSkip ? "on" : "off")
                   << " host_catchup=" << (opt.hostCatchUp ? "on" : "off")
                   << " ee_cycles=" << eeCycles << " caught_up=" << (eeCycles ? 100.0 * caughtUp / eeCycles : 0.0) << "%" << std::endl;
+        kessen2::printOverlayStats();
         kessen2::printProbeTotals();
         std::cout << "[kessen2] run ended" << std::endl;
     }

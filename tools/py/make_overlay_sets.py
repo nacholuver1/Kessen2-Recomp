@@ -1,0 +1,172 @@
+"""Recompile swappable code overlays, each as its own set (own symbol prefix, own function table).
+
+Usage: python -I tools/py/make_overlay_sets.py [--force] [--jobs N] INDEX|all [INDEX ...]   (e.g. 2 3 4 5 6)
+
+Many overlays share one load address, so they cannot live in the resident function table. For each
+overlay this script:
+  1. builds an analysis ELF: boot ELF + app.bin (resident) + this overlay, so Ghidra sees the calls
+     from resident code into the overlay and finds its entry points;
+  2. runs Ghidra headless with PS2Recomp's export script;
+  3. keeps only the rows inside the overlay's own address range (the resident code is recompiled
+     once, by the main pipeline);
+  4. runs ps2_recomp with symbol_prefix = ovlNNN_ and table_register_function = k2RegisterOvlNNN
+     into generated/ovl/NNN/.
+Finally it writes generated/ovl/overlay_registry.cpp, which lists every generated set for
+app/overlay_manager.cpp. Everything it writes is game-derived: generated/, game/ and work/ only.
+"""
+import csv, json, os, shutil, struct, subprocess, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).replace(os.sep, '/')
+GHIDRA = os.environ.get('K2_GHIDRA', 'D:/Tools/ghidra_12.2_PUBLIC')
+JDK = os.environ.get('K2_JDK', 'D:\\Tools\\jdk\\jdk-25.0.5.1+2')
+RECOMP = ROOT + '/out/ps2recomp/ps2xRecomp/Release/ps2_recomp.exe'
+EXPORT_SCRIPT = ROOT + '/external/PS2Recomp/ps2xRecomp/tools/ghidra/ExportPS2Functions.java'
+
+
+def run(cmd, log, **kw):
+    with open(log, 'wb') as f:
+        return subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw).returncode
+
+
+def win(p):
+    return p.replace('/', '\\')
+
+
+def make_set(entry, force):
+    idx, name = entry['index'], entry['name'][:-4]
+    tag = f'{idx:03d}'
+    load = int(entry['load'], 16)
+    end = load + int(entry['image_size'], 16) + int(entry['extra_size'], 16)
+    out = f'{ROOT}/generated/ovl/{tag}'
+    work = f'{ROOT}/work/ovl/{tag}'
+    ana = f'{ROOT}/game/analysis/ovl/{tag}'
+    if not force and os.path.exists(out + '/register_functions.cpp'):
+        print(f'[ovl {tag} {name}] up to date')
+        return True
+    for d in (work, ana):
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+    elf = f'{ana}/SLUS_202.75.ovl{tag}.elf'
+    if subprocess.run([sys.executable, '-I', ROOT + '/tools/py/make_combined_elf.py', ROOT + '/game/disc/SLUS_202.75',
+                       ROOT + '/game/overlays', elf, '001_app.bin', entry['file']],
+                      stdout=subprocess.DEVNULL).returncode != 0:
+        print(f'[ovl {tag}] combined ELF failed')
+        return False
+
+    # Ghidra: import + auto analysis + export, answers to the script's two askFile prompts.
+    os.makedirs(work + '/scripts')
+    os.makedirs(work + '/proj')
+    shutil.copy(EXPORT_SCRIPT, work + '/scripts/')
+    with open(work + '/scripts/ExportPS2Functions.properties', 'w', newline='\n') as f:
+        f.write(f'Choose output TOML config file Save = {ana}/ghidra.toml\n')
+        f.write(f'Choose output CSV file Save = {ana}/ghidra.csv\n')
+    env = dict(os.environ, JAVA_HOME=JDK)
+    run(['cmd.exe', '/c', win(GHIDRA + '/support/analyzeHeadless.bat'), win(work + '/proj'), 'k2ovl',
+         '-import', win(elf), '-overwrite', '-scriptPath', win(work + '/scripts'),
+         '-postScript', 'ExportPS2Functions.java', '-log', win(work + '/analysis.log')],
+        work + '/ghidra-console.log', env=env)
+    shutil.rmtree(work + '/proj', ignore_errors=True)   # the Ghidra project is large and not needed again
+    if not os.path.exists(ana + '/ghidra.csv'):
+        print(f'[ovl {tag}] Ghidra export failed: see {work}/ghidra-console.log')
+        return False
+
+    # Fix folded ranges on the full CSV, then keep the overlay's own rows.
+    if subprocess.run([sys.executable, '-I', ROOT + '/tools/py/fix_ghidra_csv.py', ana + '/ghidra.csv', ana + '/ghidra.fixed.csv'],
+                      stdout=subprocess.DEVNULL).returncode != 0:
+        print(f'[ovl {tag}] fix_ghidra_csv refused the export (unsafe overlap): check it by hand')
+        return False
+    with open(ana + '/ghidra.fixed.csv', newline='') as f:
+        rows = list(csv.reader(f))
+    # +0x80: the MWo3 header at the start of the image is data, never code.
+    keep = [r for r in rows[1:] if r and load + 0x80 <= int(r[1], 16) < end]
+    for r in keep:
+        if int(r[2], 16) > end:
+            r[2] = f'0x{end:08X}'
+    if not keep:
+        print(f'[ovl {tag}] no functions found inside 0x{load:X}-0x{end:X}')
+        return False
+    with open(ana + '/overlay.csv', 'w', newline='') as f:
+        w = csv.writer(f, lineterminator='\n')
+        w.writerow(rows[0])
+        w.writerows(keep)
+
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    with open(work + '/overlay.toml', 'w', newline='\n') as f:
+        f.write(f'''# Kessen II overlay {idx} ({name}): generated by tools/py/make_overlay_sets.py
+[general]
+input = "{elf}"
+ghidra_output = "{ana}/overlay.csv"
+output = "{out}/"
+single_file_output = false
+patch_syscalls = false
+patch_cop0 = true
+patch_cache = true
+symbol_prefix = "ovl{tag}_"
+table_register_function = "k2RegisterOvl{tag}"
+stubs = []
+skip = []
+
+[patches]
+instructions = []
+''')
+    rc = run([RECOMP, work + '/overlay.toml'], work + '/recomp.log', cwd=out)
+    log = open(work + '/recomp.log', 'rb').read().decode('utf-8', 'replace')
+    summary = [l for l in log.splitlines() if l.startswith(('Functions processed', 'Unhandled', 'Warnings'))]
+    ok = (rc == 0 and 'Unhandled instructions: 0' in log and 'skipped: 0, decode failures: 0' in log
+          and os.path.exists(out + '/register_functions.cpp'))
+    for fn in os.listdir(out) if os.path.isdir(out) else []:
+        if fn.endswith('.cpp') and b'// ERROR' in open(f'{out}/{fn}', 'rb').read():
+            ok = False
+            print(f'[ovl {tag}] // ERROR marker in {fn}')
+    print(f'[ovl {tag} {name}] 0x{load:X}-0x{end:X} rows={len(keep)} ' + ' | '.join(summary) + ('' if ok else '  FAILED'))
+    if not ok:
+        shutil.rmtree(out, ignore_errors=True)
+    return ok
+
+
+def write_registry(entries):
+    base = ROOT + '/generated/ovl'
+    os.makedirs(base, exist_ok=True)
+    have = [e for e in entries if os.path.exists(f'{base}/{e["index"]:03d}/register_functions.cpp')]
+    lines = ['// Generated by tools/py/make_overlay_sets.py: the overlay sets built into this exe.',
+             '#include "overlay_registry.h"', '']
+    for e in have:
+        t = f'{e["index"]:03d}'
+        lines.append(f'extern const uint32_t k2RegisterOvl{t}End;')
+        lines.append(f'void k2RegisterOvl{t}(PS2Runtime::RecompiledFunction *table, uint32_t base, uint32_t slotCount);')
+    lines += ['', 'extern const K2OverlaySet kK2OverlaySets[] = {']
+    for e in have:
+        t = f'{e["index"]:03d}'
+        lines.append(f'    {{{e["index"]}u, "{e["name"][:-4]}", {e["load"]}u, &k2RegisterOvl{t}End, &k2RegisterOvl{t}}},')
+    lines += ['    {0u, nullptr, 0u, nullptr, nullptr}, // terminator', '};', '']
+    with open(base + '/overlay_registry.cpp', 'w', newline='\n') as f:
+        f.write('\n'.join(lines))
+    print(f'registry: {len(have)} overlay set(s): ' + ' '.join(f'{e["index"]}:{e["name"][:-4]}' for e in have))
+
+
+def main():
+    args = sys.argv[1:]
+    force = '--force' in args
+    jobs = 1
+    if '--jobs' in args:
+        i = args.index('--jobs')
+        jobs = max(1, min(8, int(args[i + 1])))
+        del args[i:i + 2]
+    entries = json.load(open(ROOT + '/game/overlays/overlays.json'))
+    by_index = {e['index']: e for e in entries}
+    names = [a for a in args if a != '--force']
+    wanted = sorted(i for i in by_index if i != 1) if names == ['all'] else [int(a) for a in names]
+    assert 1 not in wanted, 'overlay 1 (app.bin) is resident: it belongs to the main pipeline'
+    # Each set is mostly subprocess work (Ghidra, ps2_recomp), so threads are enough.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(lambda idx: (idx, make_set(by_index[idx], force)), wanted))
+    failed = [idx for idx, ok in results if not ok]
+    write_registry(entries)
+    if failed:
+        raise SystemExit(f'failed overlays: {failed}')
+
+
+if __name__ == '__main__':
+    main()
