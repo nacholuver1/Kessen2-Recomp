@@ -3,6 +3,7 @@
 #include "screenshots.h"
 
 #include "raylib.h"
+#include "rlgl.h"
 
 #include <cstdio>
 #include <string>
@@ -39,6 +40,9 @@ namespace kessen2
         g_nextShot = now + g_everySeconds;
         char name[64];
         std::snprintf(name, sizeof(name), "/shot-%04d-%06.1fs.png", g_count++, now);
+        // raylib batches draw calls until EndDrawing; flush them so the picture just drawn is in the
+        // framebuffer we read (without this every capture was black).
+        rlDrawRenderBatchActive();
         Image image = LoadImageFromScreen();
         ExportImage(image, (g_dir + name).c_str());
         UnloadImage(image);

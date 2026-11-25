@@ -6,6 +6,7 @@
 //
 // --seconds N      stop after N seconds of wall time (for unattended test runs)
 // --no-idle-skip   let the main loop spin while it waits for VBlank (for A/B measurements)
+// --no-host-catchup  events wait for accounted EE cycles only (for A/B measurements)
 // --probe LIST     count and log calls of recompiled functions (hex addresses, comma separated)
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
@@ -33,6 +34,7 @@ namespace
         std::filesystem::path elf = "game/disc/SLUS_202.75";
         int seconds = 0;
         bool idleSkip = true;
+        bool hostCatchUp = true;
         std::string shotsDir;
         int shotEvery = 10;
     };
@@ -56,6 +58,10 @@ namespace
             if (a == "--no-idle-skip")
             {
                 opt.idleSkip = false;
+            }
+            else if (a == "--no-host-catchup")
+            {
+                opt.hostCatchUp = false;
             }
             else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe")
             {
@@ -88,7 +94,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -180,6 +186,7 @@ int main(int argc, char *argv[])
         paths.cdImage = std::filesystem::absolute(opt.iso);
         PS2Runtime::setIoPaths(paths);
         kessen2::installProbes(runtime);
+        runtime.eeScheduler().setHostTimeCatchUp(opt.hostCatchUp);
         std::cout << "[kessen2] elf=" << paths.elfPath.string() << " iso=" << paths.cdImage.string() << std::endl;
 
         if (opt.seconds > 0)
@@ -219,10 +226,14 @@ int main(int argc, char *argv[])
         stopWatchdog();
         const kessen2::Stats st = kessen2::stats();
         const uint64_t vsyncs = runtime.eeScheduler().currentVSyncTick();
+        const uint64_t eeCycles = runtime.eeScheduler().snapshot().eeCycle;
+        const uint64_t caughtUp = runtime.eeScheduler().hostTimeCatchUpCycles();
         std::cout << "[kessen2] stats seconds=" << elapsed << " vsync=" << vsyncs << " (" << vsyncs / elapsed << "/s)"
                   << " frames=" << st.framesReleased << " (" << st.framesReleased / elapsed << "/s)"
                   << " polls=" << st.polls << " waits=" << st.waits
-                  << " idle_skip=" << (opt.idleSkip ? "on" : "off") << std::endl;
+                  << " idle_skip=" << (opt.idleSkip ? "on" : "off")
+                  << " host_catchup=" << (opt.hostCatchUp ? "on" : "off")
+                  << " ee_cycles=" << eeCycles << " caught_up=" << (eeCycles ? 100.0 * caughtUp / eeCycles : 0.0) << "%" << std::endl;
         kessen2::printProbeTotals();
         std::cout << "[kessen2] run ended" << std::endl;
     }
