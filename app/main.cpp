@@ -6,10 +6,12 @@
 //
 // --seconds N      stop after N seconds of wall time (for unattended test runs)
 // --no-idle-skip   let the main loop spin while it waits for VBlank (for A/B measurements)
+// --probe LIST     count and log calls of recompiled functions (hex addresses, comma separated)
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
 #include "kessen2_overrides.h"
+#include "probes.h"
 #include "runtime/ee_scheduler.h"
 #include "screenshots.h"
 
@@ -17,6 +19,8 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
+#include <sstream>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -53,7 +57,7 @@ namespace
             {
                 opt.idleSkip = false;
             }
-            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every")
+            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe")
             {
                 const char *v = next();
                 if (!v)
@@ -67,6 +71,14 @@ namespace
                     opt.elf = v;
                 else if (a == "--shots-dir")
                     opt.shotsDir = v;
+                else if (a == "--probe")
+                {
+                    if (!kessen2::requestProbes(v))
+                    {
+                        std::cerr << "[kessen2] --probe needs up to 16 hex addresses separated by commas" << std::endl;
+                        return false;
+                    }
+                }
                 else if (!parseCount(v, 86400, a == "--seconds" ? opt.seconds : opt.shotEvery))
                 {
                     std::cerr << "[kessen2] " << a << " needs a whole number from 1 to 86400\n";
@@ -82,6 +94,27 @@ namespace
         }
         return true;
     }
+}
+
+// One line with every guest thread (where it is and what it waits on) and every semaphore:
+// the first thing to read when the game runs but shows nothing.
+static void dumpThreads(PS2Runtime &runtime)
+{
+    const EeKernelSnapshot s = runtime.eeScheduler().snapshot();
+    std::ostringstream o;
+    o << "[kessen2] threads running=" << s.runningThreadId;
+    for (const EeThreadSnapshot &t : s.threads)
+    {
+        o << " | id=" << std::dec << t.id << std::hex << " pc=0x" << t.pc << " ra=0x" << t.ra
+          << " entry=0x" << t.entry << std::dec << " status=" << static_cast<int>(t.status)
+          << " wait=" << static_cast<int>(t.waitReason) << ":" << t.waitId << " prio=" << t.currentPriority;
+    }
+    o << " | sema(id=count/max,waiters):";
+    for (const EeSemaphoreSnapshot &m : s.semaphores)
+    {
+        o << " " << m.id << "=" << m.count << "/" << m.maxCount << "," << m.waiters;
+    }
+    std::cout << o.str() << std::endl;
 }
 
 int main(int argc, char *argv[])
@@ -114,6 +147,13 @@ int main(int argc, char *argv[])
     {
         kessen2::setIdleSkip(opt.idleSkip);
         PS2Runtime runtime;
+        // Destroyed before `runtime` (reverse order), so the watchdog can never touch a dead runtime,
+        // whichever way this block is left.
+        struct JoinOnExit
+        {
+            std::function<void()> join;
+            ~JoinOnExit() { join(); }
+        } joinWatchdogFirst{stopWatchdog};
         if (!opt.shotsDir.empty())
         {
             std::filesystem::create_directories(opt.shotsDir);
@@ -139,17 +179,28 @@ int main(int argc, char *argv[])
         PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();
         paths.cdImage = std::filesystem::absolute(opt.iso);
         PS2Runtime::setIoPaths(paths);
+        kessen2::installProbes(runtime);
         std::cout << "[kessen2] elf=" << paths.elfPath.string() << " iso=" << paths.cdImage.string() << std::endl;
 
         if (opt.seconds > 0)
         {
             watchdog = std::thread([&runtime, &done, s = opt.seconds]()
                                    {
-                const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(s);
+                const auto begin = std::chrono::steady_clock::now();
+                const auto until = begin + std::chrono::seconds(s);
+                auto nextDump = begin + std::chrono::seconds(10);
                 while (!done.load() && std::chrono::steady_clock::now() < until)
+                {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    if (!done.load() && std::chrono::steady_clock::now() >= nextDump)
+                    {
+                        nextDump += std::chrono::seconds(10);
+                        dumpThreads(runtime);
+                    }
+                }
                 if (done.load())
                     return;
+                dumpThreads(runtime);
                 std::cout << "[kessen2] --seconds " << s << " reached, stopping" << std::endl;
                 runtime.requestStop();
                 for (int i = 0; i < 150 && !done.load(); ++i)   // 15 s grace, then hard exit
@@ -172,6 +223,7 @@ int main(int argc, char *argv[])
                   << " frames=" << st.framesReleased << " (" << st.framesReleased / elapsed << "/s)"
                   << " polls=" << st.polls << " waits=" << st.waits
                   << " idle_skip=" << (opt.idleSkip ? "on" : "off") << std::endl;
+        kessen2::printProbeTotals();
         std::cout << "[kessen2] run ended" << std::endl;
     }
     catch (const std::exception &e)

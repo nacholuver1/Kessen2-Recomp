@@ -257,3 +257,78 @@ This is our own independent project: no fork of creativeprofit22/kessen2 and no 
 - Its public bring-up log may be read for leads.
 - Credit it in THIRD_PARTY_NOTICES for any idea we use.
 - Write our own code rather than copying theirs.
+
+## Reference resources (so we don't rebuild what exists)
+Licences were read from the licence files themselves. SOP §1 says to do this survey before
+building; it was done late, on 2026-11-24, after the first boots.
+
+| Resource | Licence | Use |
+|---|---|---|
+| PCSX2 (PCSX2/pcsx2) | GPL-3.0 | Reference for behaviour; code is reusable with credit (same licence family). Files: `pcsx2/IPU/IPUdma.cpp`, `IPU/IPU.cpp`, `CDVD/CDVD.cpp`, `IopDma.cpp`, `GS/GSState.cpp`. |
+| Play! (jpd002/Play-) | BSD-2-Clause style (`License.txt`) | HLE of the IOP modules, the closest match to how PS2Recomp works. Files: `Source/iop/Iop_Sysmem.cpp`, `Iop_Cdvdfsv.cpp`, `Iop_Cdvdman.cpp`, `Source/ee/IPU.cpp`. Reusable with its notice. |
+| ps2sdk (ps2dev/ps2sdk) | AFL-2.0 | Open rewrites of Sony libraries and IOP modules, with struct layouts (`iop/system/sysmem`, `ee/mpeg`, `ee/graph`). Read-only for now: check AFL against GPL before copying. |
+| DobieStation | GPL-3.0 | A readable emulator for hardware timing. Stale since 2021. |
+| paraLLEl-GS | LGPL-3.0 | A fast GS renderer, already wired into a PS2Recomp fork (BigDaddyJRich `hctp`). For the performance stage. |
+
+**Upstream PS2Recomp, checked 2026-11-24.** Our pin base is e5636981. Main has one newer commit,
+ccc1655f (#359, +14k lines: IOP module loading and CD search), which we have not taken. Open PRs
+that match our blockers:
+
+| Blocker | Upstream | Status here |
+|---|---|---|
+| IOP AllocSysMemory pool too small | PR #410 (0xLeathery / Ethan Hurst) | **cherry-picked**: 8 commits, author kept |
+| | #315 + #342 (alternative), #349 (4 GiB wrap) | not taken |
+| sceCdReadIOPm writes EE RAM | none | **our own fix**, fork d012497 |
+| sceMpegAddStrCallback type values | none | open |
+| MPEG Nodata callback, Create reset, IsEnd | #412, #376, #414 | open |
+| A real IPU with DMA channels 3/4 | #345 (+1826 lines) | open |
+| sceGsSetDefDBuff layout | #336 | open |
+| VBlank and timer timing | #332, #328, #307; issue #423 | open |
+| RPC servers on their own thread | #338 | open |
+| Multiple images / overlays | issue #438 (RFC), Tzeentchnet prototype | open |
+
+**Forks with relevant work not upstream:**
+- **sp00nznet:** branches `pr/ipu` (the Play! IPU behind channels 3/4), `pr/iop-devices` and
+  `pr/sif-iop`, with a cdvdfsv read service and runtime-private memory kept out of the guest heap.
+- **Sinan-Karakaya:** `main`, with the MPEG create reset, "dispatch overlaid code" (1d4c4dc1) and
+  interlace weave.
+- **Tzeentchnet:** disc-image search, scheduler waits.
+
+**creativeprofit22/kessen2 patches** (`patches/ps2recomp/0001`-`0012`, GPL-3.0): all generic toolkit
+fixes. We use them as leads and write our own (see Decision).
+
+## Boots 7-12 (2026-11-24, evening)
+- **Function log.** PS2X_ENABLE_AGRESSIVE_LOGS also turned on a per-function enter/exit log, with
+  two flushed lines per guest call: 1.7 GB in 2 minutes.
+  - The fork got a separate switch (a42a71a), which our CMakeLists.txt turns off.
+  - Result: about 10x more DMA transfers per second, but still only 26.7 VBlank/s.
+- **Idle skip** (`app/kessen2_overrides.cpp`). The main loop polls the frame-busy getter 0x14D960 at
+  3.2 million polls/s. Each poll accounts about 48 EE cycles, so the cycle deadline of each VBlank
+  lagged.
+  - Fix: when the poll comes from the main loop (ra 0x14D75C) and the flag is set, the thread
+    sleeps until the next VBlank (`eeWaitVSyncTicks`) and polls again.
+  - Measured in the same build, 60 s each:
+
+    | Idle skip | VBlank/s | Game frames/s |
+    |---|---|---|
+    | Off (`--no-idle-skip`) | 26.7 | 13.2 |
+    | On | 60.0 | 29.9 |
+
+  - The game runs at 30 fps.
+- **Diagnostics added to the app:**
+  - `--seconds N` prints a guest thread dump every 10 s and a stats line at exit;
+  - `--probe 0xADDR,...` counts and logs calls of recompiled functions;
+  - `--shots-dir DIR` saves screenshots.
+- **Black screen at full speed.** A thread dump and probes showed the sound start-up failing, both
+  causes as in kessen2 BRINGUP #7:
+  - The Koei sound RPC wrapper 0x1B7F20 called fn 0x1E, which returned -9 forever, while
+    sceSifCallRpc polled KSNG fn 0x9E 970 times in 30 s.
+  - **IOP memory.** The AllocSysMemory behind KSNG fn 0x91 failed. Fixed by upstream PR #410; the
+    polling dropped to 68 calls.
+  - **sceCdReadIOPm** read the sound bank into EE RAM instead of the IOP buffer 0x6DD00. Fixed in
+    the fork (d012497); fn 0x1E now returns 0.
+- **Boot 12.** The game starts its movie threads (entries 0x153890 and 0x1B5AA8), and the log shows
+  `[MPEG:DemuxPssRing:BACKPRESSURE]`.
+  - VBlank drops to 4.5/s while two threads spin in thread-rotate calls.
+  - The screen is still black. This is the next blocker: the libmpeg HLE (kessen2 BRINGUP #8-#10
+    are leads).

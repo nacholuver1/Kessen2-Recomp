@@ -22,7 +22,7 @@ if(NOT K2_GENERATED_SOURCES)
                         "(docs/research.md, 'Analysis pipeline').")
 endif()
 
-add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp)
+add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)

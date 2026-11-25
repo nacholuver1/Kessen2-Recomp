@@ -40,7 +40,12 @@ game's executable with PS2Recomp. The game files come from the player's own disc
 - `external/PS2Recomp`: our fork (nacholuver1/PS2Recomp), with the `upstream` remote pointing at
   ran-j. Pinned at e5636981 (2026-10-22). Move the pin one fix at a time. Credit cherry-picked
   upstream PRs and keep their authors.
-- `tools/`: content check, hooks and build scripts.
+- `app/`: our exe.
+  - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`.
+  - `kessen2_overrides.cpp`: game-specific hooks, keyed by address.
+  - `probes.cpp` and `screenshots.cpp`: diagnostics.
+- `tools/`: content check, hooks and build scripts. `sh tools/run-pipeline.sh [--from STEP]` goes from
+  the disc image to the exe.
 - `game/`: the player's disc image and extracted files (gitignored).
 - `work/`: scratch space shared by Bash and PowerShell (gitignored).
 
@@ -56,6 +61,14 @@ game's executable with PS2Recomp. The game files come from the player's own disc
 - **PS2Recomp toolkit build:** `out\ps2recomp` (Release), built from `external\PS2Recomp`.
   - Run `ps2x_tests.exe` from `external\PS2Recomp`, because it reads the source headers.
   - 446 of 446 tests pass at e5636981.
+
+## How to debug a stall (cheapest first)
+1. `kessen2.exe --seconds 30 --shots-dir work/shots/x`. Read the `[kessen2] stats` and
+   `[kessen2] threads` lines and look at a screenshot.
+2. `--probe 0xADDR,...` on the functions the stuck thread is in: arguments, return values, counts.
+3. Check upstream PRs and forks for the subsystem (table in docs/research.md) before writing a fix.
+4. Send the diagnosis and the planned fix to Codex (never game data or generated code).
+5. After the fix: add a symptoms row, credit sources, commit locally. No pushes until the user says.
 
 ## Game facts
 - Target build: US release, SLUS-20275 (PCSX2 CRC 53A803AF). Record the boot ELF's SHA-256 in
