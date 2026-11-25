@@ -10,6 +10,14 @@
 - **ran-j/PS2Recomp PR #410**, "Share one first-fit IOP memory pool between modules and
   AllocSysMemory", by Ethan Hurst (0xLeathery), GPL-3.0. Cherry-picked as 8 commits with the author
   kept (fork branch `kessen2`).
+- **PR #412**, "Call the libmpeg NoData callback when GetPicture runs out of frames", by Ethan Hurst
+  (5 commits).
+- **PR #328** (flush EE timers and IOP service in 4096-cycle quanta), **#332** (cap VBlank pacing debt),
+  **#331** and **#336** (GS stub arguments per the EE ABI; sceGsSetDefDBuff, sceGsSetDefDispEnv and
+  sceGszbufaddr laid out like libgraph), by abilliontokens.
+- **PR #376**, "sceMpegCreate: clear the end-of-stream word that sceMpegIsEnd reads", by Pablo
+  (Lautreck).
+- All of these are GPL-3.0 and were cherry-picked with `-x`, authors kept.
 
 ## Studied, not copied
 - **PCSX2** (https://github.com/PCSX2/pcsx2, GPL-3.0+): used as the reference for correct behaviour.
@@ -19,3 +27,6 @@
   idea we use is credited here with the matching commit.
 - **Play!** (https://github.com/jpd002/Play-, BSD-2-Clause style): reference for IOP module HLE.
 - **ps2sdk** (https://github.com/ps2dev/ps2sdk, AFL-2.0): reference for Sony library behaviour.
+- **Other PS2Recomp game projects** whose public notes gave leads (no code taken): Scotho/socom-unzipped,
+  dvilelaf/battlestadium-don, jjmhalew/RampageRE, YYOzcan/Tobiichi-Port, koaque/Metropolismania-PC,
+  Destinity13/TimeSplitters-2-Native-Recomp.

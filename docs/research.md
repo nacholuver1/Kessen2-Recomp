@@ -332,3 +332,37 @@ fixes. We use them as leads and write our own (see Decision).
   - VBlank drops to 4.5/s while two threads spin in thread-rotate calls.
   - The screen is still black. This is the next blocker: the libmpeg HLE (kessen2 BRINGUP #8-#10
     are leads).
+
+## Boots 13-27: movies (2026-11-24, night)
+The screenshots before boot 18 were all black whatever the window showed: `LoadImageFromScreen` ran
+before raylib flushed its draw batch. Fixed with `rlDrawRenderBatchActive()`. The user's own eyes
+caught it ("grey bar on top and black bar on bottom").
+
+| # | Symptom | Cause | Fix |
+|---|---|---|---|
+| 13 | Movie stage at 5 VBlank/s; two movie threads spin in RotateThreadReadyQueue | Cycles are accounted only at checkpoints (8 per dispatch, 32 per back-edge), so yield loops and syscalls cost almost no guest time and every cycle-gated event crawls | Upstream #328 (4096-cycle flush) did not help here. **Host-time catch-up** (fork 6ce7ba5): when the next event is overdue on the host clock, the EE clock jumps to it, and timers and the IOP advance by the same amount. 5.65 -> 59.94 VBlank/s. `--no-host-catchup` for A/B. Also took #332 (VBlank debt cap). |
+| 19 | Movie stops after 2 pictures; no error | Every MPEG stream callback was dropped silently: the runtime's own guest allocations used the game's heap, and Kessen's `_malloc_r` (bound to the HLE) had taken all of it | **Runtime-private arena** 0x01F00000-0x01F80000 (`runtimeAlloc`, fork 172e2a9); the drop is now logged |
+| 21 | Still 2 pictures | Stream type values off by one: the game registers its audio callback as type 3 (ADPCM), but the HLE used PCM=1, ADPCM=2 | PCM=2, ADPCM=3 (fork bc54cea). The KOEI logo plays, lower half only |
+| 22 | Picture in the lower half only | `sceGsSetDefDBuffDc` put display buffer 0 at the Z-buffer address; Kessen runs FIELD mode and places its second buffer itself | Upstream #336 (+#331) for DBuff/DispEnv/zbufaddr, and the same rule applied to the Dc variant (fork 353963a). Logo full screen |
+| 23-26 | Logo movie never ends; 0x1B5940 (ring fill = `(ring[0x10] << 11) + ring[0x14]` at mpeg+0x48) returns 0x7F000 forever; end test 0x1B5A60 is "ring empty and sceMpegIsEnd" | The game's own IPU input ring is filled by its video stream callback and emptied only by its NoData callback (0x1B5F68 -> feed 0x1B4C40 -> DMA channel 4). The HLE called NoData only when its picture queue ran dry, and toIPU DMA never completed | Upstream #412 (NoData) and #376 (Create clears the end word); **toIPU DMA completes at once** and **a NoData round before every picture fetch** (fork 09cbe59) |
+| 27 | | | The logo movie ends, `sceMpegIsEnd` returns 1, the stream reopens (generation 2) and the **opening movie plays**, full picture, letterboxed (rows 56-391) |
+
+Current state: 60 VBlank/s; logo movie, then opening FMV. Not yet checked: movie audio, what happens
+after the FMV (title screen), input.
+
+**Tips from other PS2Recomp projects** (research pass, 2026-11-24). Not yet needed, but likely next:
+- **`sceMpegIsEnd` is game code** reading `mp->sys+0`: the HLE must write that word, and should end on
+  the PSS program-end code, not only on CD EOF (upstream #414; socom-unzipped research/09; TS2
+  FINDINGS).
+- **Run stream callbacks synchronously** inside demux/GetPicture, and stop the demux when a callback
+  refuses data (RampageRE NOTES; socom HAZARDS).
+- **Thread calls must return what the kernel returns:** `WakeupThread`/`ResumeThread` return the thread
+  id, and `ReferThreadStatus` must report a runtime pacing wait as READY (battlestadium-don
+  19-videos).
+- **`sceMpegAddStrCallback` should replace** an existing callback for the same stream, not add a second
+  one (Tobiichi FMV notes).
+- **Hard-coded addresses in MPEG.cpp:** the inherited stub writes to another game's addresses
+  (0x1717BC, 0x171800-0x171904, 0x1209F8). Audit them and remove them (battlestadium journal 009).
+- **Yield loops:** collapse yields by a thread alone at its priority, then jump time to the next
+  event (Metropolismania-PC STATUS item 13). Our host-time catch-up covers the second half.
+- **Movie audio** goes through ADMA into SPU2, not only the ring callback (Tobiichi, socom).
