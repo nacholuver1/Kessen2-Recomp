@@ -35,3 +35,4 @@ SLPM_*
 # Runtime logs written to the working folder
 ps2_log.txt
 *.log
+__pycache__/

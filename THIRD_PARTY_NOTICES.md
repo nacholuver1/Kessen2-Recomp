@@ -7,6 +7,11 @@
 - Our changes are kept as separate commits on the fork.
 
 ## Upstream pull requests carried in our fork
+Since 2026-11-25 the fork branch `kessen2-next` is based on upstream main ccc1655f, which contains
+PR #359 by Ethan Hurst (SPU2 and host audio, IPU, multithreaded GS, shared IOP arena) and
+equivalents of #410, #328, #332, #331 and #336. On that branch we still carry **#412** and **#376**
+(below), cherry-picked with `-x`, authors kept. The older branch `kessen2` carries all of the
+following on upstream e5636981.
 - **ran-j/PS2Recomp PR #410**, "Share one first-fit IOP memory pool between modules and
   AllocSysMemory", by Ethan Hurst (0xLeathery), GPL-3.0. Cherry-picked as 8 commits with the author
   kept (fork branch `kessen2`).

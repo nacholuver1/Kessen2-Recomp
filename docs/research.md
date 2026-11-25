@@ -467,3 +467,53 @@ warconf -> efbase (77,322 overlay lookups, 7 switches) and stopped at effect ove
   check.
 - **Not bugs here, with reasons recorded in the code:** torn header (single synchronous read);
   stale function pointers (none stored); the time-critical lookup path (77k lookups in 150 s).
+
+## New toolkit base, sound, first battle (2026-11-25)
+**Why:** our base (upstream e5636981) had no SPU2, so the game was silent. Upstream main ccc1655f
+(PR #359, a 91-commit squash) adds register-level SPU2 with host audio, real IPU emulation, a
+multithreaded GS and many fixes we had cherry-picked. Picking only its SPU2 commits conflicted in
+5 files, so the fork moved onto upstream main instead (branch `kessen2-next`).
+
+**What was carried over** (all local, never pushed): ISO 9660 lookup, vsync callback arguments,
+function-log switch and CD extent checks, the runtime-private arena, MPEG stream types, PR #376,
+PR #412 (5 commits), the toIPU drain and NoData round, review fixes, the recompiler's
+`symbol_prefix` prototype, the overlay resolver and scripted pad input. Dropped as already
+upstream: #410, #328, #332, #331/#336, sceCdReadIOPm, the sceGsSetDefDBuffDc layout.
+- **IPU ownership (de35345):** upstream's IPU takes every toIPU transfer. With the libmpeg HLE
+  decoding on the host it gets no commands, so `sceMpegCreate` marks the channel as owned by the
+  host decoder and our drain keeps completing the transfers.
+- **Host-time catch-up (67618dd):** re-implemented on upstream's `advanceGuestCycles` /
+  `flushIopCycles` split.
+- **Upstream main is red on its own CI** (run 45496408310): MSVC fails on GCC attributes in two GS
+  files, GCC and Clang on a missing `<cstring>` in a test. Fixed in the fork (86ff0e1).
+  ps2x_tests: 536 of 536.
+- The Ghidra export script changed only in its stub-name table. The overlay step uses only the
+  CSV, so its cache is now keyed on the script without that table and the 113 exports were kept.
+
+**Results on the new base**
+- Sound: the logo and opening movies and the battle produce stereo audio (checked from
+  `PS2X_AUDIO_CAPTURE` with `tools/py/wav_levels.py`: lag-1 autocorrelation 0.98 to 0.99, no clipping).
+- Speed: game logic runs about 10 times faster (20 main-loop passes per second where the old base
+  did 2); host catch-up fell from about 90% of cycles to about 5%.
+- The scripted run (`--input "4:cross*580 4.5:start*29"`) reaches the first battle in about 25 s.
+  The old stop after the story movie (black screen, movie threads spinning) did not come back.
+
+**MWo3 header, corrected again:** the size at +0x0C is not the exact end of the code. In 43 of 113
+overlays the last function runs past load + size, by up to 0x34 bytes; nothing code-like lies
+more than 0x40 past it and the data starts at load + size + 0x40.
+
+**Function discovery in overlays: four gaps, all found at the first battle, all closed statically**
+| Stop | Cause | Rule added to `make_overlay_sets.py` |
+|---|---|---|
+| `target=0x813540` (efbase) | last function cut at the declared size | `CODE_TAIL = 0x40` |
+| `target=0x860664` (efevtt01) | caller ended on the `jal`, return address without entry | `ret_ADDR` rows (23 rows, 15 overlays) |
+| `target=0x8601e0` (efevtt01) | function reached only through a pointer, in no row | gap fill like the resident set (178 rows, 49 overlays); a chunk may flow into the next row; one printable word is not text |
+| `target=0x7f1a20` (efbase) | function folded into the row before it | `fn_ADDR` rows after each return; `ptr_ADDR` rows for pointers in the overlay's data |
+A set is now redone when its rows change (the manifest records a hash of them).
+**Open:** the resident set has two folded function starts (0x10CFCC, 0x603DE0) not yet added.
+
+**First battle (opening event, efevtt01):** runs without missing targets for 5 minutes, with sound.
+Open problems there: only terrain and shadows are drawn (no units, the dialog box is grey without
+text), and it runs at about 17 VBlank/s.
+
+**PCSX2:** allowed by the user since 2026-11-25, with their own BIOS dumps. Plan: `docs/pcsx2-plan.md`.

@@ -91,7 +91,13 @@ if [ $do_build = 1 ]; then
     # projects in parallel ran a 16 GB machine out of memory. K2_BUILD_JOBS raises it.
     log "build (full rebuild after a regeneration: ~25 minutes)"
     before=$(stat -c %Y out/kessen2/Release/kessen2.exe 2>/dev/null || echo 0)
-    cmake --build out/kessen2 --config Release --target kessen2 --parallel ${K2_BUILD_JOBS:-1} > work/build/build.log 2>&1 || { grep -a -E ' error |fatal error' work/build/build.log | head; exit 1; }
+    # K2_LOW_PRIORITY=1: compile at idle priority on the upper half of the cores (mask in
+    # K2_AFFINITY, default FF00 for 16 cores), so the machine stays usable during a build.
+    if [ "${K2_LOW_PRIORITY:-0}" = 1 ]; then
+        cmd //c "start /low /affinity ${K2_AFFINITY:-FF00} /b /wait cmake --build out/kessen2 --config Release --target kessen2 --parallel ${K2_BUILD_JOBS:-1}" > work/build/build.log 2>&1
+    else
+        cmake --build out/kessen2 --config Release --target kessen2 --parallel ${K2_BUILD_JOBS:-1} > work/build/build.log 2>&1
+    fi || { grep -a -E ' error |fatal error' work/build/build.log | head; exit 1; }
     after=$(stat -c %Y out/kessen2/Release/kessen2.exe)
     [ "$after" -gt "$before" ] || { echo "kessen2.exe was not relinked: the build ran old code"; exit 1; }
     log "built out/kessen2/Release/kessen2.exe"

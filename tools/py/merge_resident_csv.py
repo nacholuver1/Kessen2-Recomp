@@ -34,10 +34,10 @@ def read_rows(p):
     return [r for r in rows[1:] if r]
 
 
-def looks_like_code(words):
-    if not words or JR_RA not in words and not any((w >> 26) == 2 for w in words):
+def looks_like_code(words, need_terminator=True):
+    if not words or need_terminator and JR_RA not in words and not any((w >> 26) == 2 for w in words):
         return False
-    pointer_run = 0
+    pointer_run = text_run = 0
     for w in words:
         op = w >> 26
         if op not in VALID_OP or (op == 0 and (w & 0x3F) not in VALID_SPECIAL):
@@ -46,8 +46,11 @@ def looks_like_code(words):
         pointer_run = pointer_run + 1 if (BOOT_BASE <= w < 0x00960000 and w % 4 == 0) else 0
         if pointer_run >= 3:
             return False
-        printable = all(0x20 <= b < 0x7F for b in struct.pack('<I', w))
-        if printable:
+        # Two words of printable bytes in a row are text. One alone can be an instruction:
+        # `addiu a1, v0, 0x7D50` is "P}E$", and rejecting it hid a pointer-called function
+        # (efevtt01 0x8601E0).
+        text_run = text_run + 1 if all(0x20 <= b < 0x7F for b in struct.pack('<I', w)) else 0
+        if text_run >= 2:
             return False
     return True
 
@@ -67,7 +70,12 @@ def gap_rows(image, base, code_end, starts, ends):
     return out
 
 
-def split_gap(image, base, a, b):
+def split_gap(image, base, a, b, b_is_row_start=True):
+    """Rows for the code-like chunks of the uncovered stretch [a, b). A chunk normally ends in a
+    return or a jump. One that starts with a stack prologue and runs up to the row at b without
+    either is a function whose tail Ghidra made a separate row (eftubute 0x8601A0, reached only
+    through a pointer table, flows into a row holding just its `jr ra`): it is kept too, and the
+    generated code falls through into that row."""
     rows = []
     def word(addr):
         return struct.unpack_from('<I', image, addr - base)[0]
@@ -77,15 +85,18 @@ def split_gap(image, base, a, b):
             cur += 4
         if cur >= b:
             break
-        end = cur
+        end, terminated = cur, False
         while end < b:
             w = word(end)
             end += 4
             if w == JR_RA or (w >> 26) == 2:  # return or jump: the delay slot ends the chunk
                 end = min(end + 4, b)
+                terminated = True
                 break
         words = [word(x) for x in range(cur, end, 4)]
-        if end - cur >= 8 and looks_like_code(words):
+        prologue = (words[0] >> 16) == 0x27BD and (words[0] & 0x8000) != 0      # addiu sp, sp, -N
+        flows_into_row = not terminated and b_is_row_start and end == b and prologue
+        if end - cur >= 8 and looks_like_code(words, need_terminator=not flows_into_row):
             rows.append([f'gap_{cur:08x}', f'0x{cur:08X}', f'0x{end:08X}', str(end - cur)])
         cur = end
     return rows

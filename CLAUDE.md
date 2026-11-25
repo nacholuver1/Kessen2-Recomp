@@ -38,10 +38,12 @@ game's executable with PS2Recomp. The game files come from the player's own disc
 - `docs/research.md`: what we know about the game, its serials, PCSX2 notes and other projects.
 - `docs/agents/symptoms.md`: symptom → cause → first cheap check. Add a row for every bug solved.
 - `external/PS2Recomp`: our fork (nacholuver1/PS2Recomp), with the `upstream` remote pointing at
-  ran-j. Branch `kessen2`: upstream e5636981 (2026-10-22), plus cherry-picked upstream PRs (#410,
-  #328, #332, #331, #336, #376, #412) and our own fixes; the list is in THIRD_PARTY_NOTICES.md and
-  docs/research.md. Move the pin one fix at a time. Credit cherry-picked upstream PRs and keep
-  their authors.
+  ran-j. Branch `kessen2-next` (in use since 2026-11-25): upstream main ccc1655f (PR #359: SPU2
+  and host audio, IPU, multithreaded GS), plus the upstream PRs it still lacks (#412, #376) and
+  our own fixes; the list is in THIRD_PARTY_NOTICES.md and docs/research.md. Branch `kessen2`
+  (upstream e5636981, silent) is the previous base; a build of it is kept in `out/fallback-silent`.
+  Move the pin one fix at a time. Credit cherry-picked upstream PRs and keep their authors.
+  Upstream main fails its own CI: our fork carries the MSVC fix (86ff0e1).
 - `app/`: our exe.
   - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`.
   - `kessen2_overrides.cpp`: game-specific hooks, keyed by address.
@@ -55,14 +57,16 @@ game's executable with PS2Recomp. The game files come from the player's own disc
 - **Ghidra 12.2** (`D:\Tools\ghidra_12.2_PUBLIC`) with ghidra-emotionengine-reloaded v2.1.39, the
   12.2 build. Ghidra 12.2 needs JDK 25: Temurin 25.0.5.1 in `D:\Tools\jdk`. Run headless through
   `tools\ghidra-headless.ps1`, which sets JAVA_HOME for that process only.
-- **PCSX2 v2.8.2**, portable, in `D:\Tools\pcsx2-v2.8.2` (`pcsx2-qt.exe`), but there is no BIOS.
-  - The user decided (2026-11-24) not to run comparisons in an emulator.
-  - "Check the reference emulator" means reading PCSX2's source code, GameIndex and docs, not running
-    it.
-  - Don't ask for a BIOS, and never download one.
+- **PCSX2 v2.8.2**, portable, in `D:\Tools\pcsx2-v2.8.2` (`pcsx2-qt.exe`).
+  - The user allowed PCSX2 runs on 2026-11-25 (reversing the 2026-11-24 decision) and put their
+    own BIOS dumps (two PAL sets) in its `bios` folder. Never download a BIOS.
+  - Not started yet: the first start needs its setup wizard. Plan for using it (by Codex, to be
+    checked against the source): `docs/pcsx2-plan.md`.
+  - The release build has no execution trace: use it for reference pictures, sound, timing and
+    guest memory (save states), not for "which functions ran".
 - **PS2Recomp toolkit build:** `out\ps2recomp` (Release), built from `external\PS2Recomp`.
   - Run `ps2x_tests.exe` from `external\PS2Recomp`, because it reads the source headers.
-  - 459 of 459 tests pass on branch `kessen2` at 190deb4 (446 at upstream e5636981).
+  - 536 of 536 tests pass on branch `kessen2-next` at 86ff0e1 (459 on the old branch `kessen2`).
   - Rebuild and rerun them after every fork change, and check the test exe is fresh: a stale
     exe once reported "446 passed" over a test file that did not compile.
 
