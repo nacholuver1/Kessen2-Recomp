@@ -95,6 +95,25 @@ def sha(path):
     return _hash_cache[path]
 
 
+def export_script_csv_key():
+    """Hash of the Ghidra export script as far as its CSV goes. This step uses only the CSV (the
+    function list). The script's RUNTIME_HANDLER_NAMES table only decides which functions it lists
+    as stubs in its TOML, which this step never reads, and upstream adds SDK names to that table
+    regularly: such a change must not force 113 Ghidra runs. Anything else in the script does."""
+    if 'export_csv' not in _hash_cache:
+        with open(EXPORT_SCRIPT, encoding='utf-8') as f:
+            text = f.read()
+        a = text.index('private static final Set<String> RUNTIME_HANDLER_NAMES')
+        b = text.index('));', a) + 3
+        rest = text[:a] + text[b:]
+        # The table must still be nothing but a lookup set (3 lookups, 2 size reports), or the rule
+        # above no longer holds.
+        assert rest.count('RUNTIME_HANDLER_NAMES') == 5 and rest.count('RUNTIME_HANDLER_NAMES.contains(') == 3 and rest.count('RUNTIME_HANDLER_NAMES.size()') == 2, \
+            'ExportPS2Functions.java uses RUNTIME_HANDLER_NAMES in a new way: review export_script_csv_key'
+        _hash_cache['export_csv'] = hashlib.sha256(rest.replace('\r\n', '\n').encode()).hexdigest()[:16]
+    return _hash_cache['export_csv']
+
+
 def manifest_ok(path, wanted):
     try:
         return json.load(open(path)) == wanted
@@ -114,7 +133,7 @@ def win(p):
 def ghidra_stage(entry, tag, work, ana, force):
     """Returns the path of the fixed Ghidra CSV, or None."""
     wanted = {'boot': sha(BOOT_ELF), 'app': sha(APP_BIN), 'overlay': sha(f'{ROOT}/game/overlays/{entry["file"]}'),
-              'export_script': sha(EXPORT_SCRIPT), 'fix_script': sha(ROOT + '/tools/py/fix_ghidra_csv.py')}
+              'export_script_csv': export_script_csv_key(), 'fix_script': sha(ROOT + '/tools/py/fix_ghidra_csv.py')}
     fixed = ana + '/ghidra.fixed.csv'
     if not force and os.path.exists(fixed) and manifest_ok(ana + '/ghidra.manifest.json', wanted):
         return fixed
@@ -292,8 +311,9 @@ def main():
     wanted = sorted(i for i in by_index if i != 1) if names == ['all'] else sorted({int(a) for a in names})
     assert wanted and all(i in by_index and i != 1 for i in wanted), \
         'give overlay indices from overlays.json (not 1: app.bin is resident)'
-    for p in (BOOT_ELF, APP_BIN, RECOMP, EXPORT_SCRIPT):
+    for p in (BOOT_ELF, APP_BIN, RECOMP):
         sha(p)                                  # warm the cache before the threads start
+    export_script_csv_key()
     find_cross_slot_targets(entries)
     # Each set is mostly subprocess work (Ghidra, ps2_recomp), so threads are enough.
     with ThreadPoolExecutor(max_workers=jobs) as pool:
