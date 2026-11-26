@@ -1,0 +1,283 @@
+// PCSX2's hardware GS renderer (kzgs, GPL-3.0+; see external/kzgs/VENDORED.txt) as a second GS
+// renderer, chosen with --gs pcsx2. The toolkit's CPU rasteriser stays the default.
+//
+// Why: in the first battle the CPU GS backend was the limit (the game thread waited about 40% of
+// the time in its Submit, the GS thread was 70% busy on about 480,000 small textured triangles a
+// second, and more raster threads changed nothing). Three other PS2Recomp projects (KillzoneRecomp,
+// battlestadium-don, urban-reign-recomp) moved to PCSX2's GS as a library.
+//
+// How it fits (the host-GS hook in our PS2Recomp fork, runtime/ps2_host_gs.h):
+// - Every GIF packet the GIF arbiter drains, and every register write the HLE GS library stubs
+//   make, goes to kzgsGifTransfer with its PATH. In exclusive mode the CPU GS sees only packets
+//   that write SIGNAL/FINISH/LABEL, so the CSR bits the game polls still come from it.
+// - At each guest VBlank the privileged registers (PS2Memory::gs()) are copied into the PCSX2
+//   GSPrivRegSet layout and kzgsVsyncTry presents a frame, unless nothing changed since the last.
+// - kzgs runs surfaceless (no window of its own). The runtime's raylib window asks for the latest
+//   frame (kzgsReadback) and shows it like the CPU GS's frame, so movies, --shots-dir screenshots
+//   and the debug UI keep working.
+// The register layout, the NTSC SMODE1/SYNCV fallbacks and the skip-unchanged-frames rule follow
+// KillzoneRecomp's src/kz_gs.cpp (drakolordx7, MIT), written again for this runtime.
+#include "gs_pcsx2.h"
+
+#include "kzgs.h"
+#include "ps2_runtime.h"
+#include "runtime/ps2_host_gs.h"
+#include "runtime/ps2_memory.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <mutex>
+#include <sstream>
+#include <vector>
+
+namespace kessen2
+{
+    namespace
+    {
+        GsRenderer g_renderer = GsRenderer::Cpu;
+        bool g_open = false;
+        PS2Runtime *g_runtime = nullptr;
+
+        // The block kzgs reads at every kzgsVsync (PCSX2 GSPrivRegSet layout, 0x2000 bytes). Only
+        // the thread that calls kzgsVsync writes it.
+        alignas(16) uint8_t g_privRegs[0x2000] = {};
+        uint8_t g_lastDisplayRegs[0xF0] = {};
+        bool g_presentedOnce = false;
+
+        std::atomic<uint64_t> g_packetsSinceVsync{0};
+        std::atomic<uint64_t> g_pathPackets[4]{};
+        std::atomic<uint64_t> g_pathQwords[4]{};
+        std::atomic<uint64_t> g_vsyncs{0};
+        std::atomic<uint64_t> g_presented{0};
+        std::atomic<uint64_t> g_skippedBusy{0};
+        std::atomic<uint64_t> g_presentedSeq{0};
+
+        // Window side: the frame last read back, reused until a newer one was presented.
+        std::mutex g_frameMutex;
+        std::vector<uint8_t> g_frame;
+        uint32_t g_frameWidth = 0u;
+        uint32_t g_frameHeight = 0u;
+        uint64_t g_frameSeq = ~0ull;
+        uint64_t g_readbacks = 0u;
+        double g_readbackSeconds = 0.0;
+
+        void put64(uint32_t offset, uint64_t value)
+        {
+            std::memcpy(g_privRegs + offset, &value, sizeof(value));
+        }
+
+        // Runtime GSRegisters -> PCSX2 GSPrivRegSet.
+        void snapshotPrivRegs()
+        {
+            const GSRegisters &r = g_runtime->memory().gs();
+            // sceGsResetGraph is an HLE stub and never programs the CRTC sync registers. PCSX2 takes
+            // the video mode from SMODE1.CMOD/LC (0 = VESA) and field flipping from SYNCV.VFP, so
+            // use the NTSC values libgraph writes when they are unset (values as in KillzoneRecomp).
+            constexpr uint64_t kNtscSmode1 = 0x0000000740834504ull; // CMOD=2 (NTSC), LC=32
+            constexpr uint64_t kNtscSyncv = 0x00C7800601A01801ull;  // VFP=1
+            put64(0x000, r.pmode);
+            put64(0x010, r.smode1 ? r.smode1 : kNtscSmode1);
+            put64(0x020, r.smode2);
+            put64(0x030, r.srfsh);
+            put64(0x040, r.synch1);
+            put64(0x050, r.synch2);
+            put64(0x060, r.syncv ? r.syncv : kNtscSyncv);
+            put64(0x070, r.dispfb1);
+            put64(0x080, r.display1);
+            put64(0x090, r.dispfb2);
+            put64(0x0A0, r.display2);
+            put64(0x0B0, r.extbuf);
+            put64(0x0C0, r.extdata);
+            put64(0x0D0, r.extwrite);
+            put64(0x0E0, r.bgcolor);
+            put64(0x1000, r.csr.load(std::memory_order_acquire));
+            put64(0x1010, r.imr);
+            put64(0x1040, r.busdir);
+            put64(0x1080, r.siglblid);
+        }
+
+        void onGifPacket(void *, int path, const uint8_t *data, uint32_t sizeBytes)
+        {
+            if (path < 1 || path > 3 || sizeBytes < 16u)
+                return;
+            g_pathPackets[path].fetch_add(1u, std::memory_order_relaxed);
+            g_pathQwords[path].fetch_add(sizeBytes / 16u, std::memory_order_relaxed);
+            kzgsGifTransfer(path, data, sizeBytes / 16u);
+            g_packetsSinceVsync.fetch_add(1u, std::memory_order_relaxed);
+        }
+
+        void onVsync(void *, uint64_t, int field)
+        {
+            g_vsyncs.fetch_add(1u, std::memory_order_relaxed);
+            snapshotPrivRegs();
+            // Most VBlanks while the game waits show the frame already presented: no new packets and
+            // the same display registers. Presenting it again would cost a full GS vsync.
+            const bool newPackets = g_packetsSinceVsync.load(std::memory_order_relaxed) != 0u;
+            const bool regsChanged = std::memcmp(g_lastDisplayRegs, g_privRegs, sizeof(g_lastDisplayRegs)) != 0;
+            if (g_presentedOnce && !newPackets && !regsChanged)
+                return;
+            // Non-blocking: when the GS thread is behind, this VBlank's present is dropped and the
+            // next one shows the newest frame (the packets stay queued). A blocking kzgsVsync stalled
+            // the whole EE in KillzoneRecomp (its issue #9).
+            if (!kzgsVsyncTry(field, regsChanged || !g_presentedOnce))
+            {
+                g_skippedBusy.fetch_add(1u, std::memory_order_relaxed);
+                return;
+            }
+            g_packetsSinceVsync.store(0u, std::memory_order_relaxed);
+            std::memcpy(g_lastDisplayRegs, g_privRegs, sizeof(g_lastDisplayRegs));
+            g_presentedOnce = true;
+            g_presented.fetch_add(1u, std::memory_order_relaxed);
+            g_presentedSeq.fetch_add(1u, std::memory_order_release);
+        }
+
+        bool onCopyFrame(void *, std::vector<uint8_t> &rgba, uint32_t &width, uint32_t &height)
+        {
+            std::lock_guard<std::mutex> lock(g_frameMutex);
+            const uint64_t seq = g_presentedSeq.load(std::memory_order_acquire);
+            if (seq == 0u)
+            {
+                // Nothing presented yet: black, not the CPU GS's (empty) frame.
+                width = 640u;
+                height = 448u;
+                rgba.assign(static_cast<size_t>(width) * height * 4u, 0u);
+                return true;
+            }
+            if (seq != g_frameSeq)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                int w = 0;
+                int h = 0;
+                if (kzgsReadback(g_frame, w, h) && w > 0 && h > 0)
+                {
+                    for (size_t i = 3; i < g_frame.size(); i += 4)
+                        g_frame[i] = 0xFF; // PS2 alpha is not display alpha
+                    g_frameWidth = static_cast<uint32_t>(w);
+                    g_frameHeight = static_cast<uint32_t>(h);
+                    g_frameSeq = seq;
+                    ++g_readbacks;
+                    g_readbackSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                }
+            }
+            if (g_frame.empty())
+                return false;
+            rgba = g_frame;
+            width = g_frameWidth;
+            height = g_frameHeight;
+            return true;
+        }
+
+        void onKzgsLog(int level, const char *msg)
+        {
+            static std::atomic<int> s_lines{0};
+            if (level > 1 && s_lines.fetch_add(1, std::memory_order_relaxed) >= 200)
+                return;
+            std::cerr << "[kzgs] " << (level == 0 ? "error: " : level == 1 ? "warning: " : "") << msg << std::endl;
+        }
+    }
+
+    bool parseGsRenderer(const std::string &name, GsRenderer &out)
+    {
+        if (name == "cpu")
+            out = GsRenderer::Cpu;
+        else if (name == "pcsx2")
+            out = GsRenderer::Pcsx2;
+        else
+            return false;
+        return true;
+    }
+
+    bool installGs(PS2Runtime &runtime, GsRenderer renderer)
+    {
+        g_renderer = renderer;
+        if (renderer == GsRenderer::Cpu)
+        {
+            std::cout << "[gs] renderer: toolkit CPU backend" << std::endl;
+            return true;
+        }
+        g_runtime = &runtime;
+        snapshotPrivRegs();
+
+        // Settings from PCSX2's defaults: its game database entry for this game (SLUS-20275) has
+        // no gsHWFixes, so half-pixel offset and native scaling stay off (kzgs's own defaults are
+        // Killzone's fixes). Direct3D 11 with the vertex-shader sprite expansion off: with it on,
+        // KillzoneRecomp measured corrupted frames on NVIDIA under D3D11. Self-contained GIF
+        // packets (each call starts with a GIFtag) match what the arbiter forwards.
+        KzgsConfig config;
+        config.renderer = KzgsRenderer::D3D11;
+        config.upscale = 1;
+        config.halfPixelOffset = 0;
+        config.nativeScaling = 0;
+        config.vertexShaderExpand = false;
+        config.selfContainedGifPackets = true;
+        config.vsync = false;          // surfaceless: the raylib window paces presentation
+        config.maxQueuedFrames = 2;
+        if (const char *v = std::getenv("K2_GS_UPSCALE"))
+            config.upscale = std::max(1, std::min(8, std::atoi(v)));
+        if (const char *v = std::getenv("K2_GS_RENDERER"))
+        {
+            const std::string r = v;
+            if (r == "d3d12")
+                config.renderer = KzgsRenderer::D3D12;
+            else if (r == "vulkan")
+                config.renderer = KzgsRenderer::Vulkan;
+            else if (r == "sw")
+                config.renderer = KzgsRenderer::Software;
+        }
+
+        kzgsSetLogCallback(&onKzgsLog);
+        std::string error;
+        if (!kzgsOpen(nullptr, config, g_privRegs, &error))
+        {
+            std::cerr << "[gs] PCSX2 GS could not open (" << error << "): keeping the CPU backend" << std::endl;
+            g_renderer = GsRenderer::Cpu;
+            return false;
+        }
+        g_open = true;
+
+        PS2HostGs hooks;
+        hooks.gifPacket = &onGifPacket;
+        hooks.vsync = &onVsync;
+        hooks.copyFrame = &onCopyFrame;
+        // K2_GS_KEEP_CPU=1: the CPU GS keeps drawing too (debugging only; costs its full time).
+        const char *keep = std::getenv("K2_GS_KEEP_CPU");
+        hooks.exclusive = !(keep && keep[0] == '1');
+        ps2SetHostGs(hooks);
+        std::cout << "[gs] renderer: PCSX2 hardware GS (kzgs, D3D11, upscale " << config.upscale << ", "
+                  << (hooks.exclusive ? "exclusive" : "CPU GS kept") << ")" << std::endl;
+        return true;
+    }
+
+    void shutdownGs()
+    {
+        if (!g_open)
+            return;
+        ps2SetHostGs(PS2HostGs{});
+        kzgsClose();
+        g_open = false;
+    }
+
+    std::string gsStats()
+    {
+        std::ostringstream o;
+        if (g_renderer == GsRenderer::Cpu)
+        {
+            o << "[gs] CPU backend";
+            return o.str();
+        }
+        o << "[gs] pcsx2 vsyncs=" << g_vsyncs.load() << " presented=" << g_presented.load()
+          << " skipped_busy=" << g_skippedBusy.load();
+        for (int p = 1; p <= 3; ++p)
+            o << " path" << p << "=" << g_pathPackets[p].load() << "/" << g_pathQwords[p].load() << "qw";
+        {
+            std::lock_guard<std::mutex> lock(g_frameMutex);
+            o << " readbacks=" << g_readbacks << " readback_ms_avg="
+              << (g_readbacks ? 1000.0 * g_readbackSeconds / static_cast<double>(g_readbacks) : 0.0);
+        }
+        return o.str();
+    }
+}

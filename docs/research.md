@@ -558,3 +558,65 @@ a library. Killzone's profile: about 70% of the game thread before, 8 to 10% aft
 - The renderer now has real work: about 486,000 primitives per second (13,000 before) and the GS
   thread is 68% busy. The battle is at half speed; the next profile decides between the game
   thread and the renderer.
+
+## PCSX2 hardware GS (`--gs pcsx2`, 2026-11-25, night)
+**Why:** with microVU in place the first battle ran at about 30 VBlank/s. Profiling showed the game
+thread waiting about 40% of the time in the CPU GS backend's Submit and its GS thread about 70%
+busy on roughly 480,000 small textured triangles a second; 4, 8 or 14 raster threads changed
+nothing. Surveys (`docs/surveys/renderer-research-*-2026-11-25.md`): KillzoneRecomp,
+battlestadium-don and urban-reign-recomp all moved to PCSX2's GS as a library. PCSX2's game
+database has no GS fixes for SLUS-20275.
+
+**Gate first: does the game read GS memory back?** kzgs cannot return VRAM. The fork now logs
+every local-to-host transfer (`[gs] local-to-host transfer`, on TRXDIR=1; `[gs] local-to-host
+read` when bytes reach the guest) and every VIF1 DMA with DIR=0 (`[gs] VIF1 DMA to memory`). The
+scripted run (logo movie, title, map, opening event, first battle, 90 s) logged **none**. Only
+this path was covered; later scenes are unchecked (the log lines stay in to catch them).
+
+**What went in**
+- `external/kzgs`: KillzoneRecomp's `ext/kzgs` (23bcab57, GPL-3.0+), vendored without `test/`.
+  Two CMake changes (VENDORED.txt): its C sources in their own target (under the Visual Studio
+  generator the C++-only forced include reached them), and OneCore.lib replaced by mincore +
+  version (OneCore also exports user32's CloseWindow, which clashed with raylib's).
+- `tools/fetch-pcsx2-deps.sh`: PCSX2's Windows dependency bundle (moving tag, pinned by SHA-256
+  c74f3608..., 173,760,352 bytes) into `external/kzgs/deps`. `tools/fetch-pcsx2.sh` widens the
+  PCSX2 sparse checkout (xbyak, imgui, lzma, cpuinfo, d3d12memalloc, vulkan, winwil,
+  winpixeventruntime, simpleini) and no longer deletes an existing checkout.
+- kzgs built standalone with its own test (Ninja, `tools/vsenv.bat`, `work/kzgs-test-build.bat`):
+  **PASS, 46 checks, 0 failures** (D3D11, 2x upscale, ring stress, self-contained packets, D3D12
+  switch) on the RTX 4070 SUPER.
+- Fork, `runtime/ps2_host_gs.h` (re-implemented after KillzoneRecomp patches 0002/0012, not
+  applied): the GIF arbiter forwards each drained packet with its PATH; `GS::writeRegister`
+  forwards the HLE GS stubs' direct register writes (sceGsSwapDBuffDc, PutDrawEnv, the clear) as
+  A+D packets; VBlankStart calls the host; the present loop takes the host's frame; the native GIF
+  fast paths are off while a host is attached. In exclusive mode the CPU GS only sees packets that
+  write SIGNAL/FINISH/LABEL. With no hook nothing changes. ps2x_tests 541/541 (one new test).
+- `app/gs_pcsx2.cpp`, `--gs cpu|pcsx2` (default cpu): kzgs opened surfaceless, D3D11,
+  `vertexShaderExpand=false`, half-pixel offset and native scaling off (PCSX2 defaults; kzgs's
+  defaults are Killzone's fixes), self-contained packets. Privileged registers copied into the
+  GSPrivRegSet layout at each VBlank, with the NTSC SMODE1/SYNCV values when unset (our HLE
+  sceGsResetGraph never writes them). A frame is presented only when packets or display registers
+  changed, with the non-blocking `kzgsVsyncTry`. The raylib window reads the newest frame back
+  (`kzgsReadback`, about 1.1 ms), so movies, `--shots-dir` and the debug UI work unchanged.
+  `K2_GS_RENDERER=d3d12|vulkan|sw`, `K2_GS_UPSCALE=N`, `K2_GS_KEEP_CPU=1` for experiments.
+- FP rounding mode: kzgs runs PCSX2's GS on its own thread and the producer calls do no floating
+  point, so the battlestadium-don lesson (reset MXCSR around GS calls) does not apply here.
+
+**Measured** (same build, `--seconds 90 --input "4:cross*580 4.5:start*29"`, one run each):
+| | VBlank/s in battle | main-loop passes/s in battle | whole run | picture |
+|---|---|---|---|---|
+| `--gs cpu` | 30 to 35 | 9 to 12.5 | 37.8 VBlank/s, 11.4 passes/s | complete |
+| `--gs pcsx2` | **60** | **16 to 27** | 60.0 VBlank/s, 19.4 passes/s | complete, same as CPU |
+- pcsx2 run: 5402 VBlanks, 2025 presented, 0 skipped because the GS was busy; 16.5 million PATH1
+  packets (XGKICK), 1.26 million PATH2, 44,551 PATH3.
+- Screenshots: `work/gsab/{cpu,pcsx2}/shots`, side by side in `work/gsab/sheet.png`. Logo movie,
+  title, map ("Battle of Xu"), the battle with units and HUD, dialog boxes with text and the
+  officer portrait all look right with PCSX2's GS. The `caught_up` share stays about 50% in both
+  runs (host-time catch-up); why the main loop runs 16 to 27 passes at a full 60 VBlank/s is the
+  next question (a guess, not measured: the game's own frame pacing or the EE side).
+
+**Open:** only one run each (no ABBA); later scenes and the "minor graphical errors in magic
+attacks" an old PCSX2 wiki note mentions are unchecked; kzgs's DLL staging copies PCSX2's
+libpng/libwebp/jpeg62/zstd next to the exe, where the FFmpeg runtime also has DLLs of those names
+(movies played, but the two sets should be checked before a release); the CPU renderer stays the
+default until the user has looked at the new one.

@@ -45,7 +45,11 @@ game's executable with PS2Recomp. The game files come from the player's own disc
   Move the pin one fix at a time. Credit cherry-picked upstream PRs and keep their authors.
   Upstream main fails its own CI: our fork carries the MSVC fix (86ff0e1).
 - `app/`: our exe.
-  - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`.
+  - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`, `--vu1`, `--gs cpu|pcsx2`.
+  - `vu1_microvu.cpp` (PCSX2 microVU via `external/kzvu`) and `gs_pcsx2.cpp` (PCSX2's hardware GS via
+    `external/kzgs`, behind `--gs pcsx2`; fork hook `runtime/ps2_host_gs.h`). Both vendored from
+    KillzoneRecomp (GPL-3.0+); PCSX2 source from `tools/fetch-pcsx2.sh`, its Windows dependency
+    bundle from `tools/fetch-pcsx2-deps.sh` (neither committed).
   - `kessen2_overrides.cpp`: game-specific hooks, keyed by address.
   - `probes.cpp` and `screenshots.cpp`: diagnostics.
 - `tools/`: content check, hooks and build scripts. `sh tools/run-pipeline.sh [--from STEP]` goes from
@@ -66,7 +70,7 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     guest memory (save states), not for "which functions ran".
 - **PS2Recomp toolkit build:** `out\ps2recomp` (Release), built from `external\PS2Recomp`.
   - Run `ps2x_tests.exe` from `external\PS2Recomp`, because it reads the source headers.
-  - 536 of 536 tests pass on branch `kessen2-next` at 86ff0e1 (459 on the old branch `kessen2`).
+  - 541 of 541 tests pass on branch `kessen2-next` at 6ccebe6 (459 on the old branch `kessen2`).
   - Rebuild and rerun them after every fork change, and check the test exe is fresh: a stale
     exe once reported "446 passed" over a test file that did not compile.
 

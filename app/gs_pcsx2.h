@@ -1,0 +1,27 @@
+// The GS renderer: the toolkit's CPU rasteriser (default) or PCSX2's hardware GS (the kzgs library).
+#pragma once
+
+#include <string>
+
+class PS2Runtime;
+
+namespace kessen2
+{
+    enum class GsRenderer
+    {
+        Cpu,    // PS2Recomp's CPU GS backend (default until the other one is proven)
+        Pcsx2,  // PCSX2's hardware GS through kzgs (Direct3D 11), drawn into the same window
+    };
+
+    bool parseGsRenderer(const std::string &name, GsRenderer &out); // "cpu", "pcsx2"
+
+    // After loadELF(), before run(): opens kzgs and installs the runtime's host-GS hook. Returns
+    // false (with a message on stderr) when kzgs cannot open; the CPU renderer then stays.
+    bool installGs(PS2Runtime &runtime, GsRenderer renderer);
+
+    // After run(): closes kzgs (no-op for the CPU renderer).
+    void shutdownGs();
+
+    // One line for the exit statistics.
+    std::string gsStats();
+}

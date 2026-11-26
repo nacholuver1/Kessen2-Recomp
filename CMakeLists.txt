@@ -23,7 +23,7 @@ if(NOT K2_GENERATED_SOURCES)
 endif()
 
 add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp
-    app/overlay_manager.cpp app/vu1_microvu.cpp)
+    app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)
@@ -61,6 +61,22 @@ endif()
 set(KZVU_BUILD_TEST OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/kzvu)
 target_link_libraries(kessen2 PRIVATE kzvu)
+
+# PCSX2's hardware GS renderer (--gs pcsx2): the kzgs library (external/kzgs, GPL-3.0+) compiles
+# PCSX2's GS from the same tree and needs PCSX2's Windows dependency bundle
+# (tools/fetch-pcsx2-deps.sh, never committed). Its shaders and DLLs are staged next to the exe.
+set(KZGS_PCSX2_DIR "${KZVU_PCSX2_DIR}" CACHE PATH "PCSX2 source tree for kzgs")
+set(KZGS_DEPS_DIR "${CMAKE_SOURCE_DIR}/external/kzgs/deps/deps" CACHE PATH "PCSX2 Windows dependency bundle")
+if(NOT EXISTS "${KZGS_DEPS_DIR}/include/zstd.h")
+    message(FATAL_ERROR "PCSX2 dependency bundle not found in ${KZGS_DEPS_DIR}: run `sh tools/fetch-pcsx2-deps.sh`.")
+endif()
+set(KZGS_BUILD_TEST OFF CACHE BOOL "" FORCE)
+set(KZGS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/kzgs)
+# raylib before kzgs: kzgs pulls in winmm.lib, whose PlaySound import would otherwise win over
+# raylib's own PlaySound and clash with it at link time.
+target_link_libraries(kessen2 PRIVATE raylib kzgs)
+kzgs_stage_resources(kessen2)
 
 # FFmpeg runtime DLLs (movie playback) next to the exe, the same way the toolkit stages its runner.
 ps2x_stage_ffmpeg_runtime_dlls(kessen2)

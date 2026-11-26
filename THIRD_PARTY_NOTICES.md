@@ -48,6 +48,33 @@ following on upstream e5636981.
   the integration sketch in kzvu's README; dvilelaf/battlestadium-don (`src/vubridge`) showed the
   same approach working in a second project.
 
+## PCSX2 hardware GS renderer through kzgs (`--gs pcsx2`)
+- **kzgs** (`external/kzgs`): PCSX2's GS (Direct3D 11/12, Vulkan and software renderers) as a static
+  library, by drakolordx7, from https://github.com/drakolordx7/KillzoneRecomp (`ext/kzgs`, commit
+  23bcab57, 2026-11-16). Licence: GPL-3.0+ (its README and SPDX lines; KillzoneRecomp's LICENSE
+  "Scope" keeps `ext/kzgs` under the GPL; `external/kzgs/LICENSE-GPL-3.0`). Copied without its `test`
+  folder; one change to its CMakeLists (its C sources in a target of their own, so it builds under
+  the Visual Studio generator). See `external/kzgs/VENDORED.txt`.
+- **SMAA** (inside kzgs: `third_party/smaa`, `shaders/SMAA.hlsl`), by Jorge Jimenez, Jose I. Echevarria,
+  Belen Masia, Fernando Navarro and Diego Gutierrez: MIT (`SMAA-LICENSE.txt`).
+- **PCSX2** (GPL-3.0+): kzgs compiles PCSX2's `pcsx2/GS`, part of `common`, `Pcsx2Config.cpp` and the
+  bundled 3rdparty code it needs (fmt, fast_float, imgui, xbyak, lzma, cpuinfo, D3D12MemoryAllocator,
+  Vulkan headers and VMA, WIL, WinPixEventRuntime, simpleini; each under its own licence in
+  `external/pcsx2/3rdparty`), unmodified, from the same commit 646df006, fetched by
+  `tools/fetch-pcsx2.sh`. It links against PCSX2's Windows dependency bundle
+  (https://github.com/PCSX2/pcsx2-windows-dependencies, release `latest-windows-dependencies`, pinned
+  by SHA-256 in `tools/fetch-pcsx2-deps.sh`, not committed): zstd (BSD), libpng (libpng licence),
+  zlib (zlib), libwebp (BSD), libjpeg-turbo (IJG/BSD), DXC (LLVM Apache-2.0 with exceptions / MIT),
+  shaderc (Apache-2.0). The bundle carries no licence texts for these (its `licenses` folder has
+  SDL3's only), so a release must collect each one from its project and ship it next to the DLLs.
+- The runtime hook (fork: `runtime/ps2_host_gs.h`, the GIF arbiter, the VBlank event, the present
+  loop) and `app/gs_pcsx2.cpp` are our own code. They follow KillzoneRecomp's patches 0002 and 0012
+  (`patches/ps2recomp`) and `src/kz_gs.cpp` (drakolordx7, MIT): the arbiter forward, the
+  SIGNAL/FINISH/LABEL filter for an exclusive host GS, the GSPrivRegSet layout with the NTSC SMODE1 and
+  SYNCV fallbacks, and presenting only changed frames with a non-blocking vsync. Ideas, rewritten for
+  our runtime base; dvilelaf/battlestadium-don and thiagordsfx/urban-reign-recomp showed the same
+  route working.
+
 ## Studied, not copied
 - **PCSX2** (https://github.com/PCSX2/pcsx2, GPL-3.0+): used as the reference for correct behaviour.
   Game database notes on the Kessen II COP2 patch.

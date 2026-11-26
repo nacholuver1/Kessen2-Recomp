@@ -12,9 +12,12 @@
 // --probe LIST     count and log calls of recompiled functions (hex addresses, comma separated)
 // --vu1 ENGINE     VU1 engine: microvu (PCSX2 recompiler, default), pcsx2interp (PCSX2 interpreter),
 //                  interp (the toolkit's interpreter; slow)
+// --gs RENDERER    GS renderer: cpu (the toolkit's CPU backend, default) or pcsx2 (PCSX2's hardware
+//                  GS through kzgs, Direct3D 11)
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
+#include "gs_pcsx2.h"
 #include "input_script.h"
 #include "kessen2_overrides.h"
 #include "overlay_manager.h"
@@ -43,6 +46,7 @@ namespace
         bool idleSkip = true;
         bool hostCatchUp = true;
         kessen2::Vu1Engine vu1 = kessen2::Vu1Engine::MicroVU;
+        kessen2::GsRenderer gs = kessen2::GsRenderer::Cpu;
         std::string shotsDir;
         int shotEvery = 10;
     };
@@ -71,7 +75,7 @@ namespace
             {
                 opt.hostCatchUp = false;
             }
-            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input" || a == "--vu1")
+            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input" || a == "--vu1" || a == "--gs")
             {
                 const char *v = next();
                 if (!v)
@@ -101,6 +105,14 @@ namespace
                         return false;
                     }
                 }
+                else if (a == "--gs")
+                {
+                    if (!kessen2::parseGsRenderer(v, opt.gs))
+                    {
+                        std::cerr << "[kessen2] --gs takes cpu or pcsx2" << std::endl;
+                        return false;
+                    }
+                }
                 else if (a == "--probe")
                 {
                     if (!kessen2::requestProbes(v))
@@ -118,7 +130,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -238,6 +250,7 @@ int main(int argc, char *argv[])
         kessen2::installOverlays();
         kessen2::installProbes(runtime);
         kessen2::installVu1(runtime);
+        kessen2::installGs(runtime, opt.gs);
         runtime.eeScheduler().setHostTimeCatchUp(opt.hostCatchUp);
         std::cout << "[kessen2] elf=" << paths.elfPath.string() << " iso=" << paths.cdImage.string() << std::endl;
 
@@ -276,6 +289,7 @@ int main(int argc, char *argv[])
         runtime.run();
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         stopWatchdog();
+        kessen2::shutdownGs();
         const kessen2::Stats st = kessen2::stats();
         const uint64_t vsyncs = runtime.eeScheduler().currentVSyncTick();
         const uint64_t eeCycles = runtime.eeScheduler().snapshot().eeCycle;
@@ -289,6 +303,7 @@ int main(int argc, char *argv[])
         kessen2::printOverlayStats();
         kessen2::printProbeTotals();
         std::cout << kessen2::vu1Stats() << std::endl;
+        std::cout << kessen2::gsStats() << std::endl;
         std::cout << "[kessen2] run ended" << std::endl;
     }
     catch (const std::exception &e)
