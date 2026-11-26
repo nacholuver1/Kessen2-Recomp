@@ -675,3 +675,46 @@ toolkit's lacks). Default stays `toolkit`. Use it as a second opinion on sound b
 changed: nothing needs it now and the report line shows when it happens. A packet that straddles
 two demux calls is still taken in part by the HLE (its callback then points at ring bytes the game
 may have refilled); Kessen II's packs are sector aligned, so it cannot happen here.
+
+## Black screen after the opening movie (2026-11-25, late) [fixed]
+**Symptom (user):** watched the whole intro; instead of the title screen the picture stayed black.
+Not caused by the refusal fix above: nobody had let that movie play to its end on this base.
+
+**How it was found**
+- The frozen game, attached once (`lldb -p`; a second attach fails on Windows): the game thread
+  loops between the HLE's `sceMpegGetPicture` and the game's NoData callback.
+- The game's movie player, decompiled from the existing Ghidra project
+  (`tools/ghidra/DumpFunctions.java`, output in `work/`):
+  - read thread 0x1B33A0: counts the bytes the demux reports; when the file is done it appends
+    its own sequence end code to its video input ring (0x1B5998) and waits for
+    "ring empty and no pictures held" (0x1B5A60) or for the decode thread to finish;
+  - decode thread 0x1B5C38: leaves its loop when `sceMpegIsEnd` is true. Both `sceMpegIsEnd`
+    (0x108968, `*mp->sys`) and `sceMpegIsRefBuffEmpty` (0x108978, `mp->sys[1] == 0`) are the
+    game's own copies; an earlier note here called 0x108978 "IsEnd", which was wrong;
+  - NoData callback 0x1B5F68: yields, feeds whole 2048-byte blocks of the ring to the IPU, and
+    always returns 1.
+- `PS2X_MPEG_END_LOG=1` and `--probe` on those functions, intro played to its end (200 s run):
+  the logo movie ends on its program end code; the opening movie has a video sequence end
+  code 12 KB before its end and **no program end code**, and the game stops reading at its own
+  file size, so the producer's end is never seen. 4469 pictures served, then 1.9 million NoData
+  calls in 30 s. The ring was empty, but `mp->sys[1]` was not 0: `sceMpegCreate` cleared only
+  word 0, and the second movie's work area had been used in between.
+
+**Fix (fork ea0c55b):** the HLE ends a stream at the video sequence end code (found also when
+split over two packets): the decoder is flushed there, and when the last picture is fetched
+`mp->sys[0]` is set, as libmpeg does. `mp->sys[1]` follows the decoded pictures not yet fetched.
+`sceMpegCreate` clears words 1 and 2. ps2x_tests 543/543.
+
+**Verified** (no input, `--gs pcsx2`): logo movie (150 pictures) and opening movie (4470, one more
+than before: the true last frame) end, the title screen follows, and after idling the attract
+movie starts. The story movie after New Game (384.7 s, with a
+program end code) plays to its end too: 11,543 pictures, then the "Battle of Xu" title and the map
+scene (overlay code running, 5 switches). Pressing Start during it skips to the map as before.
+Scripts: `work/movie-end.sh <seconds> [args]`; the New Game path needs
+`--input "4:cross*86 4.5:start*7"` (Start presses must stop before the movie starts at about 11 s:
+with `start*4` the title is sometimes missed, with `start*10` the movie is skipped).
+
+**Still open in that code:** `sceMpegCreate` and `sceMpegReset` write to fixed addresses of the
+game the stub was decompiled from (0x1717BC, 0x171800 to 0x171820, 0x171904). In Kessen II those
+lie inside a function's code (FUN_001717a0), which is never run from memory here, so nothing
+breaks; they should still go.
