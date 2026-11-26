@@ -1,0 +1,6 @@
+kzspu2: PCSX2's SPU2 (PS2 sound processor) as a static library, without an audio backend.
+Source: https://github.com/drakolordx7/KillzoneRecomp (ext/kzspu2), commit 23bcab5777f8192a96552f5013057a2730b80c27 (2026-11-16), by drakolordx7.
+Licence: GPL-3.0+ (see README.md "License" and LICENSE-GPL-3.0; KillzoneRecomp's LICENSE "Scope" keeps ext/kzspu2 under the GPL).
+Copied unmodified except: the test/ folder is left out (it is not needed to build the library); LICENSE-GPL-3.0 added.
+It compiles PCSX2's SPU2 sources from external/pcsx2 (PCSX2 commit 646df006a4688063e56c0826e7ea4b8bb0c112c4, GPL-3.0+),
+fetched by tools/fetch-pcsx2.sh, not committed. The game's CMake sets KZ_ARCH_FLAG=/arch:AVX2 to match kzgs.

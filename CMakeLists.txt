@@ -23,7 +23,7 @@ if(NOT K2_GENERATED_SOURCES)
 endif()
 
 add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp
-    app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp)
+    app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)
@@ -77,6 +77,14 @@ add_subdirectory(external/kzgs)
 # raylib's own PlaySound and clash with it at link time.
 target_link_libraries(kessen2 PRIVATE raylib kzgs)
 kzgs_stage_resources(kessen2)
+
+# PCSX2's SPU2 (--spu2 pcsx2): the kzspu2 library (external/kzspu2, GPL-3.0+), from the same PCSX2
+# tree. Same /arch as kzgs: they share PCSX2's inline vector code.
+set(KZSPU2_PCSX2_DIR "${KZVU_PCSX2_DIR}" CACHE PATH "PCSX2 source tree for kzspu2")
+set(KZ_ARCH_FLAG "/arch:AVX2")
+set(KZSPU2_BUILD_TEST OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/kzspu2)
+target_link_libraries(kessen2 PRIVATE kzspu2 ps2_iop)
 
 # FFmpeg runtime DLLs (movie playback) next to the exe, the same way the toolkit stages its runner.
 ps2x_stage_ffmpeg_runtime_dlls(kessen2)

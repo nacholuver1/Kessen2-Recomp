@@ -14,6 +14,7 @@
 //                  interp (the toolkit's interpreter; slow)
 // --gs RENDERER    GS renderer: cpu (the toolkit's CPU backend, default) or pcsx2 (PCSX2's hardware
 //                  GS through kzgs, Direct3D 11)
+// --spu2 ENGINE    SPU2 (sound processor): toolkit (default) or pcsx2 (PCSX2's SPU2 through kzspu2)
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
@@ -25,6 +26,7 @@
 #include "vu1_microvu.h"
 #include "runtime/ee_scheduler.h"
 #include "screenshots.h"
+#include "spu2_pcsx2.h"
 
 #include <atomic>
 #include <chrono>
@@ -47,6 +49,7 @@ namespace
         bool hostCatchUp = true;
         kessen2::Vu1Engine vu1 = kessen2::Vu1Engine::MicroVU;
         kessen2::GsRenderer gs = kessen2::GsRenderer::Cpu;
+        kessen2::Spu2Engine spu2 = kessen2::Spu2Engine::Toolkit;
         std::string shotsDir;
         int shotEvery = 10;
     };
@@ -75,7 +78,7 @@ namespace
             {
                 opt.hostCatchUp = false;
             }
-            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input" || a == "--vu1" || a == "--gs")
+            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input" || a == "--vu1" || a == "--gs" || a == "--spu2")
             {
                 const char *v = next();
                 if (!v)
@@ -113,6 +116,14 @@ namespace
                         return false;
                     }
                 }
+                else if (a == "--spu2")
+                {
+                    if (!kessen2::parseSpu2Engine(v, opt.spu2))
+                    {
+                        std::cerr << "[kessen2] --spu2 takes toolkit or pcsx2" << std::endl;
+                        return false;
+                    }
+                }
                 else if (a == "--probe")
                 {
                     if (!kessen2::requestProbes(v))
@@ -130,7 +141,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -203,6 +214,8 @@ int main(int argc, char *argv[])
     try
     {
         kessen2::setIdleSkip(opt.idleSkip);
+        // Before the runtime exists: its IOP emulator looks for the host SPU2 when it starts.
+        kessen2::installSpu2(opt.spu2);
         PS2Runtime runtime;
         // Destroyed before `runtime` (reverse order), so the watchdog can never touch a dead runtime,
         // whichever way this block is left.
@@ -304,6 +317,8 @@ int main(int argc, char *argv[])
         kessen2::printProbeTotals();
         std::cout << kessen2::vu1Stats() << std::endl;
         std::cout << kessen2::gsStats() << std::endl;
+        std::cout << kessen2::spu2Stats() << std::endl;
+        kessen2::shutdownSpu2();
         std::cout << "[kessen2] run ended" << std::endl;
     }
     catch (const std::exception &e)

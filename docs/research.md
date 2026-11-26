@@ -620,3 +620,58 @@ attacks" an old PCSX2 wiki note mentions are unchecked; kzgs's DLL staging copie
 libpng/libwebp/jpeg62/zstd next to the exe, where the FFmpeg runtime also has DLLs of those names
 (movies played, but the two sets should be checked before a release); the CPU renderer stays the
 default until the user has looked at the new one.
+
+## New Game: loud beep and freeze in the story movie (2026-11-25, night) [fixed]
+**Symptom (user, with `--gs pcsx2`):** after New Game the story movie starts, a loud steady tone
+begins and the picture freezes. Scripted runs never saw it: they press X every second to the end
+and so skip this movie. Repro: `--input "4:cross*86 4.5:start*4"` (X each second, Start only at
+the beginning) freezes at 13.3 s of game time with either renderer. So it was not the renderer.
+
+**How it was found** (each step cleared one layer; cheapest first):
+1. Debugger on the frozen process (`lldb -p PID -b -o "thread backtrace all"`): both GS threads
+   idle; the game thread inside an IOP RPC handler that waits on an IOP event flag.
+2. A report on such waits (`[iop:wait]`, fork f5af978): KOEISND.IRX waits for bit 0x100000 of its
+   event flag 3, gives up after a second of IOP time, and is called again, for ever.
+3. PCSX2's SPU2 swapped in (`--spu2 pcsx2`, kzspu2): the same freeze at the same moment. Two
+   independent SPU2s agreeing cleared the sound chip.
+4. KOEISND decompiled locally (`tools/irx-decompile.sh`, output in `work/`): the stuck call is its
+   "push stream data" request. The game sends up to 0x1000 bytes of movie audio; when the driver's
+   ring is full the request waits until the SPU2 interrupt handler has uploaded half a buffer.
+   The stream plays on core 1 voices 22/23 from two half buffers with an IRQ address ping-pong.
+5. `PS2X_SPU2_IRQ_LOG=1`: the second half buffer ends in blocks with flags 0xFF/0x1F/0x0B, so
+   each voice loops on one block (the tone) and never reaches the IRQ address (the freeze).
+6. `PS2X_SIF_ADPCM_CHECK` on the data as the game hands it to the IOP: already wrong on the EE
+   side. From stream offset 0x1FB0 the ADPCM block headers sit 11 bytes into each block.
+7. `PS2X_MPEG_AUDIO_LOG=1`: this movie carries its audio in 4 KB packets (PES length 0xFFA,
+   private stream 1, sub-stream FF A1 = ADPCM), four of them in the first 32 KB. The game's audio
+   buffer holds 8 KB.
+
+**Cause:** the libmpeg HLE ignored the stream callbacks' answer. `sceMpegDemuxPssRing` reported
+all 32 KB as processed and queued the callbacks for later. libmpeg calls them in stream order
+inside the demux call, and a callback that returns 0 ("no room") stops it: only the bytes before
+that packet count as processed and the game offers the packet again. With the answer ignored, the
+third and fourth audio packets were lost and the stream lost its block alignment.
+
+**Fix (fork ba0dc7e):** the demux stops in front of each packet that has stream callbacks, runs
+them as guest invocations of the calling thread, and feeds or erases the packet only when all
+accepted it; a refusal hands the packet and the rest of that call back. One upstream test encoded
+the old "queued outside NoData" behaviour and was changed; a new test covers a refusal.
+ps2x_tests 542/542.
+
+**Verified** (60 s runs, movie left to play): no freeze with `--gs cpu` and `--gs pcsx2`; the
+movie plays through (galaxy, armillary sphere, calligraphy, palace); 9 refusals handled; the
+captured audio has moving levels, identical between the two renderers, where it was a constant
+tone before. The regular scripted run to the first battle is unchanged (60 VBlank/s with
+`--gs pcsx2`). The user reported a second beep in the encampment scene before the first battle:
+not re-checked by ear yet.
+
+**PCSX2's SPU2 kept as an option:** `--spu2 pcsx2` (`external/kzspu2`, `app/spu2_pcsx2.cpp`, fork
+hook `ps2x/iop/iop_host_spu2.h`, 7f8983c). Its own test passes; in the game it plays the logo
+and story movies like the toolkit's SPU2 (it has reverb, noise and AutoDMA input, which the
+toolkit's lacks). Default stays `toolkit`. Use it as a second opinion on sound bugs.
+
+**Open:** an RPC handler's wait that gives up still returns as if it had succeeded
+(`waitOutsideThread`); Codex suggested returning an error (`work/codex-hang/result.md`). Not
+changed: nothing needs it now and the report line shows when it happens. A packet that straddles
+two demux calls is still taken in part by the HLE (its callback then points at ring bytes the game
+may have refilled); Kessen II's packs are sector aligned, so it cannot happen here.

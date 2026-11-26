@@ -75,6 +75,19 @@ following on upstream e5636981.
   our runtime base; dvilelaf/battlestadium-don and thiagordsfx/urban-reign-recomp showed the same
   route working.
 
+## PCSX2 SPU2 through kzspu2 (`--spu2 pcsx2`, optional)
+- **kzspu2** (`external/kzspu2`): PCSX2's SPU2 (sound processor) as a static library without an audio
+  backend, by drakolordx7, from https://github.com/drakolordx7/KillzoneRecomp (`ext/kzspu2`, commit
+  23bcab57, 2026-11-16). Licence: GPL-3.0+ (its README; KillzoneRecomp's LICENSE "Scope";
+  `external/kzspu2/LICENSE-GPL-3.0`). Copied unmodified, without its `test` folder. See
+  `external/kzspu2/VENDORED.txt`.
+- **PCSX2** (GPL-3.0+): kzspu2 compiles PCSX2's `pcsx2/SPU2` sources (registers, mixer, ADSR, reverb,
+  DMA) unmodified from the same commit 646df006.
+- The runtime hook (fork: `ps2x/iop/iop_host_spu2.h`, IOP memory and emulator) and
+  `app/spu2_pcsx2.cpp` are our own code, after KillzoneRecomp's patch 0006 and `src/kz_audio.cpp`
+  (drakolordx7, MIT): the hook's shape (register accesses, DMA channels 4/7, advance and next-event
+  calls, queued IRQ and DMA-end requests), rewritten for our runtime base.
+
 ## Studied, not copied
 - **PCSX2** (https://github.com/PCSX2/pcsx2, GPL-3.0+): used as the reference for correct behaviour.
   Game database notes on the Kessen II COP2 patch.

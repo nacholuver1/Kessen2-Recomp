@@ -45,9 +45,12 @@ game's executable with PS2Recomp. The game files come from the player's own disc
   Move the pin one fix at a time. Credit cherry-picked upstream PRs and keep their authors.
   Upstream main fails its own CI: our fork carries the MSVC fix (86ff0e1).
 - `app/`: our exe.
-  - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`, `--vu1`, `--gs cpu|pcsx2`.
-  - `vu1_microvu.cpp` (PCSX2 microVU via `external/kzvu`) and `gs_pcsx2.cpp` (PCSX2's hardware GS via
-    `external/kzgs`, behind `--gs pcsx2`; fork hook `runtime/ps2_host_gs.h`). Both vendored from
+  - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`, `--vu1`, `--gs cpu|pcsx2`,
+    `--spu2 toolkit|pcsx2`, `--input`.
+  - `vu1_microvu.cpp` (PCSX2 microVU via `external/kzvu`), `gs_pcsx2.cpp` (PCSX2's hardware GS via
+    `external/kzgs`, behind `--gs pcsx2`; fork hook `runtime/ps2_host_gs.h`) and `spu2_pcsx2.cpp`
+    (PCSX2's SPU2 via `external/kzspu2`, behind `--spu2 pcsx2`, a second opinion on sound bugs; fork
+    hook `ps2x/iop/iop_host_spu2.h`). All three vendored from
     KillzoneRecomp (GPL-3.0+); PCSX2 source from `tools/fetch-pcsx2.sh`, its Windows dependency
     bundle from `tools/fetch-pcsx2-deps.sh` (neither committed).
   - `kessen2_overrides.cpp`: game-specific hooks, keyed by address.
@@ -70,15 +73,21 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     guest memory (save states), not for "which functions ran".
 - **PS2Recomp toolkit build:** `out\ps2recomp` (Release), built from `external\PS2Recomp`.
   - Run `ps2x_tests.exe` from `external\PS2Recomp`, because it reads the source headers.
-  - 541 of 541 tests pass on branch `kessen2-next` at 6ccebe6 (459 on the old branch `kessen2`).
+  - 542 of 542 tests pass on branch `kessen2-next` at 7f8983c (459 on the old branch `kessen2`).
   - Rebuild and rerun them after every fork change, and check the test exe is fresh: a stale
     exe once reported "446 passed" over a test file that did not compile.
 
 ## How to debug a stall (cheapest first)
 1. `kessen2.exe --seconds 30 --shots-dir work/shots/x`. Read the `[kessen2] stats` and
-   `[kessen2] threads` lines and look at a screenshot.
+   `[kessen2] threads` lines and look at a screenshot. `[iop:wait] ... gave up` lines mean the game
+   thread is stuck in an IOP (sound driver) request: read the state dump that follows them.
+   A frozen game that is still open: `lldb -p PID -b -o "thread backtrace all"` before closing it.
 2. `--probe 0xADDR,...` on the functions the stuck thread is in: arguments, return values, counts.
 3. Check upstream PRs and forks for the subsystem (table in docs/research.md) before writing a fix.
+   For a fault inside an IOP module (KOEISND, LIBSD ...): `PS2X_IOP_TRACE_IMPORTS=lo-hi` lists what it
+   calls, and `sh tools/irx-decompile.sh <module> <load base>` decompiles it into `work/irx/` (game
+   data: local reading only). Check the data at each hand-over (EE to IOP, IOP to SPU2) before
+   blaming the last component: `PS2X_SIF_ADPCM_CHECK`, `PS2X_SPU2_IRQ_LOG`, `PS2X_MPEG_AUDIO_LOG`.
 4. Send the diagnosis and the planned fix to Codex (never game data or generated code).
 5. After the fix: add a symptoms row, credit sources, commit locally. No pushes until the user says.
 
