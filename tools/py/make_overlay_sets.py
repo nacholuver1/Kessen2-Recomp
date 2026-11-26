@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import merge_resident_csv   # gap fill rule shared with the resident set
+import row_flow             # where control leaves a row (shared with the resident scan)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).replace(os.sep, '/')
 GHIDRA = os.environ.get('K2_GHIDRA', 'D:/Tools/ghidra_12.2_PUBLIC')
@@ -282,6 +283,71 @@ def missing_return_entries(keep, image, load, code_end):
     return extra
 
 
+def delay_slot_joins(keep, image, load, code_end):
+    """Join a row that ends on a conditional branch with the row that starts at its delay slot.
+
+    Resident code calls fixed slot addresses (0x860660), so Ghidra starts a "function" there in
+    every overlay, even where that address is the delay slot of a branch in the middle of a
+    function. The row before then ends on the branch, and its not-taken path (branch + 8) leaves
+    the row for an address no row starts at: efevtt02 locked on a black screen at 0x860664 when
+    the tutorial's second part loaded. The earlier row is extended over the delay-slot row, so
+    the function is whole again; the delay-slot row stays as an entry of its own. Calls ending a
+    row the same way are left to missing_return_entries. Changes keep in place; returns the count."""
+    word = lambda a: struct.unpack_from('<I', image, a - load)[0]
+    joined = 0
+    while True:
+        by_start = {}
+        for r in keep:
+            s, e = int(r[1], 16), int(r[2], 16)
+            by_start[s] = max(by_start.get(s, 0), e)
+        changed = False
+        for r in keep:
+            s, e = int(r[1], 16), int(r[2], 16)
+            if e - s < 4 or e not in by_start or by_start[e] <= e:
+                continue
+            d = row_flow.decode(word(e - 4), e - 4)
+            if d is None or d[0] != 'branch' or not d[2]:
+                continue
+            new_end = min(by_start[e], code_end)
+            r[2], r[3] = f'0x{new_end:08X}', str(new_end - s)
+            joined += 1
+            changed = True
+        if not changed:
+            return joined
+
+
+def flow_entries(keep, image, load, code_end):
+    """Entry rows for the exits the dispatcher cannot follow (row_flow.unreachable): branch, `j`
+    and call targets outside their row, not-taken paths, fall-throughs off a row's end. Each gets a
+    `flow_ADDR` row from the target to the end of the row containing it. A new row has exits of
+    its own (a backward branch out of it), so this repeats until no new row appears."""
+    word = lambda a: struct.unpack_from('<I', image, a - load)[0]
+    zero = lambda a: word(a) == 0
+    out = []
+    for _ in range(8):
+        spans = [(int(r[1], 16), int(r[2], 16)) for r in keep + out]
+        bad, _ = row_flow.unreachable(spans, word, load + HEADER, code_end, want_zero=zero)
+        targets = sorted({t for _, t, *_ in bad})
+        if not targets:
+            return out
+        for t in targets:
+            stop = row_flow.containing_end(spans, t, code_end)
+            out.append([f'flow_{t:08x}', f'0x{t:08X}', f'0x{stop:08X}', str(stop - t)])
+    raise SystemExit(f'flow_entries did not settle for the overlay at 0x{load:X}')
+
+
+def check_exits(keep, image, load, code_end):
+    """End state of the row rules: every exit of every row is a row start (or a label in its own
+    row). Returns (problems, rows walked + exits checked)."""
+    word = lambda a: struct.unpack_from('<I', image, a - load)[0]
+    spans = [(int(r[1], 16), int(r[2], 16)) for r in keep]
+    bad, counts = row_flow.unreachable(spans, word, load + HEADER, code_end, want_zero=lambda a: word(a) == 0)
+    problems = [f'{c} 0x{t:08X} from row 0x{s:08X}-0x{e:08X} at 0x{a:08X}' for c, t, s, e, a in bad]
+    problems += [f'row {r[0]} starts unaligned or is empty' for r in keep
+                 if int(r[1], 16) % 4 or int(r[2], 16) <= int(r[1], 16)]
+    return problems, sum(counts.values())
+
+
 def make_set(entry, force):
     idx, name = entry['index'], entry['name'][:-4]
     tag = f'{idx:03d}'
@@ -319,6 +385,7 @@ def make_set(entry, force):
             r = [r[0], r[1], f'0x{end:08X}', str(min(int(r[3]), end - start))]
         if end > start:
             keep.append(r)
+    joins = delay_slot_joins(keep, image, load, code_end)
     gaps = gap_fill_rows(keep, image, load, code_end)
     if gaps:
         keep.extend(gaps)
@@ -342,6 +409,18 @@ def make_set(entry, force):
             end = fun_starts[i] if i < len(fun_starts) else code_end
             keep.append([f'xovl_{target:08x}', f'0x{target:08X}', f'0x{end:08X}', str(end - target)])
         keep.sort(key=lambda r: int(r[1], 16))
+    # Last, after every rule that adds or changes rows: entries for exits nothing else covers.
+    flows = flow_entries(keep, image, load, code_end)
+    if flows:
+        keep.extend(flows)
+        keep.sort(key=lambda r: int(r[1], 16))
+    # End state, checked on every run (also for a set that is up to date): no exit left.
+    problems, checked = check_exits(keep, image, load, code_end)
+    if problems or checked < len(keep):
+        for p in problems[:20]:
+            print(f'[ovl {tag}] unreachable exit: {p}')
+        print(f'[ovl {tag} {name}] row end-state check FAILED ({len(problems)} problems, {checked} rows and exits checked)')
+        return False
     # The rows are what the set is made from: a change of the row rules redoes exactly the sets
     # whose rows change.
     before_rows = dict(wanted)
@@ -406,6 +485,8 @@ instructions = []
           + (f' (+{len(gaps)} gap-fill rows)' if gaps else '')
           + (f' (+{len(pointers)} data-pointer entries)' if pointers else '')
           + (f' (+{len(merged)} merged-function entries)' if merged else '')
+          + (f' ({joins} delay-slot joins)' if joins else '')
+          + (f' (+{len(flows)} flow entries)' if flows else '')
           + ' | ' + ' | '.join(summary) + ('' if ok else '  FAILED'))
     if ok:
         json.dump(wanted, open(out + '/set.manifest.json', 'w'))

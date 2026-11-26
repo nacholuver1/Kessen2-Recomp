@@ -719,11 +719,11 @@ game the stub was decompiled from (0x1717BC, 0x171800 to 0x171820, 0x171904). In
 lie inside a function's code (FUN_001717a0), which is never run from memory here, so nothing
 breaks; they should still go.
 
-## First play session by the user: two open blockers in the tutorial battle (2026-11-25, late)
+## First play session by the user: two blockers in the tutorial battle (2026-11-25, late; work 2026-11-26)
 The user played from boot with `--gs pcsx2` for about 16 minutes: logo, intro, title, New Game,
 story movie, map, into the tutorial battle. Log: `work/play.log`.
 
-**1. Lock on a black screen when the tutorial's second part loads (cause found, not fixed).**
+**1. Lock on a black screen when the tutorial's second part loads (fixed in the rows, in-game check pending).**
 - Log: `[overlay] slot 0x860000 now holds #106 (efevtt02.bin)`, then
   `[guest-branch:missing-target] kind=DirectJump ... target=0x860664 pc=0x860664 ra=0x8605d8`.
 - In efevtt02 the address 0x860660 is the delay slot of a `beqz` at 0x86065C, in the middle of a
@@ -742,7 +742,7 @@ story movie, map, into the tutorial battle. Log: `work/play.log`.
   end state: no such target in any set. Then regenerate the changed sets and rebuild. The same
   scan should be run once over the resident rows.
 
-**2. Troops did not move in the tutorial's first part (left stick and d-pad), cause not known.**
+**2. Troops did not move in the tutorial's first part (left stick and d-pad): not reproduced in scripted runs.**
 Buttons work (the user got through menus and dialogs with A = Cross and Start). Leads, cheapest
 first, none checked:
 - The COP2 timing patch PCSX2 applies to every region of this game is **not applied here**.
@@ -760,3 +760,46 @@ first, none checked:
   what the game received during the tutorial.
 - A scripted run cannot yet tell the two apart: `--input` has no stick input.
 
+### What was done (2026-11-26, overnight)
+**Item 1, overlay rows.** `tools/py/row_flow.py` lists every way control leaves a row the way the
+emitter does it (branch, `j` and call targets; branch + 8 when a row ends between a conditional
+branch and its delay slot, where the emitter synthesises the slot and publishes the not-taken pc;
+the row end when it falls through). `make_overlay_sets.py` gained three rules:
+`delay_slot_joins` (a row ending on a conditional branch is extended over the row starting at its
+delay slot; that row stays as an entry), `flow_entries` (a `flow_ADDR` row for every exit still
+without an entry, iterated), and `check_exits` (runs on every invocation, also for sets that are up
+to date, and fails the set if any exit is left or a row is empty or unaligned).
+- Before: 47 such exits in 25 sets (31 not-taken paths, 13 branches, 2 fall-throughs, 1 call) and
+  73 rows starting in a delay slot. After: none in all 113 sets (33,167 rows and 94,000 exits
+  checked); the 46 delay-slot rows left follow unconditional transfers or calls.
+- efevtt02: `entry_0086065c` now runs 0x86065C-0x8606D8, so 0x860664 is a label inside it.
+- Resident rows, scanned once (`work/scan_resident.py`, 34,219 rows): one exit,
+  `entry_0010cf68` (4 bytes, a `beqz` whose delay slot starts the next row), not-taken 0x10CF70
+  has no entry. It lies inside `FUN_0010cf18`, so only entry through the small rows would hit
+  it. Not fixed (it needs a resident regeneration rule); nothing has hit it.
+- Not yet run through the tutorial's second part in game: a scripted run cannot get there (see
+  below). The user's next play-through is the check.
+
+**Item 2, pad.** `PS2X_PAD_LOG=1` (fork 169809c) shows the game opens both ports, reads
+`scePadInfoMode`, then `scePadSetMainMode(1, lock 3)` and reads in analog mode 0x73. Scripted
+sticks (`--input "40:lup/4"`) reach the status buffer (`ly=00`, `lx=ff`) and **move the unit**:
+in a run with the left stick held the view goes forward and turns and the troops march (dust),
+in a control run with no stick input the frames at the same times are identical. The d-pad bits
+reach the buffer too. After the march the tutorial asks for Square (opens the Battle Map), then
+pages of Cross dialogs, then a map step the scripts did not solve, so overlay 106 never loaded in
+a scripted run (four runs, up to 420 s, no `missing-target` line).
+- So on the build of 2026-11-26 the stick works in scripted input. The user's run used the build
+  of 2026-11-25, and a real Xbox pad through raylib. Next check: the user plays with
+  `PS2X_PAD_LOG=1` and the log shows whether their stick bytes reach the buffer.
+
+**VU0 MAC flags (found while chasing item 2).** Our recompiler's macro-mode COP2 ops never set
+`vu0_mac_flags`: `cfc2 vi17` read 0 for ever, with or without PCSX2's reorder. Only three places
+in the game read vi17: 0x16EFBC (entry_0016ef70, PCSX2's patched function: after the reorder it
+tests the Z sign of the second transformed point) and 0x199CCC (in FUN_00198440, which also calls
+0x16EF70 during battle, once per unit and frame). Fork e42ab63 sets Z and S for the fields an FMAC
+op writes (no O/U, no status flag, flags at once), with a test; `make_recomp_config.py` applies
+PCSX2's reorder at 0x16EFB0-0x16EFBC (`PATCHES`, original words checked against the ELF). No
+visible change in the scripted runs; it is correct behaviour now rather than a proven fix.
+- Codex reviewed it and flagged reads after a write to vf0; the generator does not protect vf0
+  (a write overwrites the constant register), but no macro op in this game writes vf0 (0 of
+  7,832), so neither problem applies here. A fork follow-up: ignore writes to vf0.

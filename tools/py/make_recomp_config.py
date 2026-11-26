@@ -7,7 +7,7 @@ Ghidra CSV provides the function boundaries. The overrides below are ours and ar
 docs/research.md ("Analysis pipeline"). Every override checks that it applied, so a change in
 the analyzer's output shows up here instead of slipping through silently.
 """
-import csv as csvmod, os, re, sys, tomllib
+import csv as csvmod, os, re, struct, sys, tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).replace(os.sep, '/')
 GENERATED = ROOT + '/generated/'
@@ -26,6 +26,32 @@ EXTRA_STUBS = [
     ('sceCdDiskReady@0x00114C80', 'libcdvd: delay loop, then SIF RPC bind to 0x8000059A with the '
                                   'mode as a 4-byte request; spins forever on the IOP without CDVDFSV'),
 ]
+
+
+# Instruction patches as (address, original word, patched word, reason). The original word is
+# checked in the ELF: a patch site that does not hold it stops the script (another build of the
+# game, or a stale table).
+# PCSX2's GameIndex patch for SLUS-20275 (and every other region): in entry_0016ef70, cfc2 v1,vi17
+# reads the MAC flags; on hardware a macro-mode op's flags show up a few cycles late, so the game
+# reads the flags of the op BEFORE the vsub at 0x16EFB0. With instant flags (PCSX2, and our
+# recompiler since the fork's MAC-flag commit) the cfc2 must move in front of the vsub.
+PATCHES = [
+    (0x0016EFB0, 0x4BE521AC, 0x48438800, 'PCSX2 COP2 patch: cfc2 v1,vi17 before the vsub'),
+    (0x0016EFB4, 0x30848000, 0x4BE521AC, 'PCSX2 COP2 patch: vsub.xyzw vf6,vf4,vf5'),
+    (0x0016EFB8, 0x4BE72B3C, 0x30848000, 'PCSX2 COP2 patch: andi a0,a0,0x8000'),
+    (0x0016EFBC, 0x48438800, 0x4BE72B3C, 'PCSX2 COP2 patch: vmove.xyzw vf7,vf5'),
+]
+
+
+def elf_word(elf_bytes, address):
+    """The 32-bit word at a virtual address of the ELF's PT_LOAD segments."""
+    phoff = struct.unpack_from('<I', elf_bytes, 0x1C)[0]
+    phentsize, phnum = struct.unpack_from('<HH', elf_bytes, 0x2A)
+    for i in range(phnum):
+        p_type, off, vaddr, _, filesz = struct.unpack_from('<5I', elf_bytes, phoff + i * phentsize)
+        if p_type == 1 and vaddr <= address < vaddr + filesz:
+            return struct.unpack_from('<I', elf_bytes, off + address - vaddr)[0]
+    raise SystemExit(f'patch address {address:#x} is not in the ELF')
 
 
 def fwd(p):
@@ -50,9 +76,15 @@ def main():
     t = sub_once(r'^output = ".*?"$', f'output = "{GENERATED}"', t, 'output')
     # The analyzer NOPs stores it thinks are self-modifying code; on this game they are stores to
     # data (e.g. 0x1C85C0 in sceMpegAddBs), so every one of them would break the game.
+    elf_bytes = open(elf, 'rb').read()
+    for address, original, _, why in PATCHES:
+        found = elf_word(elf_bytes, address)
+        assert found == original, f'patch site {address:#x} holds {found:08X}, not {original:08X} ({why})'
+    ours = ''.join(f'  {{ address = "0x{a:08X}", value = "0x{v:08X}" }},  # {why}\n' for a, _, v, why in PATCHES)
     t = sub_once(r'^\[patches\].*?(?=^\[performance\])',
                  '[patches]\n# analyzer NOP patches removed: false positives (stores to data, not code)\n'
-                 'instructions = []\n\n', t, 'drop analyzer patches')
+                 '# ours: tools/py/make_recomp_config.py PATCHES\n'
+                 'instructions = [\n' + ours + ']\n\n', t, 'drop analyzer patches')
     with open(csv, newline='') as f:
         rows = list(csvmod.reader(f))
     assert rows[0] == ['Name', 'Start', 'End', 'Size'], f'unexpected CSV header: {rows[0]}'
@@ -75,7 +107,8 @@ def main():
     g = cfg['general']
     assert g['input'] == fwd(elf) and g['ghidra_output'] == fwd(csv), 'input paths not applied'
     assert g['output'] == GENERATED, 'output path not applied'
-    assert cfg['patches'] == {'instructions': []}, f'patches section is not empty: {cfg["patches"]}'
+    wanted = [{'address': f'0x{a:08X}', 'value': f'0x{v:08X}'} for a, _, v, _ in PATCHES]
+    assert cfg['patches'] == {'instructions': wanted}, f'patches section differs: {cfg["patches"]}'
     assert g['skip'] == [s for s, _ in SKIP], f'skip list differs: {g["skip"]}'
     for s, _ in EXTRA_STUBS:
         assert g['stubs'].count(s) == 1, f'hand binding {s} missing or duplicated'
@@ -86,7 +119,7 @@ def main():
     assert named >= 200, f'only {named} stub names: did the SCE symbol database load?'
     open(out, 'w').write(t)
     print(f'wrote {out}: {named} stub names, {len(g.get("entry_points", []))} entry points, '
-          f'{len(SKIP)} skips, analyzer patches removed')
+          f'{len(SKIP)} skips, analyzer patches removed, {len(PATCHES)} instruction patches')
 
 
 if __name__ == '__main__':

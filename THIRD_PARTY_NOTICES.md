@@ -96,6 +96,8 @@ following on upstream e5636981.
   idea we use is credited here with the matching commit.
 - **Play!** (https://github.com/jpd002/Play-, BSD-2-Clause style): reference for IOP module HLE.
 - **ps2sdk** (https://github.com/ps2dev/ps2sdk, AFL-2.0): reference for Sony library behaviour.
+- **PCSX2's game database** (`bin/resources/GameIndex.yaml`, GPL-3.0+): its COP2 patch for SLUS-20275
+  (`cfc2` moved in front of a `vsub`) is applied in `tools/py/make_recomp_config.py` (`PATCHES`).
 - **vs-sr-dev/pc-dynastywarriors2** (MIT, own runtime): notes on a Koei battle's display list
   length (about 25,000 DMA tags) and on VU1; led us to the 4096-tag chain cap.
 - **Scotho/socom-unzipped** HAZARDS notes: the VU1 cycle budget cutting programs off.

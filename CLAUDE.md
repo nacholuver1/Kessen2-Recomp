@@ -46,7 +46,8 @@ game's executable with PS2Recomp. The game files come from the player's own disc
   Upstream main fails its own CI: our fork carries the MSVC fix (86ff0e1).
 - `app/`: our exe.
   - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`, `--vu1`, `--gs cpu|pcsx2`,
-    `--spu2 toolkit|pcsx2`, `--input`.
+    `--spu2 toolkit|pcsx2`, `--input` (buttons, sticks `lup`/`ldown`/`lleft`/`lright`/`r...`, `/hold`
+    seconds, `*repeat`; `app/input_script.cpp`). `PS2X_PAD_LOG=1` logs what the pad HLE answers.
   - `vu1_microvu.cpp` (PCSX2 microVU via `external/kzvu`), `gs_pcsx2.cpp` (PCSX2's hardware GS via
     `external/kzgs`, behind `--gs pcsx2`; fork hook `runtime/ps2_host_gs.h`) and `spu2_pcsx2.cpp`
     (PCSX2's SPU2 via `external/kzspu2`, behind `--spu2 pcsx2`, a second opinion on sound bugs; fork
@@ -73,7 +74,7 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     guest memory (save states), not for "which functions ran".
 - **PS2Recomp toolkit build:** `out\ps2recomp` (Release), built from `external\PS2Recomp`.
   - Run `ps2x_tests.exe` from `external\PS2Recomp`, because it reads the source headers.
-  - 543 of 543 tests pass on branch `kessen2-next` at ea0c55b (459 on the old branch `kessen2`).
+  - 544 of 544 tests pass on branch `kessen2-next` at 169809c (459 on the old branch `kessen2`).
   - Rebuild and rerun them after every fork change, and check the test exe is fresh: a stale
     exe once reported "446 passed" over a test file that did not compile.
 
@@ -95,7 +96,10 @@ game's executable with PS2Recomp. The game files come from the player's own disc
 - Target build: US release, SLUS-20275 (PCSX2 CRC 53A803AF). Record the boot ELF's SHA-256 in
   docs/research.md once the disc is dumped.
 - Code overlays are loaded from `LINKDATA.BNS` (Metrowerks `MWo3` header), several of them sharing an
-  address. PS2Recomp can't handle that as it stands.
-- Every region's entry in PCSX2's game database carries a COP2 MAC-flag timing patch, so VU0
-  macro-mode flags must be exact.
+  address. Each is recompiled as its own set (`tools/py/make_overlay_sets.py`). Resident code calls
+  fixed slot addresses, so Ghidra starts bogus functions there, sometimes mid-function: the script's
+  row rules repair that, and `check_exits` fails a set if any exit has no entry (`tools/py/row_flow.py`).
+- Every region's entry in PCSX2's game database carries a COP2 MAC-flag timing patch. Our fork sets
+  macro-mode MAC flags at once (e42ab63), and `make_recomp_config.py` applies the same reorder at
+  0x16EFB0 (`PATCHES`, original words checked). Only three places read vi17 (0x16EFBC, 0x199CCC x2).
 - Reference behaviour: PCSX2. The KB is at `D:\Tools\ai-home\recomp-references\kb\consoles\ps2.md`.

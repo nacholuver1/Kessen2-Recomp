@@ -8,7 +8,8 @@
 // --no-idle-skip   let the main loop spin while it waits for VBlank (for A/B measurements)
 // --no-host-catchup  events wait for accounted EE cycles only (for A/B measurements)
 // --input SCRIPT   scripted controller input, e.g. "8:cross 20:start 25:cross*10" (seconds:button,
-//                  +button for chords, *N to repeat every second N times)
+//                  +button for chords, /S to hold S seconds instead of 0.25, *N to repeat every
+//                  second N times; lup/ldown/lleft/lright and rup/... are full stick deflections)
 // --probe LIST     count and log calls of recompiled functions (hex addresses, comma separated)
 // --vu1 ENGINE     VU1 engine: microvu (PCSX2 recompiler, default), pcsx2interp (PCSX2 interpreter),
 //                  interp (the toolkit's interpreter; slow)
