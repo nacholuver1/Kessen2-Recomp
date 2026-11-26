@@ -803,3 +803,46 @@ visible change in the scripted runs; it is correct behaviour now rather than a p
 - Codex reviewed it and flagged reads after a write to vf0; the generator does not protect vf0
   (a write overwrites the constant register), but no macro op in this game writes vf0 (0 of
   7,832), so neither problem applies here. A fork follow-up: ignore writes to vf0.
+
+## Second play session (2026-11-26, 04:23-04:56): numbers missing after the battle, then a lock
+
+The user played the build of 01:40 (`--gs pcsx2`, `PS2X_PAD_LOG=1`) through both parts of the
+tutorial: no overlay `missing-target`, and the pad log shows their real stick changing `lx`/`ly`.
+Both blockers above are closed by that run. After the battle:
+- two messages lost their numbers: "Liu Bei's forces have increased from / to /" and "... supplies
+  have increased from / to =/" (screenshots `work/snap-forces.png`, `work/snap-supplies.png`);
+- then the game locked: `[guest-branch:missing-target] DirectJump target=0x81408140`, which is two
+  Shift-JIS full-width spaces, so a return address had been overwritten by text. All guest threads
+  were waiting (lldb stacks in `work/lock-supplies-bt.txt`, 0.1 core busy).
+
+**Cause of the missing numbers.** The post-battle code (0x5A5CA0 ff.) calls
+`func_13E710(1, 4, old, new)`, a variadic message fetcher, and then `sprintf(0x675A00, msg)`. The
+fetcher's formatter (0x13E750) handles its own `%d`: it counts the digits with a divide by 10, then
+writes each digit as `'0' + value / pow(10.0, n)`, using libgcc soft-float (`litodp`, `dptoli`) and
+libm `pow`. `pow@0x11C038` and `fabs@0x11B198` were bound by the analyzer to the toolkit's handlers,
+which read floats from $f12/$f14 and answer in $f0. The game's versions are double versions, and on
+the EE a double is software floating point in one 64-bit GPR (a0, a1, result in v0). So every power
+of ten was garbage, and so was every digit: '=' is '0' + 13.
+- Fix: `make_recomp_config.py` `UNBIND` removes both bindings, so the game's own `pow` and `fabs` are
+  recompiled like the rest of its double maths. The script checks the end state (no handler bound at
+  either address, both are function starts in the Ghidra CSV).
+- The lock is very likely the same bug: a digit byte of 0x80 or more is the lead byte of a two-byte
+  Shift-JIS character, which swallows the next byte and can step over the terminator, so the text
+  code runs on past its buffer. Not proven; the in-game check is the next play-through.
+- The other bound libm routines are float versions (`__kernel_sinf`, `__kernel_cosf`,
+  `__ieee754_rem_pio2f`), where the FPU registers are right.
+
+**Other changes from this session.**
+- `PS2X_ENABLE_AGRESSIVE_LOGS` is now OFF (CMakeLists.txt, forced): it printed two lines per
+  `sceSifSetDma` call, many per frame in battle, which the user saw during slowdowns and sound
+  hiccups. The `[iop:wait]` and `missing-target` reports do not depend on it.
+- `PS2X_SPRINTF_LOG=1` (fork) logs each host `sprintf`: caller, arguments, format bytes, result.
+- `--record FILE` / `--replay FILE` (`app/input_record.cpp`, fork `PSPadBackend::setInputHook`):
+  record port 0's controller changes by VBlank count, replay them, then hand the controller back. A
+  test file (`work/replay-test.txt`) took the game from boot into the tutorial in 80 s.
+- `PS2X_RAM_DUMP=<file>` writes EE RAM at exit (local reading only: game data).
+- `[kzgs] OSD [HashCacheOverflow]`: PCSX2's own guard. Past 1 GB of hashed textures it clears the
+  texture cache once and switches to partial preloading (GSRendererHW.cpp), as it does for PCSX2
+  players. Left alone unless the slowdowns remain with the logs off.
+- Still open: port 1 reports the same pad as port 0 (`readState` ignores the port); the resident
+  latent exit at 0x10CF70; ignoring writes to vf0.

@@ -1,0 +1,83 @@
+// --selftest: call a few recompiled game library functions directly, before the game starts, and
+// check their answers on the host. Exit code 0 when all pass. Diagnostics only.
+//
+// pow and fabs: the game's copies are double versions, software floating point with each double in
+// one 64-bit GPR (a0, a1 -> v0). They are recompiled game code since make_recomp_config.py UNBIND;
+// the toolkit's handlers read floats from $f12/$f14 and gave the game's number formatter garbage.
+#include "selftest.h"
+
+#include "ps2_runtime.h"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <memory>
+
+namespace
+{
+    constexpr uint32_t kStackTop = 0x01FF0000u; // free while the game has not started
+    constexpr uint32_t kReturnMark = 0x0000FFF0u;
+
+    uint64_t bits(double d)
+    {
+        uint64_t u;
+        std::memcpy(&u, &d, sizeof(u));
+        return u;
+    }
+
+    double fromBits(uint64_t u)
+    {
+        double d;
+        std::memcpy(&d, &u, sizeof(d));
+        return d;
+    }
+
+    // Calls the recompiled function at `address` with a0/a1 as 64-bit values; returns v0 (64 bits).
+    bool call(PS2Runtime &rt, uint32_t address, uint64_t a0, uint64_t a1, uint64_t &v0)
+    {
+        if (!rt.hasFunction(address))
+            return false;
+        auto ctx = std::make_unique<R5900Context>();
+        ctx->r[4] = _mm_set_epi64x(0, static_cast<long long>(a0));
+        ctx->r[5] = _mm_set_epi64x(0, static_cast<long long>(a1));
+        ctx->r[29] = _mm_set_epi64x(0, kStackTop);
+        ctx->r[31] = _mm_set_epi64x(0, kReturnMark);
+        ctx->pc = address;
+        rt.lookupFunction(address)(rt.memory().getRDRAM(), ctx.get(), &rt);
+        if (ctx->pc != kReturnMark)
+            return false;
+        v0 = static_cast<uint64_t>(_mm_extract_epi64(ctx->r[2], 0));
+        return true;
+    }
+}
+
+namespace kessen2
+{
+    int runSelfTest(PS2Runtime &rt)
+    {
+        int failures = 0;
+        auto check = [&](const char *what, bool ok, double got, double want)
+        {
+            std::cout << "[selftest] " << what << ": " << (ok ? "" : "FAIL ") << "got " << got << ", want " << want << std::endl;
+            if (!ok)
+                ++failures;
+        };
+        constexpr uint32_t kPow = 0x0011C038u, kFabs = 0x0011B198u;
+        for (int n = 0; n <= 5; ++n)
+        {
+            uint64_t v0 = 0;
+            const bool called = call(rt, kPow, bits(10.0), bits(static_cast<double>(n)), v0);
+            const double want = std::pow(10.0, n), got = fromBits(v0);
+            char what[32];
+            std::snprintf(what, sizeof(what), "pow(10, %d)", n);
+            check(what, called && got == want, got, want);
+        }
+        uint64_t v0 = 0;
+        bool called = call(rt, kFabs, bits(-2.5), 0, v0);
+        check("fabs(-2.5)", called && fromBits(v0) == 2.5, fromBits(v0), 2.5);
+        std::cout << "[selftest] " << (failures ? "FAILED" : "passed") << " (" << failures << " failures)" << std::endl;
+        return failures ? 1 : 0;
+    }
+}

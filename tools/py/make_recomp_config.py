@@ -28,6 +28,19 @@ EXTRA_STUBS = [
 ]
 
 
+# Library functions the analyzer binds to runtime handlers that must stay the game's own code, as
+# ("name@0xADDRESS", reason). The toolkit's pow and fabs take floats in $f12/$f14 and answer in $f0,
+# but the game's are the C library's double versions: on the EE a double is software floating point,
+# passed and returned in one 64-bit GPR (a0, a1 -> v0). Bound to the host, every result was garbage:
+# the message formatter at 0x13E750 builds each digit as value / pow(10.0, n), so post-battle messages
+# lost their numbers ("from / to =/"). Unbound, they are recompiled like the rest of the double maths
+# (dpadd, dpmul, litodp, dptoli are game code already).
+UNBIND = [
+    ('pow@0x0011C038', 'double pow: soft-float ABI in GPRs, the host handler reads $f12/$f14'),
+    ('fabs@0x0011B198', 'double fabs: soft-float ABI in GPRs, the host handler reads $f12'),
+]
+
+
 # Instruction patches as (address, original word, patched word, reason). The original word is
 # checked in the ELF: a patch site that does not hold it stops the script (another build of the
 # game, or a stale table).
@@ -100,6 +113,9 @@ def main():
     if SKIP:
         skip = 'skip = [\n' + ''.join(f'  "{s}",  # {why}\n' for s, why in SKIP) + ']'
         t = sub_once(r'^skip = \[\]$', skip, t, 'skip list')
+    for s, _ in UNBIND:
+        assert addr_of(s) in starts, f'unbind entry {s} is not a function start in the Ghidra CSV (it must be recompiled)'
+        t = sub_once(r'^  "' + re.escape(s) + r'",\n', '', t, f'unbind {s}')
     extra = ''.join(f'  "{s}",  # hand binding: {why}\n' for s, why in EXTRA_STUBS)
     t = sub_once(r'^stubs = \[\n', lambda m: m.group(0) + extra, t, 'extra stubs')
     # End-state checks on the parsed config, not on the text.
@@ -115,11 +131,14 @@ def main():
         bound = g['stubs'] + g.get('untracked_stubs', []) + g.get('entry_points', [])
         others = [x for x in bound if x != s and addr_of(x) == addr_of(s)]
         assert not others, f'{addr_of(s):#x} is already named by the analyzer: {others}'
+    for s, _ in UNBIND:
+        bound = g['stubs'] + g.get('untracked_stubs', [])
+        assert not [x for x in bound if addr_of(x) == addr_of(s)], f'{s} is still bound to a runtime handler'
     named = len(g.get('stubs', [])) + len(g.get('untracked_stubs', []))
     assert named >= 200, f'only {named} stub names: did the SCE symbol database load?'
     open(out, 'w').write(t)
     print(f'wrote {out}: {named} stub names, {len(g.get("entry_points", []))} entry points, '
-          f'{len(SKIP)} skips, analyzer patches removed, {len(PATCHES)} instruction patches')
+          f'{len(SKIP)} skips, {len(UNBIND)} unbound, analyzer patches removed, {len(PATCHES)} instruction patches')
 
 
 if __name__ == '__main__':

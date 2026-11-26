@@ -12,6 +12,9 @@ set(PS2X_BUILD_STUDIO OFF CACHE BOOL "" FORCE)
 # The per-function enter/exit log writes two flushed lines per guest call (1.7 GB in 2 minutes);
 # turn it on only to trace a specific call path: -DPS2X_ENABLE_FUNCTION_LOG_TRACKER=ON
 set(PS2X_ENABLE_FUNCTION_LOG_TRACKER OFF CACHE BOOL "Log every guest function enter/exit (very slow)")
+# The toolkit's "aggressive" logs print on hot paths (two lines per sceSifSetDma call, many per frame
+# in battle), which cost frame rate and sound. FORCE: an old build folder has it cached ON.
+set(PS2X_ENABLE_AGRESSIVE_LOGS OFF CACHE BOOL "Very verbose runtime logs (slow)" FORCE)
 add_subdirectory(external/PS2Recomp)
 
 # Generated code comes from tools/py/make_recomp_config.py + ps2_recomp; it is never committed.
@@ -22,7 +25,7 @@ if(NOT K2_GENERATED_SOURCES)
                         "(docs/research.md, 'Analysis pipeline').")
 endif()
 
-add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp
+add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp app/input_record.cpp app/selftest.cpp
     app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")

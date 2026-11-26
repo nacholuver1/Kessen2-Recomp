@@ -10,6 +10,11 @@
 // --input SCRIPT   scripted controller input, e.g. "8:cross 20:start 25:cross*10" (seconds:button,
 //                  +button for chords, /S to hold S seconds instead of 0.25, *N to repeat every
 //                  second N times; lup/ldown/lleft/lright and rup/... are full stick deflections)
+// --record FILE    write every controller change (port 0) with its VBlank count to FILE
+// --replay FILE    feed a --record file to the game by VBlank count; after its last line the real
+//                  controller takes over (app/input_record.cpp)
+// --selftest       call recompiled game library functions (pow, fabs) on the host and check them;
+//                  exits before the game starts (app/selftest.cpp)
 // --probe LIST     count and log calls of recompiled functions (hex addresses, comma separated)
 // --vu1 ENGINE     VU1 engine: microvu (PCSX2 recompiler, default), pcsx2interp (PCSX2 interpreter),
 //                  interp (the toolkit's interpreter; slow)
@@ -20,6 +25,7 @@
 #include "ps2_runtime.h"
 
 #include "gs_pcsx2.h"
+#include "input_record.h"
 #include "input_script.h"
 #include "kessen2_overrides.h"
 #include "overlay_manager.h"
@@ -27,10 +33,12 @@
 #include "vu1_microvu.h"
 #include "runtime/ee_scheduler.h"
 #include "screenshots.h"
+#include "selftest.h"
 #include "spu2_pcsx2.h"
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
@@ -48,6 +56,7 @@ namespace
         int seconds = 0;
         bool idleSkip = true;
         bool hostCatchUp = true;
+        bool selfTest = false;
         kessen2::Vu1Engine vu1 = kessen2::Vu1Engine::MicroVU;
         kessen2::GsRenderer gs = kessen2::GsRenderer::Cpu;
         kessen2::Spu2Engine spu2 = kessen2::Spu2Engine::Toolkit;
@@ -75,11 +84,15 @@ namespace
             {
                 opt.idleSkip = false;
             }
+            else if (a == "--selftest")
+            {
+                opt.selfTest = true;
+            }
             else if (a == "--no-host-catchup")
             {
                 opt.hostCatchUp = false;
             }
-            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input" || a == "--vu1" || a == "--gs" || a == "--spu2")
+            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input" || a == "--record" || a == "--replay" || a == "--vu1" || a == "--gs" || a == "--spu2")
             {
                 const char *v = next();
                 if (!v)
@@ -98,6 +111,22 @@ namespace
                     if (!kessen2::parseInputScript(v))
                     {
                         std::cerr << "[kessen2] --input: bad script (expected e.g. \"8:cross 20:start 25:cross*10\")" << std::endl;
+                        return false;
+                    }
+                }
+                else if (a == "--record")
+                {
+                    if (!kessen2::openInputRecording(v))
+                    {
+                        std::cerr << "[kessen2] --record: cannot write " << v << std::endl;
+                        return false;
+                    }
+                }
+                else if (a == "--replay")
+                {
+                    if (!kessen2::loadInputReplay(v))
+                    {
+                        std::cerr << "[kessen2] --replay: cannot read " << v << " (missing, empty or malformed)" << std::endl;
                         return false;
                     }
                 }
@@ -263,6 +292,9 @@ int main(int argc, char *argv[])
         PS2Runtime::setIoPaths(paths);
         kessen2::installOverlays();
         kessen2::installProbes(runtime);
+        kessen2::installInputRecorder(runtime);
+        if (opt.selfTest)
+            return kessen2::runSelfTest(runtime);
         kessen2::installVu1(runtime);
         kessen2::installGs(runtime, opt.gs);
         runtime.eeScheduler().setHostTimeCatchUp(opt.hostCatchUp);
@@ -303,6 +335,18 @@ int main(int argc, char *argv[])
         runtime.run();
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         stopWatchdog();
+        // PS2X_RAM_DUMP=<file>: write the 32 MB of EE RAM at exit (game data: local reading only).
+        if (const char *dumpPath = std::getenv("PS2X_RAM_DUMP"); dumpPath && *dumpPath)
+        {
+            if (const uint8_t *ram = runtime.eeScheduler().rdram())
+            {
+                constexpr size_t kRamBytes = 32u * 1024u * 1024u;
+                std::FILE *f = std::fopen(dumpPath, "wb");
+                const bool written = f && std::fwrite(ram, 1, kRamBytes, f) == kRamBytes;
+                const bool closed = f && std::fclose(f) == 0;
+                std::cout << "[kessen2] RAM dump to " << dumpPath << (written && closed ? " written" : " FAILED") << std::endl;
+            }
+        }
         kessen2::shutdownGs();
         const kessen2::Stats st = kessen2::stats();
         const uint64_t vsyncs = runtime.eeScheduler().currentVSyncTick();
@@ -320,6 +364,7 @@ int main(int argc, char *argv[])
         std::cout << kessen2::gsStats() << std::endl;
         std::cout << kessen2::spu2Stats() << std::endl;
         kessen2::shutdownSpu2();
+        kessen2::closeInputRecording();
         std::cout << "[kessen2] run ended" << std::endl;
     }
     catch (const std::exception &e)

@@ -1,0 +1,175 @@
+// Controller input recording and replay, so a play-through can be repeated without playing it.
+//
+// --record FILE writes every change of the real controller (port 0) as the game read it:
+//     <vsync> <pressed buttons, hex> <sticks, hex>
+// stamped with the VBlank count (game time). Sticks are packed lx | ly << 8 | rx << 16 | ry << 24;
+// while recording, stick values within kDeadZone of the centre are read as the centre (on every
+// port), so the file stays small and matches what the game saw. --input script presses are merged
+// in after this hook and are not recorded.
+// --replay FILE feeds those values to the game by VBlank count instead of the real controller, on
+// every port: the runtime gives port 1 the same pad as port 0, so that is what it saw when recorded.
+// After the last line the real controller takes over again, so a replay can bring the game to a
+// point and the player carries on from there. Lines starting with # are comments.
+//
+// Replays are only as repeatable as the game's timing: loads that take a different number of
+// VBlanks shift everything after them.
+#include "input_record.h"
+
+#include "ps2_runtime.h"
+#include "runtime/ee_scheduler.h"
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <mutex>
+#include <sstream>
+#include <vector>
+
+namespace
+{
+    constexpr int kDeadZone = 0x18;
+
+    struct Event
+    {
+        uint64_t vsync = 0;
+        uint16_t pressed = 0;
+        uint32_t sticks = PSPadBackend::kSticksCentred;
+    };
+
+    PS2Runtime *g_runtime = nullptr;
+    std::FILE *g_record = nullptr; // only touched under g_recordMutex
+    std::mutex g_recordMutex;
+    std::atomic<bool> g_recording{false};
+    bool g_haveLast = false;
+    Event g_last;
+
+    std::vector<Event> g_replay;
+    std::atomic<size_t> g_replayPos{0};
+    std::atomic<bool> g_replayEndAnnounced{false};
+
+    uint32_t deadZone(uint32_t sticks)
+    {
+        uint32_t out = 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            int v = static_cast<int>((sticks >> (8 * i)) & 0xFFu);
+            if (v > 0x80 - kDeadZone && v < 0x80 + kDeadZone)
+                v = 0x80;
+            out |= uint32_t(v) << (8 * i);
+        }
+        return out;
+    }
+
+    void hook(void *, int port, uint16_t &pressed, uint32_t &sticks)
+    {
+        const uint64_t vsync = g_runtime ? g_runtime->eeScheduler().currentVSyncTick() : 0;
+        if (!g_replay.empty())
+        {
+            // The last event at or before this VBlank; events only move forward.
+            size_t pos = g_replayPos.load(std::memory_order_relaxed);
+            while (pos + 1 < g_replay.size() && g_replay[pos + 1].vsync <= vsync)
+                ++pos;
+            g_replayPos.store(pos, std::memory_order_relaxed);
+            const bool started = vsync >= g_replay.front().vsync;
+            const bool ended = pos + 1 >= g_replay.size() && vsync > g_replay.back().vsync;
+            if (ended)
+            {
+                if (!g_replayEndAnnounced.exchange(true))
+                    std::cout << "[kessen2] replay finished at vsync " << vsync
+                              << ": the controller is the player's again" << std::endl;
+            }
+            else
+            {
+                pressed = started ? g_replay[pos].pressed : 0;
+                sticks = started ? g_replay[pos].sticks : PSPadBackend::kSticksCentred;
+                return; // replayed input is not recorded again
+            }
+        }
+        if (!g_recording.load(std::memory_order_acquire))
+            return;
+        // Every port, so port 1 (which mirrors the same pad) sees what the replay will give it.
+        sticks = deadZone(sticks);
+        if (port != 0)
+            return;
+        std::lock_guard<std::mutex> lock(g_recordMutex);
+        if (!g_record) // closed at exit while the game thread was still reading the pad
+            return;
+        if (g_haveLast && g_last.pressed == pressed && g_last.sticks == sticks)
+            return;
+        g_haveLast = true;
+        g_last = {vsync, pressed, sticks};
+        std::fprintf(g_record, "%llu %04x %08x\n", static_cast<unsigned long long>(vsync), pressed, sticks);
+        std::fflush(g_record); // a crash must not lose the recording
+    }
+}
+
+namespace kessen2
+{
+    bool openInputRecording(const std::string &path)
+    {
+        std::lock_guard<std::mutex> lock(g_recordMutex);
+        g_record = std::fopen(path.c_str(), "w");
+        if (!g_record)
+            return false;
+        std::fprintf(g_record, "# kessen2 input recording v1: <vsync> <pressed hex> <sticks hex>\n");
+        g_recording.store(true, std::memory_order_release);
+        return true;
+    }
+
+    bool loadInputReplay(const std::string &path)
+    {
+        std::ifstream in(path);
+        if (!in)
+            return false;
+        std::string line;
+        int lineNo = 0;
+        while (std::getline(in, line))
+        {
+            ++lineNo;
+            if (line.empty() || line[0] == '#')
+                continue;
+            std::istringstream ls(line);
+            Event e;
+            unsigned long long vsync = 0;
+            unsigned long long pressed = 0, sticks = 0;
+            std::string extra;
+            if (!(ls >> vsync >> std::hex >> pressed >> sticks) || (ls >> extra) || pressed > 0xFFFFu ||
+                sticks > 0xFFFFFFFFull ||
+                (!g_replay.empty() && vsync < g_replay.back().vsync))
+            {
+                std::cerr << "[kessen2] --replay: bad line " << lineNo << ": " << line << std::endl;
+                g_replay.clear();
+                return false;
+            }
+            e.vsync = vsync;
+            e.pressed = static_cast<uint16_t>(pressed);
+            e.sticks = static_cast<uint32_t>(sticks);
+            g_replay.push_back(e);
+        }
+        if (g_replay.empty())
+            return false;
+        std::cout << "[kessen2] replay: " << g_replay.size() << " events up to vsync " << g_replay.back().vsync << std::endl;
+        return true;
+    }
+
+    void installInputRecorder(PS2Runtime &runtime)
+    {
+        if (!g_record && g_replay.empty())
+            return;
+        g_runtime = &runtime;
+        runtime.padBackend().setInputHook(hook, nullptr);
+    }
+
+    void closeInputRecording()
+    {
+        g_recording.store(false, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(g_recordMutex);
+        if (g_record)
+        {
+            std::fclose(g_record);
+            g_record = nullptr;
+        }
+    }
+}

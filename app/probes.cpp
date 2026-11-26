@@ -31,6 +31,12 @@ namespace
     int g_probeCount = 0;
     std::vector<uint32_t> g_requested;
 
+    // Upper 32 bits of a 64-bit GPR: soft-float doubles travel in one 64-bit register.
+    uint32_t hiWord(const R5900Context *ctx, int reg)
+    {
+        return reg == 0 ? 0u : static_cast<uint32_t>(_mm_extract_epi32(ctx->r[reg], 1));
+    }
+
     bool shouldLog(uint64_t n)
     {
         return n <= kLogFirst || (n & (n - 1u)) == 0u;
@@ -47,6 +53,7 @@ namespace
             std::ostringstream o;
             o << "[probe] 0x" << std::hex << p.address << " call#" << std::dec << n << std::hex
               << " a0=0x" << getRegU32(ctx, 4) << " a1=0x" << getRegU32(ctx, 5)
+              << " a0hi=0x" << hiWord(ctx, 4) << " a1hi=0x" << hiWord(ctx, 5)
               << " a2=0x" << getRegU32(ctx, 6) << " a3=0x" << getRegU32(ctx, 7) << " ra=0x" << ra << "\n";
             std::cout << o.str() << std::flush;
         }
@@ -60,7 +67,8 @@ namespace
             if (shouldLog(n))
             {
                 std::ostringstream o;
-                o << "[probe] 0x" << std::hex << p.address << " ret#" << std::dec << n << std::hex << " v0=0x" << v0 << "\n";
+                o << "[probe] 0x" << std::hex << p.address << " ret#" << std::dec << n << std::hex << " v0=0x" << v0
+                  << " v0hi=0x" << hiWord(ctx, 2) << "\n";
                 std::cout << o.str() << std::flush;
             }
         }

@@ -47,7 +47,9 @@ game's executable with PS2Recomp. The game files come from the player's own disc
 - `app/`: our exe.
   - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`, `--vu1`, `--gs cpu|pcsx2`,
     `--spu2 toolkit|pcsx2`, `--input` (buttons, sticks `lup`/`ldown`/`lleft`/`lright`/`r...`, `/hold`
-    seconds, `*repeat`; `app/input_script.cpp`). `PS2X_PAD_LOG=1` logs what the pad HLE answers.
+    seconds, `*repeat`; `app/input_script.cpp`). `PS2X_PAD_LOG=1` logs what the pad HLE answers. `--record FILE` writes every controller
+    change with its VBlank count; `--replay FILE` plays it back, then hands the controller back
+    (`app/input_record.cpp`). `PS2X_SPRINTF_LOG=1` logs each host `sprintf` (format bytes, args, result).
   - `vu1_microvu.cpp` (PCSX2 microVU via `external/kzvu`), `gs_pcsx2.cpp` (PCSX2's hardware GS via
     `external/kzgs`, behind `--gs pcsx2`; fork hook `runtime/ps2_host_gs.h`) and `spu2_pcsx2.cpp`
     (PCSX2's SPU2 via `external/kzspu2`, behind `--spu2 pcsx2`, a second opinion on sound bugs; fork
