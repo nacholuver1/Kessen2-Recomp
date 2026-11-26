@@ -718,3 +718,45 @@ with `start*4` the title is sometimes missed, with `start*10` the movie is skipp
 game the stub was decompiled from (0x1717BC, 0x171800 to 0x171820, 0x171904). In Kessen II those
 lie inside a function's code (FUN_001717a0), which is never run from memory here, so nothing
 breaks; they should still go.
+
+## First play session by the user: two open blockers in the tutorial battle (2026-11-25, late)
+The user played from boot with `--gs pcsx2` for about 16 minutes: logo, intro, title, New Game,
+story movie, map, into the tutorial battle. Log: `work/play.log`.
+
+**1. Lock on a black screen when the tutorial's second part loads (cause found, not fixed).**
+- Log: `[overlay] slot 0x860000 now holds #106 (efevtt02.bin)`, then
+  `[guest-branch:missing-target] kind=DirectJump ... target=0x860664 pc=0x860664 ra=0x8605d8`.
+- In efevtt02 the address 0x860660 is the delay slot of a `beqz` at 0x86065C, in the middle of a
+  function. Our rows cut the function there: resident code calls the fixed slot address 0x860660
+  in other overlays, so Ghidra makes a "function" at it in every overlay. The first half then
+  ends on the branch, and its not-taken path, 0x860664, has no entry.
+- This is a class, not one address. A scan of the current rows of all sets (direct branch and `j`
+  targets that leave their row and are not a row start; the not-taken address when a row ends
+  between a branch and its delay slot) finds **37 such targets in 49 overlays**, and 75 rows that
+  start in a delay slot. Examples: efikki 0x8605CC/0x860664/0x868944/0x868A74, efevt13 and
+  efevt18 0x860664, efevt14/16/23/32/39 0x860214, efbase 0x7F1AB4/0x7F1CC4/0x7F4474/0x807614.
+- Fix to make in `tools/py/make_overlay_sets.py` (next session): (a) when a row starts in the
+  delay slot of a conditional branch that belongs to the row before it, extend that row over it
+  (one function again); (b) for every remaining direct target outside its row that is not a row
+  start, add a `flow_ADDR` entry row, repeated until none is left; (c) the script asserts the
+  end state: no such target in any set. Then regenerate the changed sets and rebuild. The same
+  scan should be run once over the resident rows.
+
+**2. Troops did not move in the tutorial's first part (left stick and d-pad), cause not known.**
+Buttons work (the user got through menus and dialogs with A = Cross and Start). Leads, cheapest
+first, none checked:
+- The COP2 timing patch PCSX2 applies to every region of this game is **not applied here**.
+  At 0x16EFB0 the code is `vsub vf6,vf4,vf5; andi; vmove vf7,vf5; cfc2 v1,vi17; andi v1,0x20;
+  beqz`: it tests a MAC flag bit of the result computed before the `vsub`. On hardware the
+  `vsub`'s flags are not visible yet when `cfc2` runs; with instant flags (PCSX2 without its
+  patch, and our recompiled COP2 if it sets flags at once) the test reads the wrong value.
+  PCSX2's patch moves `cfc2` in front of the `vsub` (words 48438800, 4BE521AC, 30848000,
+  4BE72B3C at 0x16EFB0..0x16EFBC). The function (entry_0016ef70) transforms a point and tests
+  a sign; what breaks without the patch is not documented. Apply the same reorder through the
+  recompiler config's `[patches] instructions` and look at the result.
+- The pad the game sees: `ps2_pad.cpp` reports an analog pad (0x73) with stick bytes; whether the
+  game asks for pressure mode (`scePadEnterPressMode`) or checks `scePadInfoMode`, and what the
+  HLE answers, is unread. The `[padread]` log stops after 48 lines, so the play log does not show
+  what the game received during the tutorial.
+- A scripted run cannot yet tell the two apart: `--input` has no stick input.
+
