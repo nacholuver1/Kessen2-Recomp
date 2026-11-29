@@ -846,3 +846,34 @@ of ten was garbage, and so was every digit: '=' is '0' + 13.
   players. Left alone unless the slowdowns remain with the logs off.
 - Still open: port 1 reports the same pad as port 0 (`readState` ignores the port); the resident
   latent exit at 0x10CF70; ignoring writes to vf0.
+
+## Survey update 2026-11-29: upstream PRs and ps-recomp
+**Upstream ran-j/PS2Recomp.** Main has not moved since our base ccc1655f. Open PRs we lack:
+- #443 (PSLLH/PSRLH/PSRAH use sa & 15): not needed. Every halfword shift in our generated code
+  uses a count of 1, 2 or 15.
+- #444 (VCALLMSR starts at CMSAR0): not needed. The game has no VCALLMSR (no `vi[27]` in the
+  generated code).
+- #415 (the final branch's delay slot when the next function starts there): already in our base
+  (merged with #359, `ps2_recompiler.cpp` `endsInBranch`). `work/scan/delay_slot_scan.py` found 56
+  such rows: 1 resident, 55 in 33 overlay sets, mostly at the slot entries 0x860660, 0x864D34 and
+  0x860210. The generated code holds the real delay slot for the ones checked (ovl002 0x7F8990
+  `addiu sp`, ovl006 0x860660).
+- Kept in reserve, no symptom yet: #411 (GS FINISH/SIGNAL interrupt), #413 (invocation stacks out
+  of game RAM), #419 (MADR after DMA), #436 (JALR fallback entries).
+
+**plaught-armor/ps-recomp** (GPL-3.0, read from its LICENSE file; Odin, PS1 and PS2, created
+2026-10-25, active; no binaries, nothing run). It is a separate framework, not a PS2Recomp fork,
+so we have no code to merge. Ideas worth having, all written fresh:
+- Deterministic replay: guest threads are coroutines on one host thread, driven by the console's
+  frame count, so a replay of the same session (same disc, settings and starting saves) takes the
+  same input on the same frames (`core/record.odin`, `core/coroutine*.odin`). Its rollback netplay
+  depends on that. This is the design answer to our drift in real-time battles, whose likely cause
+  is our runtime's host threads (GS, IOP, audio).
+- Rollback and save states: per-frame records with written-page tracking (`core/rollback*.odin`,
+  `core/snap*.odin`). A model for the phase-2 fingerprints and for save states.
+- Interpreter fallback plus "learned code": code the converter could not see (loaded at run time)
+  runs in the interpreter, is recorded, and is compiled natively on the next run (`core/learn.odin`,
+  `ps2/interp*.odin`). It is the safety net we deferred for overlay missing targets.
+- `tools/hle_scan`: lists the Sony calls a disc makes and which ones the HLE serves (compare with
+  our host-coverage audit).
+- Tzeentchnet (PRs #436/#437, the overlay prototype for #438) built a Windows port of Macross on it.
