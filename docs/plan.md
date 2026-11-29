@@ -550,3 +550,7 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   Then the Ru Nan play to the battle's end (`sh work/play-runan.sh runan-play5`).
 - Aside: the user's Flydigi Vader 4 dropped off USB mid-session; the cause was its mode switch on the back
   (moved by hand), not the game. Windows lists it as an Xbox 360 controller when it is on.
+- PCSX2 reference (`external/pcsx2/pcsx2/VMManager.cpp`, `Internal::Throttle`): guest time stays on cycles;
+  when a frame ends a full period or more late the limiter moves forward by whole periods only, keeping the
+  phase, and lateness under a period is paid back. Our rule drops the whole lateness (17-31 ms). So the fix
+  chains on the grid and, past the bound, skips whole periods instead of re-anchoring to "now".
