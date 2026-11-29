@@ -48,6 +48,10 @@ game's executable with PS2Recomp. The game files come from the player's own disc
   (upstream e5636981, silent) is the previous base; a build of it is kept in `out/fallback-silent`.
   Move the pin one fix at a time. Credit cherry-picked upstream PRs and keep their authors.
   Upstream main fails its own CI: our fork carries the MSVC fix (86ff0e1).
+  Backup (2026-11-29): our fork branches are pushed only to the private repo
+  nacholuver1/PS2Recomp-kessen2 (remote `private`), not to the public fork, until the user says so.
+  `.gitmodules` still names the public fork, so a fresh clone needs, before `git submodule update`:
+  `git config submodule.external/PS2Recomp.url https://github.com/nacholuver1/PS2Recomp-kessen2.git`.
 - `app/`: our exe.
   - `main.cpp`: the options `--seconds`, `--probe`, `--shots-dir`, `--no-idle-skip`, `--vu1`, `--gs cpu|pcsx2`,
     `--spu2 toolkit|pcsx2`, `--input` (buttons, sticks `lup`/`ldown`/`lleft`/`lright`/`r...`, `/hold`
