@@ -149,3 +149,33 @@ Brief and answers: `work/codex/brief-latency2.md`, `lat2-codex.md`, `lat2-openro
   inside the read does not close the race; the probe effect must be something else (or chance).
 - Confounder to control: the user played PCSX2 during some batches (host CPU load differs per batch;
   the callback batch had 5 hangs in a row, the probe batches none).
+
+## Team meeting 7 (2026-11-29): the hang is a sound-driver step
+Brief and answers: `work/codex/brief-sounddrv.md`, `snd-codex.md`, `snd-openrouter.md`, `snd-groq.md`.
+- RAM diff of hung vs good runs: loader state 4 (sound-driver commands, status block read back by RPC);
+  transfer progress 0x42920 of 0x43000 in both hung runs, 0x42FF0 in the good one. SOP/KB review found
+  skipped steps: second SPU2 (`--spu2 pcsx2`), IOP-side state at the hang, data walk at each hand-over,
+  the subsystem survey (upstream #307 IOP time behind host, #296 latch causes raised while masked,
+  #338 RPC servers on their own IOP threads), decompiling the driver.
+- All three: most likely a lost or masked DMA-complete interrupt for the last block; IOP-time lag and a
+  race with the music stream's SPU2 DMA are the next candidates.
+- Order: Codex `--spu2 pcsx2` first, OpenRouter the upstream PRs first, Groq decompiling first. My call:
+  `--spu2 pcsx2` replays next (no code), decompile the driver locally while they run, then an IOP-state
+  dump at the hang; the upstream PRs one at a time only once the dump points at them.
+- Rejected (Groq): a loader watchdog that forces completion or writes the missing bytes, forcing the
+  IRQ mask (hides the cause); its block-size arithmetic (0x43000 is a whole number of 0x1000 blocks).
+
+## Team meeting 8 (2026-11-29): the IOP-clock lead
+Brief and answers: `work/codex/brief-iopclock.md`, `iop-codex.md`, `iop-groq.md` (OpenRouter: free daily
+quota used up, HTTP 429).
+- New data: `--spu2 pcsx2` hangs too, more often (9 of 15), so the SPU2 is cleared; the fault is in what
+  reaches it (IOP timing or the driver's input). Every hung run stops at the same progress values
+  (0x42890 at 50 s, 0x42920 from 60 s), with both SPU2s: a fixed stop point, not a random crawl.
+- Codex: fits IOP starvation but unproven; measure IOP cycles against host time first; treat #307's
+  real-time catch-up as a diagnostic or bounded mitigation, not the root fix (host-time dependence,
+  replay determinism, IOP running ahead). Groq: same measurements; keep #307 only as a watchdog fallback.
+- Rejected (Groq): replacing the game's spin loop with a host sleep (a game-code patch that hides the
+  cause); its claim that the helper thread starves the IOP between checkpoints (the IOP runs inside the
+  same checkpoints the timer wakes).
+- Next: the watch line now prints host seconds and IOP seconds (EE cycles handed to the IOP / EE clock);
+  replay until a hang and compare the IOP clock rate in hung and good runs.
