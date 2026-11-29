@@ -25,6 +25,8 @@
 
 void ps2xIopPerfCounters(uint64_t out[4]) noexcept; // fork: ps2xIOP iop_emulator.cpp (diagnostics)
 uint64_t ps2xDmaPerfNs() noexcept;                  // fork: ps2_memory.cpp (diagnostics)
+void ps2xDmaSendPerf(uint64_t out[2]) noexcept;     // fork: ps2_memory.cpp (longest send, sends > 16.7 ms)
+void ps2xEeSchedPerfCounters(uint64_t out[3]) noexcept; // fork: EeScheduler.cpp (re-anchors, max late, idle)
 
 namespace kessen2
 {
@@ -39,6 +41,8 @@ namespace kessen2
             uint64_t eeCycles = 0, caughtUp = 0, vsync = 0, frames = 0;
             uint64_t iop[4] = {};
             uint64_t dmaNs = 0;
+            uint64_t dmaSend[2] = {}; // longest send ns (since last sample), sends > 16.7 ms (total)
+            uint64_t sched[3] = {};   // re-anchored VBlanks (total), max VBlank lateness ns (since last), idle ns
             uint64_t vu1Programs = 0, vu1Ns = 0;
             uint64_t gsPackets[4] = {}, gsNs[4] = {};
         };
@@ -55,6 +59,8 @@ namespace kessen2
             s.frames = stats().framesReleased;
             ps2xIopPerfCounters(s.iop);
             s.dmaNs = ps2xDmaPerfNs();
+            ps2xDmaSendPerf(s.dmaSend);
+            ps2xEeSchedPerfCounters(s.sched);
             vu1PerfCounters(s.vu1Programs, s.vu1Ns);
             gsPerfCounters(s.gsPackets, s.gsNs);
             return s;
@@ -102,6 +108,17 @@ namespace kessen2
                              now.iop[1] != last.iop[1]
                                  ? 100.0 * static_cast<double>(now.iop[2] - last.iop[2]) / static_cast<double>(now.iop[1] - last.iop[1])
                                  : 0.0);
+                // Late VBlanks: re-anchored ones fired more than a period late and their host time was
+                // dropped (the game runs slower than real time); idle is the EE thread waiting in the
+                // scheduler, part of "rest".
+                std::fprintf(stderr,
+                             "[perf:late] vsync=%llu reanchored=%llu max_late_ms=%.1f idle=%.1f%% max_dma_send_ms=%.1f "
+                             "dma_sends_over_16ms=%llu\n",
+                             static_cast<unsigned long long>(now.vsync),
+                             static_cast<unsigned long long>(now.sched[0] - last.sched[0]),
+                             static_cast<double>(now.sched[1]) / 1e6, share(now.sched[2], last.sched[2]),
+                             static_cast<double>(now.dmaSend[0]) / 1e6,
+                             static_cast<unsigned long long>(now.dmaSend[1] - last.dmaSend[1]));
                 last = now;
             } });
     }

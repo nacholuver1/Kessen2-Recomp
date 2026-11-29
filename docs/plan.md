@@ -523,3 +523,30 @@ Order as agreed in meeting 16 (A, B; C was not needed).
     the options to weigh in a team meeting: a bounded backlog (re-anchor only after several periods), a
     checkpoint inside long DMA sends, VU1 on a worker thread. If not, profile "rest" (an in-process sampler:
     lldb's detach kills the game, so it cannot be used on a play session).
+
+## Battle stutter measured: re-anchored VBlanks behind long DMA sends (2026-11-29, night; team meeting 18 open)
+- Counters (`PS2X_PERF_LOG=1`, new line `[perf:late]` every 5 s; fork `EeScheduler.cpp` and `ps2_memory.cpp`,
+  app `perf_split.cpp`, .cpp files only): VBlanks re-anchored in `processDueDeadlines`, the largest VBlank
+  lateness, EE thread idle in the scheduler's waits, the longest single DMA send and sends over 16.7 ms.
+- One replay of `work/runan-play4.rec`, 700 s (`work/late1.log`; on course: overlays 4, 2, 5, 4, 6, 3, 40, 31,
+  33; card restored and unchanged). Battle stretch from VBlank 9,000 (110 lines): mean 59.76 VBlank/s,
+  120 re-anchors, 30 underruns, 1 line under 57 (the replay's battle is lighter than the user's play).
+  - Sends over 16.7 ms: 35-99 per 5 s in battle, about one per game frame; longest 19-31 ms.
+  - Largest lateness 15-27 ms (never over 2 periods). The EE thread is idle 7-21% of each 5 s in battle
+    (mean 25.6%): not short of time.
+  - Dips follow re-anchors: 32 re-anchors = 53.4 VBlank/s, 17 = 56.1, 9 = 57.5, 0 = 59.8. Each drops its
+    lateness (17-31 ms) of guest time, and EE, IOP and SPU2 time with it (the underruns): 32 x 19 ms = 0.6 s
+    of 5 s, matching 53.4/60.
+- Cause: the re-anchor rule, not a short thread. A DMA send has no checkpoint inside, so a VBlank due in a
+  long send fires 17-31 ms late and the rule drops the time.
+- Team meeting 18 (`work/codex/brief-vblank-backlog.md`; Groq answered `vblank-groq.md`, Codex
+  `vblank-codex.md` was still running at hand-over; OpenRouter out of daily quota): Groq agrees with the
+  diagnosis and takes option A, a bounded backlog with K = 3 periods (50 ms), applied to VBlankStart and
+  VBlankEnd alike, behind a switch; tests: ABBA replay K = 0/3, a forced lateness over K (the re-anchor still
+  works), VBlank count never jumping by more than the debt.
+- Next: read Codex's answer, build `PS2X_VBLANK_BACKLOG=<periods>` (0 = today's rule) in
+  `processDueDeadlines`, ABBA A/B on the same replay like `work/ab-pollskip.sh` (mean VBlank/s, underruns,
+  lines under 57, re-anchors over the battle stretch), toolkit tests, Codex review loop with whole files.
+  Then the Ru Nan play to the battle's end (`sh work/play-runan.sh runan-play5`).
+- Aside: the user's Flydigi Vader 4 dropped off USB mid-session; the cause was its mode switch on the back
+  (moved by hand), not the game. Windows lists it as an Xbox 360 controller when it is on.
