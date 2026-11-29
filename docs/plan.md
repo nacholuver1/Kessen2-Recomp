@@ -88,3 +88,21 @@ hiccups were the logging. Performance drops from "investigate" to "measure once"
 
 ## Open small items
 Pad port 1 mirrors port 0. Lip sync looks like the original's dub (no action).
+
+## Team meeting 3 (2026-11-29): hang after loading a save
+Brief and answers: `work/codex/brief-loadhang.md`, `loadhang-codex.md`, `loadhang-openrouter.md`,
+`loadhang-groq.md`. Symptom: 2 of 10 replays of the save-load recording (and the user's live run) go
+black after the card reads; no overlay is ever loaded; music and VBlank continue; PCSX2 loads the same
+save fine.
+- Agreed lead (all three): the main thread spins in a short timer wait (Timer 1 compare written,
+  interrupts enabled, loop until a handler clears a flag) and the timer interrupt is never delivered
+  or never clears the flag. Our timer code only raises a compare interrupt while EQUF is clear, so a
+  missed flag clear or a catch-up jump in the wrong place would stall it. Check: the stack of a hung
+  run, then a probe on the timer handler and the flag.
+- Rejected: save corruption or bad overlay bookkeeping (identical card reads, PCSX2 loads it, no
+  overlay is ever requested); a memory-barrier race (interrupt handlers run on the EE scheduler thread
+  with the guest); "pc=0 means a dead end" (the thread table shows a stale context for the thread on
+  the CPU); a resolver thread (the resolver is a host table, not a thread).
+- Plan change: fix this hang first (it blocks the Ru Nan check), then replay fingerprints. Menu speed
+  joins the wait measurement (phase 3) right after: slow menus with low CPU are waits, possibly the
+  same timer path. Memory-card write safety stays after both.
