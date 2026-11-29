@@ -58,6 +58,8 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     seconds, `*repeat`; `app/input_script.cpp`). `PS2X_PAD_LOG=1` logs what the pad HLE answers. `--record FILE` writes every controller
     change with its VBlank count; `--replay FILE` plays it back, then hands the controller back
     (`app/input_record.cpp`). `PS2X_SPRINTF_LOG=1` logs each host `sprintf` (format bytes, args, result).
+    `PS2X_PERF_LOG=1` prints guest VBlanks/s, host fps, audio rate and underruns every 5 s: on for every
+    replay batch and play session (the work scripts set it), so slow motion or skipping sound has numbers.
   - `vu1_microvu.cpp` (PCSX2 microVU via `external/kzvu`), `gs_pcsx2.cpp` (PCSX2's hardware GS via
     `external/kzgs`, behind `--gs pcsx2`; fork hook `runtime/ps2_host_gs.h`) and `spu2_pcsx2.cpp`
     (PCSX2's SPU2 via `external/kzspu2`, behind `--spu2 pcsx2`, a second opinion on sound bugs; fork

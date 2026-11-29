@@ -393,3 +393,30 @@ Brief and answers: `work/codex/brief-runan.md`, `runan-codex.md`, `runan-groq.md
   Either the menus were always this slow (no earlier per-5-s numbers), or something between those builds
   regressed. Next: name the busy thread and measure where its time goes (game code, microVU, GS submission) in
   this menu stretch, which the replay reaches in 45 s; and run the same replay on an older build if one is kept.
+
+## Team meeting 16 (2026-11-29, evening): review of the day, SOP/KB, next step
+Brief and answers: `work/codex/brief-review.md`, `review-codex.md`, `review-groq.md`. Gemini (asked for by the
+user) and OpenRouter were both out of daily quota (HTTP 429 on gemini-3-flash and gemini-3.8-flash).
+- Review, both agree: the hang fix is validated for the hang only (nobody timed or listened); the Ru Nan fix is
+  still unverified in play; the slowdown A/B is sound. Codex: the 60.0 VBlank/s of 2026-11-25 is an end-of-run
+  average and cannot be compared with today's 5-second samples, so "regression" is a lead, not a finding; the 121
+  mid-code audit targets were sampled, not all read (open item).
+- Slips named: validation without speed or sound numbers; the first A/B batch was stopped by killing the game
+  only, and the script started two more runs; build log options checked only after the slowness report.
+- Rules added (global SOP §4, KB `symptoms.md` and `topics/audio.md`): every replay batch and play session logs
+  the 5-second speed and sound line and the build identity (`work/replay-save.sh` and `work/play-runan.sh` now
+  set `PS2X_PERF_LOG=1` and call `work/run-id.sh`); stop a batch by its process tree, then close the game
+  normally, then check the card; "no sound" first check is the OS per-program mute (`work/audio-check.ps1`).
+- Rejected: Groq's host profiling snapshot "at each checkpoint" as a standing rule (the 5-second line plus
+  per-thread CPU on demand does it; a rule that fires constantly is noise) and its reading that verbose logs
+  should be on (they must be off). Taken from Groq in changed form: close the game normally after stopping the
+  script, so the end stats are kept.
+- Next step, agreed order A, B, then C only if needed, then D:
+  A. Name the busy thread and sample its stacks in the slow menu stretch (the replay of `work/runan-play3.rec`
+     reaches it 45 s after boot; `out/kessen2/Release/kessen2.pdb` exists; one lldb session).
+  B. Same stretch, per 5 s beside the speed line: EE cycles run, host catch-up jumps and cycles skipped, time in
+     inline IOP pumping, VU1 programs, GS submissions; decide "EE computing" against "EE clock not advancing"
+     (KB lead: checkpoint-only cycle accounting; end stats show ~50% "caught up"). Diagnostics go in a .cpp,
+     never in a runtime header.
+  C. Only if A and B do not explain it: rebuild an older commit in a separate tree and replay the same stretch.
+  D. Ru Nan play check at full speed with the speed line on (pass rule in meeting 14).
