@@ -27,6 +27,10 @@ game's executable with PS2Recomp. The game files come from the player's own disc
 
   Every fixup script checks its own end state on the parsed result, not just the text
   (`make_recomp_config.py` parses its TOML with tomllib).
+- **Runtime headers are an ABI.** `ps2xRuntime/include` (above all `ps2_runtime.h`) is compiled into
+  all 1,120 game-code batches. Diagnostics go in a .cpp with the accessor declared where it is used. A
+  header change means a clean full rebuild (about 30 min at 4 jobs); never stop it halfway or reset
+  timestamps (2026-11-29: that produced builds that fed the game zeroed pad data).
 - **Licenses.** PS2Recomp is GPL-3.0, so this project is GPL-3.0.
   - creativeprofit22/kessen2 is an independent project on the same game. Its public notes may be read
     for leads; anything we use is credited in THIRD_PARTY_NOTICES. Write our own code, and send that

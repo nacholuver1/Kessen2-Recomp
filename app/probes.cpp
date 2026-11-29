@@ -17,7 +17,17 @@
 namespace
 {
     constexpr int kMaxProbes = 16;
-    constexpr uint64_t kLogFirst = 12; // then at every power of two
+    // Calls logged in full before thinning to powers of two; PS2X_PROBE_LOG_FIRST=N raises it
+    // (for rare calls whose exact order matters, e.g. the CD library in a file loader).
+    uint64_t logFirst()
+    {
+        static const uint64_t value = []
+        {
+            const char *v = std::getenv("PS2X_PROBE_LOG_FIRST");
+            return v != nullptr ? std::strtoull(v, nullptr, 10) : 12ull;
+        }();
+        return value;
+    }
 
     struct Probe
     {
@@ -39,7 +49,7 @@ namespace
 
     bool shouldLog(uint64_t n)
     {
-        return n <= kLogFirst || (n & (n - 1u)) == 0u;
+        return n <= logFirst() || (n & (n - 1u)) == 0u;
     }
 
     template <int Slot>

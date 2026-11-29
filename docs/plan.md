@@ -179,3 +179,48 @@ quota used up, HTTP 429).
   same checkpoints the timer wakes).
 - Next: the watch line now prints host seconds and IOP seconds (EE cycles handed to the IOP / EE clock);
   replay until a hang and compare the IOP clock rate in hung and good runs.
+
+## Team meeting 9 and survey (2026-11-29): the interrupt lead
+Brief and answers: `work/codex/brief-irq.md`, `irq-codex.md`, `irq-groq.md` (OpenRouter out of quota).
+Survey of other PS2 recomps by a Sonnet helper (links in the session; summary here).
+- Team: a dropped SPU2 or SPU2-DMA interrupt fits; if counters show drops, latch per line (I_STAT
+  style), keep pending bits through CpuSuspendIntr, deliver on enable/CpuResumeIntr, once per raise;
+  if no drops, instrument the path from playback to refill (DMA starts and completions, handler budget).
+- Survey: nothing upstream or downstream latches IOP interrupts; EE-side models are PR #296 (pending
+  mask, drained on re-enable) and #302 (hold while EIE/IE clear). rogue-galaxy-recomp (GPL-3.0) logs
+  IOP handlers that "did not return" within their budget (its sound driver stopped that way);
+  VP2S_Recomp found EE thread switches inside handlers dropping an alarm. PCSX2 latches I_STAT and
+  delivers when I_MASK, I_CTRL and the CPU allow (from memory; verify in IopHw.cpp/R3000A.cpp).
+- Correction: the counter runs with builds 09:38-09:57 were broken runs, not the hang. Those builds fed
+  the game zeroed pad data (sticks 00, presses lost), so every replay missed the Start press at the title
+  and fell into the opening movie; card reads stopped after the title's card check and the IOP sat idle.
+  Rebuilding Pad.obj at 10:03 fixed it (likely fallout of the reverted ps2_runtime.h edit; a clean full
+  rebuild is due). Their numbers (no dropped interrupts, SPU2 DMA lines quiet, IOP threads asleep) say
+  nothing about the hang. Lesson: check that a replay stayed on course (screenshot at the first press,
+  card-operation count) before reading any of its diagnostics.
+- Measured and valid: the IOP clock tracks host time 1:1 (`iop_s` vs `host_s` on the watch line).
+- Diagnostics now in the build: per-line IOP interrupt counters, guest calls cut by their budget, the
+  IOP kernel state every N s (`PS2X_IOP_DESCRIBE_EVERY`), failed IOP-side CD reads (`PS2X_IOP_CD_LOG`),
+  the pad data source (`PS2X_PAD_LOG`).
+
+## Team meeting 10 (2026-11-29): making the agent follow the SOP
+Brief and answers: `work/codex/brief-sop-compliance.md`, `sop-codex.md`, `sop-groq.md` (OpenRouter out of
+quota). Failures that prompted it: the subsystem survey and the replay-on-course check were skipped,
+the runtime-header edit had no rule, small A/B batches were over-read.
+- Agreed (Codex, Groq): hooks only for narrow, observable risks, and blocking where a hard rule
+  forbids; scripts that carry the procedure; a short always-on core with event checklists (skills);
+  audit from evidence the scripts record, not from the agent's self-report.
+- Done: `tools/hooks/sop_guard.py` as a PreToolUse hook (`.claude/settings.json`; cases in
+  `tools/hooks/test_sop_guard.py`): blocks edits to `ps2xRuntime/include`, edits under `generated/`
+  and a no-verify commit; adds the launch rules to commands that start the game, PCSX2 or the replay
+  scripts; warns on builds not at low priority. Verified in session (it blocked a no-verify dry run,
+  and once a heredoc that only mentioned it: pattern tightened, now 11 of 11 cases). The replay
+  delivery check (in the exe) warns when replayed input does not reach the game; verified both ways.
+  SOP §2 now makes the guard hook standard for every project.
+- Rejected: Groq's `--jobs=1` rewrite of builds, per-checklist git branches, a survey script before
+  every replay (noise); a Stop-hook quiz (self-report proves nothing, Codex).
+- Open (own session): split the global SOP into a short core plus event checklists exposed as skills
+  (new subsystem, test batch, trusting diagnostics, release), and a scripts-recorded evidence log.
+- Note: 12 of 12 replays with all diagnostics on went through (no hang); the diagnostics may hide the
+  race again, or today's builds changed it. Next hang work: a clean full rebuild first, then baseline
+  replays without diagnostics to re-measure the hang rate.

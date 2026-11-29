@@ -13,6 +13,11 @@
 //
 // Replays are only as repeatable as the game's timing: loads that take a different number of
 // VBlanks shift everything after them.
+//
+// Delivery check: while a replay drives port 0, every pad read the game makes is compared with what
+// the replay supplied. Ten mismatched reads in a row print a "[kessen2] REPLAY INPUT NOT REACHING THE
+// GAME" warning (2026-11-29: a broken build fed the game zeroed pad data and nine replays went off
+// course before anyone noticed). The pad code calls g_ps2xPadDelivered after each read.
 #include "input_record.h"
 
 #include "ps2_runtime.h"
@@ -49,6 +54,14 @@ namespace
     std::atomic<size_t> g_replayPos{0};
     std::atomic<bool> g_replayEndAnnounced{false};
 
+    // What the replay last supplied on port 0, for the delivery check (game thread only).
+    bool g_suppliedValid = false;
+    uint16_t g_suppliedPressed = 0;
+    uint32_t g_suppliedSticks = 0;
+    int g_mismatchRun = 0;
+    uint64_t g_mismatchWarnings = 0;
+    uint64_t g_checkedReads = 0;
+
     uint32_t deadZone(uint32_t sticks)
     {
         uint32_t out = 0;
@@ -84,8 +97,16 @@ namespace
             {
                 pressed = started ? g_replay[pos].pressed : 0;
                 sticks = started ? g_replay[pos].sticks : PSPadBackend::kSticksCentred;
+                if (port == 0)
+                {
+                    g_suppliedValid = true;
+                    g_suppliedPressed = pressed;
+                    g_suppliedSticks = sticks;
+                }
                 return; // replayed input is not recorded again
             }
+            if (port == 0)
+                g_suppliedValid = false; // the replay has ended: the player's input is not checked
         }
         if (!g_recording.load(std::memory_order_acquire))
             return;
@@ -103,7 +124,53 @@ namespace
         std::fprintf(g_record, "%llu %04x %08x\n", static_cast<unsigned long long>(vsync), pressed, sticks);
         std::fflush(g_record); // a crash must not lose the recording
     }
+
+    // After each pad read: does the game hold what the replay supplied? Buttons always (active-low
+    // bytes 2-3), sticks only in analog mode (byte 1 = 0x7N; bytes 4-7 = rx, ry, lx, ly).
+    void checkDelivered(int port, const uint8_t *data, bool usedBackend)
+    {
+        if (port != 0 || g_replay.empty() || g_replayEndAnnounced.load(std::memory_order_relaxed))
+            return;
+        const bool expected = usedBackend && g_suppliedValid;
+        bool ok = expected;
+        if (ok)
+        {
+            const uint16_t buttons = static_cast<uint16_t>(data[2] | (data[3] << 8));
+            ok = buttons == static_cast<uint16_t>(~g_suppliedPressed);
+            if (ok && (data[1] >> 4) == 0x7)
+            {
+                const uint32_t got = uint32_t(data[6]) | uint32_t(data[7]) << 8 | uint32_t(data[4]) << 16 |
+                                     uint32_t(data[5]) << 24;
+                ok = got == g_suppliedSticks;
+            }
+        }
+        ++g_checkedReads;
+        g_suppliedValid = false; // the next read must come through the hook again
+        if (ok)
+        {
+            g_mismatchRun = 0;
+            return;
+        }
+        if (++g_mismatchRun != 10)
+            return;
+        ++g_mismatchWarnings;
+        if (g_mismatchWarnings <= 5 || g_mismatchWarnings % 100 == 0)
+        {
+            const uint64_t vsync = g_runtime ? g_runtime->eeScheduler().currentVSyncTick() : 0;
+            std::fprintf(stderr,
+                         "[kessen2] REPLAY INPUT NOT REACHING THE GAME (warning %llu, vsync %llu): %s; game got "
+                         "buttons=%02x%02x sticks lx=%02x ly=%02x rx=%02x ry=%02x mode=%02x, replay supplied "
+                         "pressed=%04x sticks=%08x. Diagnostics from this run are not valid.\n",
+                         static_cast<unsigned long long>(g_mismatchWarnings), static_cast<unsigned long long>(vsync),
+                         !usedBackend ? "the pad backend was not used" : (!expected ? "the replay hook did not run" : "values differ"),
+                         data[3], data[2], data[6], data[7], data[4], data[5], data[1], g_suppliedPressed,
+                         g_suppliedSticks);
+        }
+    }
 }
+
+// Pad code callback (fork, Pad.cpp); declared here, not in a runtime header.
+extern void (*g_ps2xPadDelivered)(int port, const uint8_t *data, bool usedBackend);
 
 namespace kessen2
 {
@@ -160,6 +227,8 @@ namespace kessen2
             return;
         g_runtime = &runtime;
         runtime.padBackend().setInputHook(hook, nullptr);
+        if (!g_replay.empty())
+            g_ps2xPadDelivered = checkDelivered;
     }
 
     void closeInputRecording()

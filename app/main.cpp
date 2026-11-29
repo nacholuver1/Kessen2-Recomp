@@ -44,8 +44,10 @@
 #include <functional>
 #include <sstream>
 #include <iostream>
+#include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace
 {
@@ -181,6 +183,10 @@ namespace
 
 // One line with every guest thread (where it is and what it waits on) and every semaphore:
 // the first thing to read when the game runs but shows nothing.
+uint64_t ps2xIopEeCyclesGiven() noexcept; // fork: ps2_runtime.cpp (diagnostics)
+std::string ps2xIopIrqCounters();         // fork: ps2xIOP iop_intrman.cpp (diagnostics)
+std::string ps2xIopCallsCut();            // fork: ps2xIOP iop_emulator.cpp (diagnostics)
+
 static void dumpThreads(PS2Runtime &runtime)
 {
     const EeKernelSnapshot s = runtime.eeScheduler().snapshot();
@@ -211,6 +217,43 @@ static void dumpThreads(PS2Runtime &runtime)
     for (const EeSemaphoreSnapshot &m : s.semaphores)
     {
         o << " " << m.id << "=" << m.count << "/" << m.maxCount << "," << m.waiters;
+    }
+    // PS2X_WATCH=0xADDR[,0xADDR...]: guest RAM words printed with each thread line (game state
+    // words of a stall, read without touching the code paths that race).
+    static const std::vector<uint32_t> watch = []
+    {
+        std::vector<uint32_t> list;
+        if (const char *v = std::getenv("PS2X_WATCH"))
+        {
+            std::string text(v);
+            size_t pos = 0;
+            while (pos < text.size())
+            {
+                const size_t end = text.find(',', pos);
+                list.push_back(static_cast<uint32_t>(std::stoul(text.substr(pos, end - pos), nullptr, 16)));
+                if (end == std::string::npos)
+                    break;
+                pos = end + 1;
+            }
+        }
+        return list;
+    }();
+    if (!watch.empty())
+    {
+        const uint8_t *ram = runtime.memory().getRDRAM();
+        // IOP time against host time: EE cycles handed to the IOP / EE clock (294.912 MHz).
+        static const auto start = std::chrono::steady_clock::now();
+        const double hostSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        const double iopSeconds = static_cast<double>(ps2xIopEeCyclesGiven()) / 294912000.0;
+        o << "\n[kessen2] watch host_s=" << hostSeconds << " iop_s=" << iopSeconds
+          << " iop_irq(delivered/disabled/nohandler):" << ps2xIopIrqCounters()
+          << " iop_calls_cut=" << ps2xIopCallsCut();
+        for (const uint32_t address : watch)
+        {
+            uint32_t value = 0;
+            std::memcpy(&value, ram + (address & (PS2_RAM_SIZE - 1u) & ~3u), 4);
+            o << " 0x" << std::hex << address << "=0x" << value << std::dec;
+        }
     }
     std::cout << o.str() << std::endl;
 }
