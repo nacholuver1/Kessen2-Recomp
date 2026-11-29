@@ -420,3 +420,70 @@ user) and OpenRouter were both out of daily quota (HTTP 429 on gemini-3-flash an
      never in a runtime header.
   C. Only if A and B do not explain it: rebuild an older commit in a separate tree and replay the same stretch.
   D. Ru Nan play check at full speed with the speed line on (pass rule in meeting 14).
+
+## The slowdown: an IOP poll loop, found and fixed (2026-11-29, evening; team meeting 17)
+Order as agreed in meeting 16 (A, B; C was not needed).
+- A, stack samples (`work/slow-sample.sh`, `work/lldb_sample.py`: one lldb session, 20 samples of every
+  thread, 65-75 s into a replay of `work/runan-play3.rec`): one thread at 96% of a core (GS thread 23%,
+  window thread 7%). 10 of its 20 samples were inside the IOP interpreter (import dispatch and event-flag
+  code), 5 in VIF1 unpacking, 1 in a microVU XGKICK hand-over, 1 mixing SPU2, 3 idle. lldb's detach kills
+  the game on this Windows build, so sampling is the last act of such a run.
+- B, counters every 5 s (`PS2X_PERF_LOG=1`: new lines `[perf:ee]` from `app/perf_split.cpp` and `[perf:iop]`
+  from the fork's `iop_emulator.cpp`; all in .cpp files):
+
+  | stretch | guest VBlank/s | IOP busy | IOP share of the EE thread | DMA (VU1, GS) | other EE |
+  |---|---|---|---|---|---|
+  | logos, to VBlank 1200 | 60 | 1% | 1.5% | 1% | idle |
+  | title with music, 1500-2400 | 60 | 100% | 83% | 0% | 17% |
+  | menus with a 3D scene, from 2500 | 33-42 | 100% | 45-60% (IOP gets 20-26 of 36.9 MHz) | 15-25% | 25-30% |
+
+  The interpreter does about 44 million instructions a second at best and a busy IOP needs 36.9 million, so it
+  eats the thread as soon as the EE needs more than the rest. Not "the EE clock is not advancing" (caught-up
+  share 50-65%, but the limit is host compute), and not a regression of the wake-preempt fix; the 60.0 session
+  of 2026-11-25 was the older base without the emulated sound driver.
+- Who: one IOP thread, the sound driver's stream reader (thread 11, lowest priority). While a stream is
+  active it never blocks: about 490,000 passes a second of "set a busy bit in an event flag, refer the flag,
+  compare ring-buffer counters, clear the bit" (7.35 million refer, 2.45 million set and 2.45 million clear
+  calls per 5 s). Harmless on hardware, where the IOP is its own CPU.
+- Team meeting 17 (`work/codex/brief-iopspin.md`, `iopspin-codex.md`, `iopspin-groq.md`; OpenRouter out of
+  daily quota): both took option 1, a generic poll-loop fast-forward behind a switch with the proof conditions
+  written down, and asked for synthetic tests; cheaper import dispatch later; a game-specific hook and an IOP
+  host thread rejected for now.
+- Fix, fork b529546 (and 4fc2257, the DMA time counter): when the running IOP thread's loop is proven to
+  change nothing, IOP time jumps to the next wake as in the idle path until something it could observe
+  changes; `PS2X_IOP_POLL_SKIP=0` turns it off. Proof and checks are in the commit message and above
+  `PollLoop` in `iop_emulator.cpp`.
+- A/B (`work/ab-pollskip.sh`, ABBA, replay of runan-play3.rec, 2 min each, from VBlank 2500, all four on
+  course):
+
+  | run | fast-forward | guest VBlank/s | underruns / 75 s | IOP share | game fps |
+  |---|---|---|---|---|---|
+  | 1 | on | 60.0 | 0 | 2.8% | 28.9 |
+  | 2 | off | 38.0 | 473 | 49.9% | 14.2 |
+  | 3 | off | 38.3 | 467 | 50.5% | 14.0 |
+  | 4 | on | 60.0 | 0 | 2.7% | 28.9 |
+
+  The user, listening during run 1: "audio sounds good". Final exe (16:40): one more replay, 60.0 and 0
+  underruns, 98.2% of IOP cycles skipped.
+- Save-load batch (`work/baseline.sh`, 10 replays of `work/runan.rec`; the pause handshake runs through the
+  parked thread): 10 of 10 good, fast-forward active across the load (98% skipped). Run on the build before
+  the last review round, whose changes can only prevent skips.
+- Tests: toolkit 544 of 544; ps2xIOP emulator tests with three new cases (a pure poll loop is skipped and
+  still sees a host write; a counting loop is never skipped; a delayed higher-priority thread wakes on time).
+- Codex review of the diff (the user asked; SOP: over 150 lines and timing): seven rounds
+  (`work/codex/pollskip-review1.md` to `7.md`), closed with "NO ISSUES". Held and fixed: per-slice pointers
+  not restored when a slice throws; kernel state compared by a hash (now exact values); RAM writers that
+  bypassed the write counter (SPU2-to-RAM DMA in both SPU2s, the RAM clear on reset); the perf thread reading
+  a non-atomic VBlank counter. Rounds 2 to 5 were mostly about code outside the diff's context lines; the loop
+  converged once the whole files were sent (rounds 6 and 7).
+- What is left of the thread at 60 VBlank/s in the 3D scenes: DMA sends 42-44% (VU1 18%, up to 300,000
+  programs a second), other EE work and idle 54%. The next limit, not a problem now.
+- Open small items: `EeScheduler::m_vsyncTick` is a plain integer read by the window and watchdog threads
+  (make it atomic at the next full rebuild: runtime header); cheaper IOP import dispatch (string compares per
+  call); the toolkit target `ps2_gs_clut_cache_tests` does not link (unresolved `ps2HostGs`, older than
+  today).
+- Audit open item closed: all 121 "mid-code" slot-pointer targets read by machine
+  (`work/audit_midcode_detail.py`, `work/audit_midcode_cases.py`): 83 are lone words (constants), 28 point
+  into the holder overlay's own data past its code, 7 are constant-shaped values (0x00808080 and the like)
+  held by overlays of other slots that land in straight-line code (no block start), and 3 are one real jump
+  table in overlay 004, whose resume cases are in the generated code. No missing entry.

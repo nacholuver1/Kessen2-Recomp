@@ -60,6 +60,11 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     (`app/input_record.cpp`). `PS2X_SPRINTF_LOG=1` logs each host `sprintf` (format bytes, args, result).
     `PS2X_PERF_LOG=1` prints guest VBlanks/s, host fps, audio rate and underruns every 5 s: on for every
     replay batch and play session (the work scripts set it), so slow motion or skipping sound has numbers.
+    The same switch prints where the game's one host thread spends its time: `[perf:ee]` (IOP, DMA sends
+    with VU1 and GS hand-over, the rest; `app/perf_split.cpp`) and `[perf:iop]` (the interpreter's share,
+    busy and skipped cycles, the busiest IOP threads and imports; fork `iop_emulator.cpp`).
+    `PS2X_IOP_POLL_SKIP=0` turns off the fork's fast-forward of IOP poll loops (b529546): without it the
+    sound driver's stream reader keeps the IOP interpreter at 100% and 3D scenes run at two thirds speed.
   - `vu1_microvu.cpp` (PCSX2 microVU via `external/kzvu`), `gs_pcsx2.cpp` (PCSX2's hardware GS via
     `external/kzgs`, behind `--gs pcsx2`; fork hook `runtime/ps2_host_gs.h`) and `spu2_pcsx2.cpp`
     (PCSX2's SPU2 via `external/kzspu2`, behind `--spu2 pcsx2`, a second opinion on sound bugs; fork
@@ -86,7 +91,10 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     guest memory (save states), not for "which functions ran".
 - **PS2Recomp toolkit build:** `out\ps2recomp` (Release), built from `external\PS2Recomp`.
   - Run `ps2x_tests.exe` from `external\PS2Recomp`, because it reads the source headers.
-  - 544 of 544 tests pass on branch `kessen2-next` at 169809c (459 on the old branch `kessen2`).
+  - 544 of 544 tests pass on branch `kessen2-next` at b529546 (459 on the old branch `kessen2`).
+  - The IOP library has its own tests in `out\ioptests` (`cmake --build out/ioptests --config Release`,
+    then the four `ps2_iop_*_tests.exe` from `external\PS2Recomp\ps2xIOP`); `ps2_iop_import_tests` does not
+    build with MSVC (`localtime_r`), and the toolkit target `ps2_gs_clut_cache_tests` does not link.
   - Rebuild and rerun them after every fork change, and check the test exe is fresh: a stale
     exe once reported "446 passed" over a test file that did not compile.
 
@@ -95,6 +103,9 @@ game's executable with PS2Recomp. The game files come from the player's own disc
    `[kessen2] threads` lines and look at a screenshot. `[iop:wait] ... gave up` lines mean the game
    thread is stuck in an IOP (sound driver) request: read the state dump that follows them.
    A frozen game that is still open: `lldb -p PID -b -o "thread backtrace all"` before closing it.
+   Slow, not stuck (guest VBlanks under 60, one busy thread): read the `[perf:ee]` and `[perf:iop]` lines
+   first; for stacks, `sh work/slow-sample.sh TAG` samples every thread 20 times in one lldb session
+   (`work/lldb_sample.py`; the game dies when lldb detaches, so sample last).
 2. `--probe 0xADDR,...` on the functions the stuck thread is in: arguments, return values, counts.
 3. Check upstream PRs and forks for the subsystem (table in docs/research.md) before writing a fix.
    For a fault inside an IOP module (KOEISND, LIBSD ...): `PS2X_IOP_TRACE_IMPORTS=lo-hi` lists what it

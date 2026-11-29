@@ -20,7 +20,9 @@
 #include "runtime/ps2_memory.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
 
@@ -38,6 +40,9 @@ namespace kessen2
         uint64_t g_lastCodeGeneration = ~0ull;
         std::atomic<uint64_t> g_programs{0};
         std::atomic<uint64_t> g_budgetStops{0};
+        // PS2X_PERF_LOG: host time inside runProgram (the program and the XGKICK packets it sends).
+        const bool g_perfLog = std::getenv("PS2X_PERF_LOG") != nullptr;
+        std::atomic<uint64_t> g_perfNs{0};
 
         void onXgkick(void *user, const uint8_t *packet, uint32_t bytes, uint32_t /*startQw*/)
         {
@@ -62,7 +67,17 @@ namespace kessen2
             kzvuSetFBRST(fbrst);
             kzvuSetTop(top, itop);
 
-            kzvuExecute(startPcOrContinue, kProgramCycleBudget);
+            if (g_perfLog)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                kzvuExecute(startPcOrContinue, kProgramCycleBudget);
+                g_perfNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                             std::chrono::steady_clock::now() - t0)
+                                                             .count()),
+                                   std::memory_order_relaxed);
+            }
+            else
+                kzvuExecute(startPcOrContinue, kProgramCycleBudget);
             if (kzvuRunning())
             {
                 // Out of budget without reaching the E bit. Say so (the first few times): the rest
@@ -159,6 +174,12 @@ namespace kessen2
                                    { runProgram(0xFFFFFFFFu, top, itop); });
         std::cout << "[vu1] engine: " << (g_engine == Vu1Engine::MicroVU ? "PCSX2 microVU" : "PCSX2 VU interpreter")
                   << " (kzvu)" << std::endl;
+    }
+
+    void vu1PerfCounters(uint64_t &programs, uint64_t &hostNs)
+    {
+        programs = g_programs.load(std::memory_order_relaxed);
+        hostNs = g_perfNs.load(std::memory_order_relaxed);
     }
 
     std::string vu1Stats()

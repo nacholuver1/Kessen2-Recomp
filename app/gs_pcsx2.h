@@ -1,6 +1,7 @@
 // The GS renderer: the toolkit's CPU rasteriser (default) or PCSX2's hardware GS (the kzgs library).
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 class PS2Runtime;
@@ -24,4 +25,7 @@ namespace kessen2
 
     // One line for the exit statistics.
     std::string gsStats();
+
+    // PS2X_PERF_LOG: packets handed to kzgs and host nanoseconds spent doing so, by PATH (1-3).
+    void gsPerfCounters(uint64_t packets[4], uint64_t hostNs[4]);
 }

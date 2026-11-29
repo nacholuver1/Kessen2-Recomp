@@ -1,6 +1,7 @@
 // VU1 through PCSX2's microVU (the kzvu library) instead of the toolkit's interpreter.
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 class PS2Runtime;
@@ -27,4 +28,7 @@ namespace kessen2
 
     // One line for the exit statistics.
     std::string vu1Stats();
+
+    // PS2X_PERF_LOG: programs run and host nanoseconds inside them (XGKICK submission included).
+    void vu1PerfCounters(uint64_t &programs, uint64_t &hostNs);
 }

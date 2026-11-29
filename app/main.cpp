@@ -29,6 +29,7 @@
 #include "input_script.h"
 #include "kessen2_overrides.h"
 #include "overlay_manager.h"
+#include "perf_split.h"
 #include "probes.h"
 #include "vu1_microvu.h"
 #include "runtime/ee_scheduler.h"
@@ -375,8 +376,10 @@ int main(int argc, char *argv[])
         }
 
         const auto started = std::chrono::steady_clock::now();
+        kessen2::startPerfSplit(runtime);
         runtime.run();
         const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        kessen2::stopPerfSplit();
         stopWatchdog();
         // PS2X_RAM_DUMP=<file>: write the 32 MB of EE RAM at exit (game data: local reading only).
         if (const char *dumpPath = std::getenv("PS2X_RAM_DUMP"); dumpPath && *dumpPath)

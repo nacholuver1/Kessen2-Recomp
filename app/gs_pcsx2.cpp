@@ -55,6 +55,9 @@ namespace kessen2
         std::atomic<uint64_t> g_presented{0};
         std::atomic<uint64_t> g_skippedBusy{0};
         std::atomic<uint64_t> g_presentedSeq{0};
+        // PS2X_PERF_LOG: host time the EE thread spends handing packets to kzgs, by PATH.
+        const bool g_perfLog = std::getenv("PS2X_PERF_LOG") != nullptr;
+        std::atomic<uint64_t> g_pathNs[4]{};
 
         // Window side: the frame last read back, reused until a newer one was presented.
         std::mutex g_frameMutex;
@@ -106,7 +109,17 @@ namespace kessen2
                 return;
             g_pathPackets[path].fetch_add(1u, std::memory_order_relaxed);
             g_pathQwords[path].fetch_add(sizeBytes / 16u, std::memory_order_relaxed);
-            kzgsGifTransfer(path, data, sizeBytes / 16u);
+            if (g_perfLog)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+                kzgsGifTransfer(path, data, sizeBytes / 16u);
+                g_pathNs[path].fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                                   std::chrono::steady_clock::now() - t0)
+                                                                   .count()),
+                                         std::memory_order_relaxed);
+            }
+            else
+                kzgsGifTransfer(path, data, sizeBytes / 16u);
             g_packetsSinceVsync.fetch_add(1u, std::memory_order_relaxed);
         }
 
@@ -259,6 +272,15 @@ namespace kessen2
         ps2SetHostGs(PS2HostGs{});
         kzgsClose();
         g_open = false;
+    }
+
+    void gsPerfCounters(uint64_t packets[4], uint64_t hostNs[4])
+    {
+        for (int p = 0; p < 4; ++p)
+        {
+            packets[p] = g_pathPackets[p].load(std::memory_order_relaxed);
+            hostNs[p] = g_pathNs[p].load(std::memory_order_relaxed);
+        }
     }
 
     std::string gsStats()
