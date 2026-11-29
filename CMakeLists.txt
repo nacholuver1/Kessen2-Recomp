@@ -26,7 +26,7 @@ if(NOT K2_GENERATED_SOURCES)
 endif()
 
 add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp app/input_record.cpp app/selftest.cpp
-    app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp)
+    app/hle_audit.cpp app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)
@@ -105,6 +105,20 @@ add_library(k2_overlay_registry STATIC "${K2_OVERLAY_DIR}/overlay_registry.cpp")
 target_include_directories(k2_overlay_registry PRIVATE "${CMAKE_SOURCE_DIR}/app")
 target_link_libraries(k2_overlay_registry PUBLIC ps2_runtime)
 target_link_libraries(kessen2 PRIVATE k2_overlay_registry)
+
+# The audit set (tools/py/make_audit_set.py): the game's own copies of bound library functions,
+# used only by --selftest to compare them with the host handlers. Optional.
+file(GLOB K2_AUDIT_SOURCES CONFIGURE_DEPENDS "${K2_GENERATED_DIR}/audit/*.cpp")
+if(K2_AUDIT_SOURCES)
+    add_library(k2_audit STATIC ${K2_AUDIT_SOURCES})
+    target_include_directories(k2_audit PRIVATE "${K2_GENERATED_DIR}/audit")
+    target_link_libraries(k2_audit PUBLIC ps2_runtime)
+    if(MSVC)
+        target_compile_options(k2_audit PRIVATE /bigobj /FS)
+    endif()
+    target_link_libraries(kessen2 PRIVATE k2_audit)
+    target_compile_definitions(kessen2 PRIVATE K2_AUDIT_SET=1)
+endif()
 
 file(GLOB K2_OVERLAY_SET_DIRS CONFIGURE_DEPENDS LIST_DIRECTORIES true "${K2_OVERLAY_DIR}/[0-9][0-9][0-9]")
 foreach(K2_OVL_DIR IN LISTS K2_OVERLAY_SET_DIRS)

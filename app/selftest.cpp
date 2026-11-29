@@ -5,6 +5,7 @@
 // one 64-bit GPR (a0, a1 -> v0). They are recompiled game code since make_recomp_config.py UNBIND;
 // the toolkit's handlers read floats from $f12/$f14 and gave the game's number formatter garbage.
 #include "selftest.h"
+#include "hle_audit.h"
 
 #include "ps2_runtime.h"
 
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <string>
 
 namespace
 {
@@ -78,6 +80,10 @@ namespace kessen2
         bool called = call(rt, kFabs, bits(-2.5), 0, v0);
         check("fabs(-2.5)", called && fromBits(v0) == 2.5, fromBits(v0), 2.5);
         std::cout << "[selftest] " << (failures ? "FAILED" : "passed") << " (" << failures << " failures)" << std::endl;
+        // Part 2: bound host handlers against the game's own copies. A mismatch is a finding to
+        // read, not necessarily a bug (rand keeps its own state), so it does not fail the exit code.
+        const int audit = runHleAudit(rt);
+        std::cout << "[selftest] HLE audit: " << (audit < 0 ? "not built" : std::to_string(audit) + " mismatching cases") << std::endl;
         return failures ? 1 : 0;
     }
 }

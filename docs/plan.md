@@ -64,5 +64,18 @@ hiccups were the logging. Performance drops from "investigate" to "measure once"
 4. **Release prep** (later): SOP §6 checklist (single exe, settings and CLI options, launcher
    manifest, player log header, updater, VERSIONINFO, licences and notices, Linux route).
 
+## Progress (2026-11-28, evening)
+- Phase 0: prologue-within-four and after-return gap fill, cross-overlay data pointers (22 entries),
+  missing-target RAM dump and message box. Built; not yet checked at Ru Nan in play.
+- Phase 1 HLE audit: done (`--selftest`, 45 functions, 502 cases). Unbound sprintf, rand,
+  _mbtowc_r, __ieee754_rem_pio2f. ClipScreen/ClipScreen3 stay bound: the host is right; the
+  mismatch was the recompiler (below). sceVu0ClipAll not audited (no row at its address).
+- Replay: in step for 15 minutes from a fresh boot with an empty card, then off course inside the
+  real-time tutorial battle. Next: test `--no-host-catchup` (guest time following host time is a
+  likely source), and record short stretches from saves.
+- Fork follow-up: VU0 macro arithmetic never updates the status register (vi16); only cfc2/ctc2
+  touch it. No live game code reads it (only libvu0's ClipScreen copies, which are bound), so no
+  effect today; PCSX2 derives status from the MAC flags.
+
 ## Open small items
 Pad port 1 mirrors port 0. Lip sync looks like the original's dub (no action).

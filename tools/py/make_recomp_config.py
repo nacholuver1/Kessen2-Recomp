@@ -38,6 +38,12 @@ EXTRA_STUBS = [
 UNBIND = [
     ('pow@0x0011C038', 'double pow: soft-float ABI in GPRs, the host handler reads $f12/$f14'),
     ('fabs@0x0011B198', 'double fabs: soft-float ABI in GPRs, the host handler reads $f12'),
+    # Found by the --selftest HLE audit (app/hle_audit.cpp, 2026-11-28): host handler and game copy
+    # called with the same inputs disagree.
+    ('sprintf@0x00122180', 'host %f/%e print 0.00 (doubles read from the wrong place) and %hd ignores h'),
+    ('rand@0x00122028', 'host generator differs and ignores the seed the game keeps at 0x1CB1E8'),
+    ('_mbtowc_r@0x00120100', 'host returns 0 for n=0 where newlib returns -1'),
+    ('__ieee754_rem_pio2f@0x00119DF0', 'host loses precision for large angles (12345 rad: other remainder)'),
 ]
 
 

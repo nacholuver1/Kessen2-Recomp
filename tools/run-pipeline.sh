@@ -83,6 +83,8 @@ if [ $do_recomp = 1 ]; then
     grep -a -q '^Unhandled instructions: 0$' work/recomp/recomp.log || { echo "recompiler reported unhandled instructions"; exit 1; }
     grep -a -q 'skipped: 0, decode failures: 0' work/recomp/recomp.log || { echo "unexpected skipped functions or decode failures"; exit 1; }
     if grep -r -l '// ERROR' generated > /dev/null; then echo "generated code has // ERROR markers"; exit 1; fi
+    # The game's own copies of bound library functions, for the --selftest HLE audit.
+    python -I tools/py/make_audit_set.py || exit 1
 fi
 if [ $do_build = 1 ]; then
     big=$(find generated -name "*.cpp" -size +4M ! -name register_functions.cpp | head -3)
