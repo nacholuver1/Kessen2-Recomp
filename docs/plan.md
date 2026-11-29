@@ -487,3 +487,39 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   into the holder overlay's own data past its code, 7 are constant-shaped values (0x00808080 and the like)
   held by overlays of other slots that land in straight-line code (no block start), and 3 are one real jump
   table in overlay 004, whose resume cases are in the generated code. No missing entry.
+
+## Ru Nan play session on the fixed build, and the next limit (2026-11-29, night)
+- `sh work/play-runan.sh runan-play4` on the final exe (16:40; fork b529546): the user loaded the save after
+  Xu and played 43.7 minutes, 38 of them in and around the Ru Nan battle, until the controller's battery died
+  (the game stood at a "unit defeated" prompt in the battle; closed normally, end stats written).
+  155,859 VBlanks at 59.49/s on average; no `missing-target` line, no message box, no `[iop:wait]` give-up, no
+  hang. Slot 0x860000 held sopen, politact, warconf, efdet01, efikki, efihasha, efevt16, eftanki, efevt04,
+  efevt39 in turn (15 overlay loads).
+- Against the pass rule of meeting 14: not a pass yet. The battle's end was not reached, and efevt01 (overlay
+  041, the one whose 0x860530 was the old stop) was never loaded in this session. Three other event overlays
+  of the same family ran through efbase without a missing target, and the static audit is clean, so the
+  class looks fixed; the play-through to the battle's end is still owed.
+- Recording for later checks: `work/runan-play4.rec` (3,793 lines) from the card in
+  `work/saves/mc0-before-runan-play4` (the play did not change the card). It reaches big battle scenes; expect
+  it to drift inside the real-time battle as earlier recordings did.
+- New symptom, the user's words: "slight stutter with big battles", "stutters during volley", "raid special
+  stutters too", "cpu show unoptimized core use". Measured in the same log: 24 of 522 five-second lines under
+  57 VBlank/s (lowest 46.0), 439 audio underruns, in six clusters (VBlanks 27,000-28,000, 31,100,
+  34,700-36,100, 48,100-49,400, 57,200-59,600, 76,900-78,200).
+  - In those lines the game thread is full: IOP 3.5% (never above 6% all session: the poll-loop fix holds),
+    DMA sends 29.0% (VU1 13.1%, about 220,000 programs a second), everything else on the thread 67.5%
+    (recompiled game code, HLE calls, scheduler), game frames 11.2 a second. Battle lines at full speed have
+    the same shares but with idle time inside "rest" and 18.8 game frames a second. The build is /O2 with
+    inlining; "unoptimized core use" is one thread doing all guest-side work, by design.
+  - Lead, read in the code, not measured: `EeScheduler::processDueDeadlines` chains each VBlank from the last
+    one's host deadline, but a VBlank that fires more than one period late is re-anchored to "now", so that
+    VBlank's worth of guest time is dropped (the comment says why: no fast-forward after an overload). Events
+    fire only at checkpoints, and a DMA send is host code with none inside. At 11 game frames a second the
+    29% DMA share is about 26 ms per frame; if one send takes longer than 16.7 ms, the VBlank inside it is
+    late by more than a period and is dropped: about one VBlank a frame, which is the size of the dips
+    (60 to 46-51), and each dropped VBlank is 16.7 ms of sound never made (the underruns).
+  - First checks for the next session: count re-anchored VBlanks and the longest single DMA send per 5 s
+    beside the speed line (in .cpp files), replay into a battle, and see whether dips are re-anchors. If so,
+    the options to weigh in a team meeting: a bounded backlog (re-anchor only after several periods), a
+    checkpoint inside long DMA sends, VU1 on a worker thread. If not, profile "rest" (an in-process sampler:
+    lldb's detach kills the game, so it cannot be used on a play session).
