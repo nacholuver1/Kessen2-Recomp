@@ -555,3 +555,17 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   phase, and lateness under a period is paid back. Our rule drops the whole lateness (17-31 ms). So the fix
   chains on the grid and, past the bound, skips whole periods instead of re-anchoring to "now".
 - Codex (`work/codex/vblank-codex.md`) agrees with Groq: diagnosis right, option A with K = 3, same rule for VBlankEnd; test the K boundary, overdue start and end together, and event order. Meeting 18 closed: build A.
+- KB check: `kb/topics/timing-framerate.md` already holds the shape (x360: "deliver a bounded number of elapsed
+  vblanks after a late wake"; Xbox EngineX: a 20 ms frame paid back by a 13 ms frame after it). Nothing in the KB
+  argues for re-anchoring guest time.
+- Team meeting 18b (`work/codex/brief-vblank-goal.md`; Codex AGREE, Groq agree with tweaks). Decided:
+  - Rule: chain on the grid (hostBase = missed host deadline) while late <= K periods; past K advance hostBase by
+    whole periods to within one period of now (phase kept). `PS2X_VBLANK_BACKLOG=<K>`, 3 for the fix, 0 = old.
+    Same rule for VBlankEnd. Groq's "snap to half a period" rejected: whole periods keep the phase, and the next
+    VBlank is then due within a period anyway.
+  - Taken from Groq: a toolkit unit test that forces lateness over K (the snap works, the VBlank count never jumps
+    by more than K+1) and one just under K (no snap); report the longest run of underrun lines.
+  - Goal (pass/fail), ABBA replay of runan-play4.rec, battle stretch from VBlank 9,000: with K = 3 mean guest
+    VBlank/s >= 59.9, re-anchors 0, audio underruns <= 5 per 10 min, no 5-s line under 58, game_fps not below the
+    old rule; toolkit tests all pass; Codex review loop closed. Then the user's Ru Nan play to the battle's end
+    with no 5-s line under 57 and no missing target.
