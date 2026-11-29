@@ -280,3 +280,22 @@ Brief and answers: `work/codex/brief-spu2chain.md` (+ `-addD.md`), `spu2chain-co
 - Next: read the EE loader's state-4 code (local Ghidra; game code, never sent out) to learn which command it
   sends and which status field it waits on, then compare the command order in hung and good runs with a
   low-volume log of the driver's RPC commands.
+
+## Team meeting 12 (2026-11-29): the corrected evidence
+Brief and answers: `work/codex/brief-newstream.md`, `newstream-codex.md`, `newstream-groq.md` (OpenRouter: quota).
+- Agreed (Codex, Groq): first a command-sequencing race between the EE loader and the sound driver (a
+  pause/seek still in flight when the next command comes, or state 4 waiting on a status that was already
+  set or cleared). "The new stream never starts" describes the outcome, not the cause.
+- Agreed next step: read state 4 and follow its command into the driver (which command, which status field,
+  level or one-shot event; the pause/seek/resume and new-stream handlers' set/clear order). Then log only
+  command events and status transitions, sequence-numbered, at the EE send/return and the driver's
+  receive/complete boundaries, into an in-memory ring dumped at exit (no per-poll lines, no printf on the
+  hot path).
+- Accepted (Codex): 10 s samples are too sparse to infer order; the 0x20000 pulse may have been missed, not
+  absent. IRQ counts don't prove the reader thread's refill path ran.
+- Second place differs: Codex keeps interrupts delivered inside CpuSuspendIntr (`work/iop-irq-suspend.patch`)
+  as a timing changer; Groq a driver deadlock in a critical section.
+- Rejected (Groq): "a new-stream command is issued and then lost" (overreads one 10 s sample); a driver
+  deadlock (thread 11 is in RUN state with its PC moving at every sample, and the IRQ handler runs ~10/s);
+  EE/IOP ring-pointer desync (the EE reads the driver's own counters by RPC); prefixing sequence numbers into
+  the guest's RPC packets (changes guest-visible data; log on the host side instead).
