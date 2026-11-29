@@ -345,3 +345,22 @@ Brief and answers: `work/codex/brief-staleack.md`, `staleack-codex.md`, `staleac
   (interrupts delivered inside CpuSuspendIntr) stays a separate accuracy question.
 - Next (own session): the Ru Nan check the hang was blocking; #338 as the general RPC-server change later; a unit
   test for the wake preemption in `ps2xIOP/tests`; `ps2_iop_import_tests` does not build on MSVC (`localtime_r`).
+
+## Team meeting 14 (2026-11-29): the Ru Nan check and a GitHub backup
+Brief and answers: `work/codex/brief-runan.md`, `runan-codex.md`, `runan-groq.md` (OpenRouter: daily quota).
+- Exe current: the 13:04 build is newer than every fork and app source; fork clean at e6c1f8d.
+- Both: one play-through is a first check of the known stop, not proof of the class; do a static audit of every
+  slot pointer first (no play needed). Codex: define the decision rule up front, keep the recording as a replay
+  only up to where it drifts, and look at the fork's diff before a public push.
+- Static audit (`tools/py/audit_slot_pointers.py`, 4 s): every word in the boot ELF, app.bin and all overlays
+  (data parts, and j/jal of code parts) that points into a slot. 3,927 targets: 1,817 registered entries, 1,988
+  data-only, 121 mid-code, 1 candidate. The candidate (0x860084, efstfall) is the second instruction of its
+  registered 0x860080 (an `li` before the prologue), and dozens of unrelated data parts hold the same word: a
+  constant. Two padding words were also flagged before the script learned to skip zero words. 0x860530 is now an
+  entry (efevt01's `gap_00860530`). Mid-code sample: round values (0x80xx08 and the like), not read one by one.
+- Backup: project history scanned (258 blobs, clean). Fork diff: 38 commits of toolkit code; the content check
+  flags 15 toolkit sources as generated-code shapes, and upstream's own copies of the same files trip it too
+  (false positives); the game is named only in comments; no file over 1 MB. No binary release (not player-tested).
+- Decision rule for the play session: pass = through the battle's end with no `missing-target` line or box; a
+  `missing-target` = read the bytes at the target, add a rule for all overlays, rerun the audit; any other stop
+  (hang, crash) = CLAUDE.md "How to debug a stall", not counted against this fix.
