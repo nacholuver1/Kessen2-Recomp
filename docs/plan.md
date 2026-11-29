@@ -120,3 +120,18 @@ answered "not in the input" to every question: its strict system prompt; no inpu
   time, callback as an invocation at a checkpoint, errors visible at completion; tunable timing.
 - My call: wait for the loader-helper call counts (running), then the two switches; the drive model
   only if a switch changes the hang rate.
+
+## Team meeting 5 (2026-11-29): results so far
+Brief and answers: `work/codex/brief-results.md`, `res-codex.md`, `res-openrouter.md`, `res-groq.md`
+(Groq given a system prompt that allows general knowledge; it answered this time).
+- Results: baseline 8 hangs in 26 replays (~30%; the callback switch was a no-op: the game never calls
+  sceCdCallback here); 16 loader probes: 0 in 10 (slowing hides the race); busy-once switch: 1 in 8 so far.
+- All three: test next whether file commands moving the stream position cause it. Our HLE sets the
+  stream's next sector to the end of every file read, and `sceCdSearchFile` sets the stream's start and
+  end to the searched file; the loader calls both while the title music streams. Switch
+  `PS2X_CD_KEEP_STREAM=1` leaves the stream alone while it runs.
+- Codex and OpenRouter: observe with an in-memory event ring buffer dumped at exit (no formatting or
+  I/O on the hot path), not with per-call logs or probes, which hide the race.
+- Rejected: OpenRouter's "busy-once confirms the race" (8 runs say nothing yet); Groq's ranking of a
+  callback implementation (the game registers none) and its loader-side hacks (patching the game's
+  wait loop or sleeping in a host thread would hide the cause, not fix it).
