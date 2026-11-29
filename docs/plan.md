@@ -106,3 +106,17 @@ save fine.
 - Plan change: fix this hang first (it blocks the Ru Nan check), then replay fingerprints. Menu speed
   joins the wait measurement (phase 3) right after: slow menus with low CPU are waits, possibly the
   same timer path. Memory-card write safety stays after both.
+
+## Team meeting 4 (2026-11-29): instant CD reads
+Brief and answers: `work/codex/brief-cdlatency.md`, `cdlat-codex.md`, `cdlat-openrouter.md` (Groq
+answered "not in the input" to every question: its strict system prompt; no input from it).
+- Codex: instant reads alone should make a Sync-polling loader faster, not stall it; the stronger
+  suspects are a state change that only a callback or a busy-then-idle edge triggers, or a read that
+  overlaps the music stream. OpenRouter: plausible cause, likely the busy-to-idle edge or the callback.
+- Both: before a drive model, two cheap switches: (1) fire the registered CD callback after each read,
+  (2) make `sceCdSync(1)` report busy once per read. Replay the save load with each.
+- Model if needed (both agree): one drive queue shared by file reads and the stream; read queues and
+  returns, data lands after a sector-count delay, `Sync(1)` busy until then, `Sync(0)` waits in guest
+  time, callback as an invocation at a checkpoint, errors visible at completion; tunable timing.
+- My call: wait for the loader-helper call counts (running), then the two switches; the drive model
+  only if a switch changes the hang rate.
