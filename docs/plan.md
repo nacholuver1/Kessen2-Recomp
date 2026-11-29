@@ -73,6 +73,15 @@ hiccups were the logging. Performance drops from "investigate" to "measure once"
 - Replay: in step for 15 minutes from a fresh boot with an empty card, then off course inside the
   real-time tutorial battle. Next: test `--no-host-catchup` (guest time following host time is a
   likely source), and record short stretches from saves.
+- Replay with `--no-host-catchup` (25 min): drifted earlier (tutorial map cursor, 11 overlay loads
+  in step), so host catch-up is not the cause; next suspects are the threads beside the game
+  (PCSX2 GS, IOP, audio). Finding the first divergence needs the state fingerprints.
+- PCSX2 2.8.2 reference set up without the wizard (`tools/py/pcsx2_config.py`): US BIOS
+  scph39001 (user's dump), on-screen FPS/speed/CPU/GPU, updater check off, gamepad on SDL beside
+  the keyboard, and memory card `memcards/Kessen2-save.ps2` holding a copy of the user's
+  after-tutorial save (`tools/make-pcsx2-card.sh`, mymcplus 3.0.5 GPL-3.0 in D:\Tools\mymcplus).
+  Boot test: opening movie at 29.98 FPS, 100% speed. Start it with
+  `pcsx2-qt.exe -fastboot -- "D:\Kessen II\game\Kessen II (USA).iso"`.
 - Fork follow-up: VU0 macro arithmetic never updates the status register (vi16); only cfc2/ctc2
   touch it. No live game code reads it (only libvu0's ClipScreen copies, which are bound), so no
   effect today; PCSX2 derives status from the MAC flags.
