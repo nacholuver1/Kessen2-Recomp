@@ -224,3 +224,37 @@ the runtime-header edit had no rule, small A/B batches were over-read.
 - Note: 12 of 12 replays with all diagnostics on went through (no hang); the diagnostics may hide the
   race again, or today's builds changed it. Next hang work: a clean full rebuild first, then baseline
   replays without diagnostics to re-measure the hang rate.
+
+## Clean rebuild, baseline and a captured hang (2026-11-29, afternoon)
+- Clean full rebuild 10:28-10:49 (`ps2_runtime.h` had a reset time stamp, 20:00:00.000; touched, 1,199 of
+  1,501 objects rebuilt, every game-code batch; exe 10:49:21).
+- Baseline without diagnostics (`work/baseline.sh`, 20 replays of `work/runan.rec`): 1 hang, 19 good,
+  0 off course, 0 with the replay delivery warning (`work/baseline-batch.txt`). Earlier baseline 8 of 26;
+  the rate is now ~5%, not ~30% (the old batches ran on mixed builds and with the user's PCSX2 load).
+  The one hang was the first run after the build; one sample, so no cold-start claim.
+- Same signature as before: loader state 0x24C764 = 4, stream ring 0x42920 of 0x43000 (good runs 0x43000).
+- Hang captured with cheap diagnostics (`PS2X_WATCH` + `PS2X_IOP_DESCRIBE_EVERY=10`, `work/diagwatch-batch.txt`):
+  run 8 of 8 (`work/dw8.log`, good comparison `work/dw7.log`). What the IOP shows:
+  - IOP interrupt lines 36 and 40 (the SPU2 DMA channels the driver's voice transfers complete on) stop
+    after ~30 s in the hung run (48 and 12, unchanged to the end); in the good run they keep counting
+    (56 and 16). Line 9 (SPU2 IRQ) keeps firing at ~9/s in both. Nothing disabled or without handler,
+    no guest calls cut, no `[iop:wait]` lines: no interrupt is dropped by our delivery code.
+  - KOEISND thread 11 (entry 0x5f4f4, prio 0x78, the stream reader) is still running in both: it reads
+    disc data into the ring while there is room, so the ring fill (`0x629f4`, the value the EE sees)
+    stops just under capacity. 0x42920 is "full minus less than one read", not a special stop point.
+  - The ring is drained only by the SPU2 IRQ handler (0x5ef50): on its core's IRQ it disables the IRQ,
+    flips the half, points IRQA (`sceSdSetAddr |0x1f00`) at the other half, refills one half by
+    `sceSdVoiceTrans` (lowering the fill, setting event flag 0x100000) and re-enables the IRQ. A single
+    missed stream IRQ breaks this self-re-arming chain for good: no transfers, ring stays full, the EE
+    loader waits forever for the stream status it wants. That matches every number above.
+  - Event flag 3 in the hung run: bit 0x20000 never sets again and flag 4 stays 0 (good: 0x40120003, 1).
+    The hung run's stream also changed state earlier (EE status 0x43 and fill 0x23800 at 30 s; the good
+    run was still 0x8003 / full at 30 s and drained to 0x9000 at 40 s before refilling).
+- So the fault is in raising the stream core's SPU2 IRQ after the handler re-arms it, or in the handler
+  not running for that core. PCSX2's SPU2 hangs too, so the shared parts are the suspects: libsd's IRQ
+  dispatch and its read of IRQINFO (0x7C2, which our SPU2 clears on read for both cores at once), the IRQ
+  enable/IRQA write order against the voice position (an IRQA set behind a voice that already passed it
+  never fires), and `checkIrq` skipping a core whose info bit is still set.
+- Next: one batch with `PS2X_SPU2_IRQ_LOG=1` (low volume: IRQA/enable writes and raises) until a hang, to
+  see whether the last re-arm wrote an IRQA the voice had already passed, or the IRQ was raised and not
+  dispatched. Check PCSX2's IRQINFO read and IRQ re-trigger rules in its source before changing ours.
