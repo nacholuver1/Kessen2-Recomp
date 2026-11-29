@@ -364,3 +364,32 @@ Brief and answers: `work/codex/brief-runan.md`, `runan-codex.md`, `runan-groq.md
 - Decision rule for the play session: pass = through the battle's end with no `missing-target` line or box; a
   `missing-target` = read the bytes at the target, add a rule for all overlays, rerun the audit; any other stop
   (hang, crash) = CLAUDE.md "How to debug a stall", not counted against this fix.
+
+## Ru Nan play session and team meeting 15 (2026-11-29, evening): slow motion and skipping sound
+- First play session after the save-load fix (`work/play-runan.sh`, recording `work/runan-play3.rec`): after the
+  save loaded, the 3D story event before Ru Nan ran in slow motion with badly skipping sound. Ru Nan itself not
+  reached yet. (No sound at first was Windows: the mixer had kessen2.exe muted; `work/audio-check.ps1` reads the
+  default device and every app's mute.)
+- Numbers: guest VBlanks 45/s over the session; one thread at 93% of a core, the next 34%, the rest idle (16
+  logical cores, under half the PC busy). Build settings are the toolkit defaults (aggressive logs off).
+- Team meeting 15 (`work/codex/brief-slow.md`, `slow-codex.md`, `slow-groq.md`; OpenRouter out of quota): A/B the
+  fix before anything else, objective audio numbers, scene window only. `PS2X_PERF_LOG=1` already gives guest
+  VBlanks/s, host fps, audio rate and underruns every 5 s.
+- A/B (`work/ab-slow.sh`, replay of runan-play3.rec, 2 min each, from VBlank 2500):
+
+  | run | wake-preempt fix | guest VBlank/s | underruns / 75 s |
+  |---|---|---|---|
+  | 1 | on | 39.6 | 461 |
+  | 2 | off | save-load hang (no overlay loaded) | - |
+  | 3 | off | 39.8 | 464 |
+  | 4 | on | 39.8 | 459 |
+  | 5 | off | save-load hang | - |
+
+  The fix is cleared: same speed on and off. Both hangs were fix-off runs (more evidence the fix is needed).
+- The drop starts at about VBlank 2450 (~40 s from boot), at the menus after the title, before the save loads:
+  from 60 to ~35, recovering towards 48, and the sound output falls with it (48,000 to ~28,000 samples/s), so the
+  skipping is the guest running slow, not a separate sound bug.
+- Lead, not checked: a 2026-11-25 29-minute play log ran 60.0 VBlank/s throughout; a 2026-11-28 replay ran 46.
+  Either the menus were always this slow (no earlier per-5-s numbers), or something between those builds
+  regressed. Next: name the busy thread and measure where its time goes (game code, microVU, GS submission) in
+  this menu stretch, which the replay reaches in 45 s; and run the same replay on an older build if one is kept.
