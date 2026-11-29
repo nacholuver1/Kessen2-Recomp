@@ -299,3 +299,49 @@ Brief and answers: `work/codex/brief-newstream.md`, `newstream-codex.md`, `newst
   deadlock (thread 11 is in RUN state with its PC moving at every sample, and the IRQ handler runs ~10/s);
   EE/IOP ring-pointer desync (the EE reads the driver's own counters by RPC); prefixing sequence numbers into
   the guest's RPC packets (changes guest-visible data; log on the host side instead).
+
+## The mechanism and a fix (2026-11-29, afternoon)
+Evidence chain (local reading of the loader and the driver; game code stays local):
+- Loader state 4 waits while the stream status shows "open, not paused" (`status & 0x41 == 1`). Before it, the
+  loader sends the driver "resume" (no-wait RPC) and then "pause" (blocking RPC), and state 4 waits for the
+  pause to show. Hung run's last RPCs (in-memory ring, `work/rpc1.log`): resume, status, pause, then 37k status
+  polls.
+- Driver pause handler: if open and not paused, set REQUEST in the stream event flag, WaitEventFlag(ACK|SLEEPING,
+  OR), clear REQUEST|ACK, return. Its reader thread (lowest priority, polls, never blocks) sets ACK|PAUSED when it
+  sees REQUEST. Resume clears PAUSED only.
+- Flag-operation ring (`work/fopb*.log`): the reader sets ACK|PAUSED repeatedly while the handler waits, then once
+  more AFTER the handler cleared REQUEST|ACK (bits before 0x40100003: no REQUEST), from a read made before the clear.
+  That leaves a stale ACK; a later resume clears PAUSED and keeps it (a good run ended with flag 0x40120003). The next
+  pause's wait is then satisfied at once by the stale ACK, REQUEST is cleared before the reader sees it, the stream
+  never pauses, and the loader waits forever.
+- Why: our fork runs RPC servers inline; `waitOutsideThread` emulates a blocking wait by running other IOP threads
+  in 2048-cycle slices and re-checking between slices. On hardware the reader's SetEventFlag wakes the
+  higher-priority server thread, which preempts it at that call; here the reader runs on to the slice end and can
+  stop between its read and its set. Counters: pause waits satisfied 2-3 per run, failed 0, blocked 0; every wait
+  saw REQUEST|ACK|PAUSED already set (0x40130043).
+
+## Team meeting 13 (2026-11-29): the handshake evidence
+Brief and answers: `work/codex/brief-staleack.md`, `staleack-codex.md`, `staleack-groq.md` (OpenRouter: quota).
+- Both: the trace supports the stale-read race; both flagged the reader's 11 loop passes inside an inline handler
+  as unexplained. Answered since by the code: `waitOutsideThread` runs threads in slices.
+- Fix direction (both): real preemption at the wake-up. Groq: running servers on their own thread is not enough
+  unless the wake preempts the lower-priority setter at once. Codex: #338 is the right direction.
+- Validation (Codex, accepted): 40 clean runs is weak at 5-12%; ~60 zero-hang runs put the one-sided 95% bound
+  near 5%. The "ACK without REQUEST" bit pattern is not an invariant (it shows in good runs); count the event
+  instead: the reader setting ACK|PAUSED while REQUEST is clear (`stale_acks` on the describe line).
+- Rejected (Groq): other games "using this driver", an `SCE_SIF_EVF_PREEMPT` flag, latency numbers and file
+  paths it invented; 200-run batches (60 with the event counter is enough to decide).
+- My call: a narrow fix in our own `waitOutsideThread` first (what the hardware does at this point), #338 later
+  as the general change. Fork (uncommitted until validated): when an outside-thread wait becomes satisfiable by a
+  call the running thread just made, that thread stops right after the call and the waiting handler resumes at
+  once (`iop_emulator.cpp`; `PS2X_IOP_WAKE_PREEMPT=0` restores the old behaviour). Diagnostics in `iop_kernel.cpp`
+  and `iop_rpc.cpp` (describe line only). Toolkit tests on it: ps2x_tests 544/544, IOP emulator tests pass,
+  compatibility 18/18, import-version 7/7 (`ps2_iop_import_tests` does not compile on MSVC: `localtime_r`, existing).
+- Validation running: 5 control replays with the fix off, 60 with it on (`work/validate-wake.sh`).
+- Result: control (fix off) 5 good, stale acks in 4 of 5 runs; fix on: 59 of 59 valid runs good, 0 hangs,
+  0 stale acks in 60 (`work/validate-fix.txt`). One run (fix33) was off course: it ran slow from the start (IOP
+  clock ~3 s behind host by 70 s), the recorded confirm press came before the "Load complete" prompt, loader state
+  0: a replay timing drift, not the hang. Fork e6c1f8d. Earlier lead parked in `work/iop-irq-suspend.patch`
+  (interrupts delivered inside CpuSuspendIntr) stays a separate accuracy question.
+- Next (own session): the Ru Nan check the hang was blocking; #338 as the general RPC-server change later; a unit
+  test for the wake preemption in `ps2xIOP/tests`; `ps2_iop_import_tests` does not build on MSVC (`localtime_r`).
