@@ -554,3 +554,4 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   when a frame ends a full period or more late the limiter moves forward by whole periods only, keeping the
   phase, and lateness under a period is paid back. Our rule drops the whole lateness (17-31 ms). So the fix
   chains on the grid and, past the bound, skips whole periods instead of re-anchoring to "now".
+- Codex (`work/codex/vblank-codex.md`) agrees with Groq: diagnosis right, option A with K = 3, same rule for VBlankEnd; test the K boundary, overdue start and end together, and event order. Meeting 18 closed: build A.
