@@ -258,3 +258,25 @@ the runtime-header edit had no rule, small A/B batches were over-read.
 - Next: one batch with `PS2X_SPU2_IRQ_LOG=1` (low volume: IRQA/enable writes and raises) until a hang, to
   see whether the last re-arm wrote an IRQA the voice had already passed, or the IRQ was raised and not
   dispatched. Check PCSX2's IRQINFO read and IRQ re-trigger rules in its source before changing ours.
+
+## Team meeting 11 and the SPU2 IRQ log (2026-11-29, evening): correction
+Brief and answers: `work/codex/brief-spu2chain.md` (+ `-addD.md`), `spu2chain-codex.md`, `spu2chain-groq.md`
+(OpenRouter: daily quota, 429).
+- Codex ranked IRQINFO clear-on-read first, handler latency second; Groq ranked D (handler entering the
+  driver's CpuSuspendIntr section, leaving the stream IRQ disabled) first. Code check: our IOP delivers
+  every interrupt (SPU2 line 9 included) through `servicePendingDmaInterrupts` without looking at I_CTRL,
+  unlike RPC, which waits out critical sections. A fix with a stress mode is saved, unbuilt, in
+  `work/iop-irq-suspend.patch` (hardware-accurate, but nothing yet ties it to this hang).
+- The IRQ log (`work/irqlog-batch.txt`, hang `work/irq8.log`, good `work/irq7.log`) refutes D and corrects the
+  section above: the stream IRQ chain never stops. Core1 IRQ raises, IRQA re-arms (0x2808/0x2c08) and enable
+  toggles run at ~10/s to the end of the hung run (796 raises vs 725 in the good one). Line 9 IS the stream
+  IRQ. Lines 36/40 were silent because the IRQ-mode refill transfers by PIO (mode 8); only thread-side
+  refills use DMA, and those happen when a new stream starts.
+- So the real difference: in the good run a new stream starts at ~40 s (ring drops to 0x9000, thread-side DMA
+  refills, event flag 4 = 1) and the EE loader leaves state 4. In the hung run no new stream ever starts; the
+  old stream keeps playing (the music the player hears). The hung run's stream paused and resumed ~10 s
+  earlier (EE status 0x43, fill 0x23800 at 30 s). Lead: an ordering race between the EE loader's commands and
+  the driver (state 4 waits for a change that already happened, or a start command is dropped/overridden).
+- Next: read the EE loader's state-4 code (local Ghidra; game code, never sent out) to learn which command it
+  sends and which status field it waits on, then compare the command order in hung and good runs with a
+  low-volume log of the driver's RPC commands.
