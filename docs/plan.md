@@ -135,3 +135,17 @@ Brief and answers: `work/codex/brief-results.md`, `res-codex.md`, `res-openroute
 - Rejected: OpenRouter's "busy-once confirms the race" (8 runs say nothing yet); Groq's ranking of a
   callback implementation (the game registers none) and its loader-side hacks (patching the game's
   wait loop or sleeping in a host thread would hide the cause, not fix it).
+
+## Team meeting 6 (2026-11-29): probe effect and read latency
+Brief and answers: `work/codex/brief-latency2.md`, `lat2-codex.md`, `lat2-openrouter.md`, `lat2-groq.md`.
+- All three: the probe batches (0 in 10 twice) don't prove that guest time during the read is what
+  matters; a probe also flushes stdout, lets other host threads (GS, IOP, audio) run, and shifts when
+  catch-up happens. Controls: a pure guest-cycle advance in the read (no host wait), and a host delay
+  with catch-up off. Run order randomised, 20+ runs per variant for a ~30% base rate.
+- All three: the real fix, if latency is it, is a drive model in guest time (read accepted at once,
+  completion scheduled after a sector-based delay, Sync(1) busy until then, Sync(0) blocking through the
+  scheduler), not charging time inside the call.
+- Host-delay switch (370 us per sector): 2 hangs in 15 runs (13%, against ~30%: not decisive), so host time
+  inside the read does not close the race; the probe effect must be something else (or chance).
+- Confounder to control: the user played PCSX2 during some batches (host CPU load differs per batch;
+  the callback batch had 5 hangs in a row, the probe batches none).
