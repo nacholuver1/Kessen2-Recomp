@@ -877,3 +877,12 @@ so we have no code to merge. Ideas worth having, all written fresh:
 - `tools/hle_scan`: lists the Sony calls a disc makes and which ones the HLE serves (compare with
   our host-coverage audit).
 - Tzeentchnet (PRs #436/#437, the overlay prototype for #438) built a Windows port of Macross on it.
+
+**spimdisasm cross-check (2026-11-29).** splat (ethteck/splat, MIT) is a splitter for matching
+decompilations; we don't need it. Its disassembler spimdisasm 1.42.4 (MIT, in D:\Tools\spimdisasm)
+was run over the resident code and all 113 overlays as a second opinion on function starts
+(`work/scan/spim_starts.py`, output local). It found 1,800 starts in app.bin and 8 to 516 per
+overlay, every one already a row of ours (0 starts of its own, and none inside a row). Without
+symbols it only splits at `jal` targets, so it sees far fewer functions than Ghidra plus our rules.
+Result: no new boundary leads; the gaps that crashed us (pointer-only and cross-overlay targets)
+are invisible to it as well.
