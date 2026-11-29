@@ -1,0 +1,68 @@
+# Plan of attack (team meeting 2026-11-28)
+
+Reviewers: Codex, OpenRouter (nemotron-3-ultra), Groq (gpt-oss-120b). Gemini was out of daily quota.
+Brief and answers: `work/codex/brief-plan.md`, `plan-codex.md`, `plan-openrouter.md`, `plan-groq.md`.
+
+## Evidence since the brief
+The user played Ru Nan (briefing, battle, duel, Volley) with the toolkit's verbose logging off: no
+slowdowns, one mild audio hiccup at the end of Volley. So the tutorial's slowdowns and most of its
+hiccups were the logging. Performance drops from "investigate" to "measure once".
+
+## Where all three agree
+- The pow/fabs bug is a class: audit every bound HLE function first, by machine, not by reading.
+- Replay with a state fingerprint every 15 VBlanks is the most valuable test tool.
+- Slowdown with low CPU/GPU use means waiting, not computing: measure waits before changing code.
+- Memory-card write safety is a correctness item (save loss), not release polish.
+- Release packaging, Linux, widescreen and 60 fps come after coverage.
+
+## Rejected or changed
+- "HashCacheOverflow means our texture keying is broken" (OpenRouter), "cap the cache at 512 MB"
+  (Groq): no. It is PCSX2's own safety valve (purge once, then partial preload) and appears for PCSX2
+  players too. Watch only.
+- "Performance second" (Groq): overtaken by the Ru Nan evidence.
+- "Headless replay CI on a separate box": we have one PC that the user plays on; replays run when
+  the user is away.
+- "Force-load all 113 overlays 1000 times": the static `check_exits` pass already proves every exit
+  has an entry in all sets; the open items are two resident function starts and one latent exit.
+- Codex's caution kept: VBlank-keyed input does not make runs deterministic (GS, IOP and audio
+  threads). Prove replay stability first (replay twice, compare fingerprints) before trusting diffs.
+
+## Phases
+0. **Overlay coverage first** (team meeting 2, after the Ru Nan stop at 0x860530; Codex, OpenRouter,
+   Groq agree; `work/codex/brief-crash.md`, `crash-*.md`). Three of the last four stops were overlay
+   function-discovery gaps.
+   - Gap fill: a stretch right after a `jr ra` delay slot (and padding) starts a function even
+     without a prologue or a return of its own, when it decodes as code (leaf and branch-first
+     functions). Done first: prologue within the first four instructions (0x860530).
+   - Cross-overlay pointers: words in any overlay's or the resident data that point into a shared
+     slot become `ptr_` rows in every overlay that can occupy that slot, where the target is a
+     function boundary.
+   - Diagnostic net: a missing target shows an on-screen message and writes the dump (registers,
+     overlay in each slot, RAM). An interpreter fallback is deferred: much work, and it would hide
+     gaps that the static rules should close.
+1. **Then, no game runs needed**
+   - HLE audit. List every function the config binds to a host handler at an address where the game
+     has its own code (libc, libm, string, memory, Sony library copies). For pure functions, a
+     `--selftest` mode calls both the host handler and the recompiled game copy with the same inputs
+     (edge cases, random values) and compares registers and memory. Unbind or fix each mismatch;
+     record what must stay HLE (kernel, SIF, GS, pad, CD).
+   - Memory-card writes: temp file, flush, rename; keep a backup of the previous file.
+   - Ignore writes to vf0 in the VU0 macro path (cheap, ISA-correct).
+   - Split the two folded resident function starts (0x10CFCC, 0x603DE0) and the latent exit at
+     0x10CF70, in the same regeneration as any audit unbinds.
+2. **With the user's recordings (unattended, when the user is away)**
+   - Add a fingerprint (EE RAM, registers, VU, GS/IOP state hashes) every 15 VBlanks to `--record`,
+     and `--replay` that compares and reports the first divergent VBlank.
+   - Replay `work/tutorial.rec` twice; if the runs diverge, find the nondeterminism first.
+   - A coverage ledger in `docs/coverage.md`: screens, battles, overlays, save/load seen working.
+3. **Measure once**
+   - Windows Performance Recorder (CPU + wait analysis) over a replayed special attack, or phase
+     timers around EE, VU1, GS submit, SIF/DMA and audio queueing behind a switch. Act only on a
+     measured wait. Interrupt timing (taking pending interrupts at EI/syscall return) is the lead if
+     the audio hiccups come back.
+   - Input delay: frames from a replayed press to the screen change, against PCSX2 (low priority).
+4. **Release prep** (later): SOP §6 checklist (single exe, settings and CLI options, launcher
+   manifest, player log header, updater, VERSIONINFO, licences and notices, Linux route).
+
+## Open small items
+Pad port 1 mirrors port 0. Lip sync looks like the original's dub (no action).

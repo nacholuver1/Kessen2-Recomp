@@ -72,6 +72,14 @@ def find_cross_slot_targets(entries):
                 s = slot_of(target)
                 if s is not None and s != own:
                     _cross_targets[s].add(target)
+        # Pointers in the data part into the other slot: efbase's callback table at 0x82B4A4 holds
+        # efevt01's 0x860530, a function nothing in efevt01 refers to; called through it, the Ru
+        # Nan battle stopped on a missing target. make_set keeps only function boundaries.
+        for off in range(code - code % 4, len(data) - 3, 4):
+            w = struct.unpack_from('<I', data, off)[0]
+            s = slot_of(w)
+            if w % 4 == 0 and s is not None and s != own:
+                _cross_targets[s].add(w)
 
 
 def at_function_boundary(data, off):
@@ -405,6 +413,8 @@ def make_set(entry, force):
     if cross:
         fun_starts = sorted(int(r[1], 16) for r in keep)
         for target in cross:
+            if target in fun_starts:            # gap fill or a pointer rule found it already
+                continue
             i = bisect.bisect_right(fun_starts, target)
             end = fun_starts[i] if i < len(fun_starts) else code_end
             keep.append([f'xovl_{target:08x}', f'0x{target:08X}', f'0x{end:08X}', str(end - target)])

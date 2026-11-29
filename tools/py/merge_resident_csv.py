@@ -94,8 +94,22 @@ def split_gap(image, base, a, b, b_is_row_start=True):
                 terminated = True
                 break
         words = [word(x) for x in range(cur, end, 4)]
-        prologue = (words[0] >> 16) == 0x27BD and (words[0] & 0x8000) != 0      # addiu sp, sp, -N
-        flows_into_row = not terminated and b_is_row_start and end == b and prologue
+        # addiu sp, sp, -N within the first four instructions: compilers schedule a few address
+        # loads ahead of it (efevt01 0x860530: lui, addiu, then the stack frame; reached only
+        # through efbase's pointer table, it stopped the Ru Nan battle with a missing target).
+        prologue = any((w >> 16) == 0x27BD and (w & 0x8000) != 0 for w in words[:4])
+        # Or it starts right after the previous function ended (jr/j, delay slot, up to three
+        # zero words): leaf and branch-first functions have no prologue (team meeting 2026-11-28).
+        after_return = False
+        for pad in range(4):
+            t = cur - 8 - 4 * pad
+            if t < base or any(word(x) for x in range(cur - 4 * pad, cur, 4)):
+                break
+            w = word(t)
+            if (w >> 26) == 2 or ((w >> 26) == 0 and (w & 0x3F) == 0x08):
+                after_return = True
+                break
+        flows_into_row = not terminated and b_is_row_start and end == b and (prologue or after_return)
         if end - cur >= 8 and looks_like_code(words, need_terminator=not flows_into_row):
             rows.append([f'gap_{cur:08x}', f'0x{cur:08X}', f'0x{end:08X}', str(end - cur)])
         cur = end
