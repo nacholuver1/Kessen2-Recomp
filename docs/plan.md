@@ -720,3 +720,16 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   right. Worker: 20,897 sends, 231 M programs, no backpressure; the game thread waited
   67 s in 700 s, all at VIF1 register reads (12,506 of 44,450 found the worker busy). Not yet done: Codex review,
   the regression set. Kept as `out/play-vu1` (launcher `work/play-vu1-proto.bat`) for the user's play-test.
+
+## User play on the VIF1+VU1 worker prototype: Ru Nan passed (2026-11-30, afternoon)
+- `work/play-vu1-proto.bat` (`out/play-vu1`, PS2X_VU1_THREAD=1), session `work/sessions/vu1-20261130-1509` (game.log,
+  input.rec from card-before, shots every 60 s, RAM at exit). The user: "No slow downs or audio clutches", "Able to
+  complete the battle this time", made a second save. Log: 21 overlay loads incl. efevt01 (overlay 041, the old
+  black-screen stop) and the events after the battle, no missing-target, no IOP give-up, 1 audio underrun.
+  **The Ru Nan pass rule of meeting 14 is met.** Worker: 60,832 sends, 719 M programs, no backpressure.
+- New report, open: "during cutscenes there are a few dancing black dots on faces" - the user's first session in
+  fullscreen, so it may not be new. To split: replay this session's input.rec (from its card-before) to the first
+  cutscene with the frozen build and the prototype, same window size, and compare the faces; if both show them,
+  try the same at the windowed size (an upscaling artifact of PCSX2's hardware GS at a larger output?).
+- Launcher fix: PowerShell 5 with ErrorActionPreference=Stop treated the game's first stderr line as a script
+  error and killed the game; the game now runs through cmd with plain redirection (UTF-8 log).
