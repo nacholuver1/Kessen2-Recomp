@@ -669,3 +669,12 @@ Order as agreed in meeting 16 (A, B; C was not needed).
 - Where it stands: battle ~28.5 game fps against PCSX2's steady 30; the thread is idle 40%, so most frames fit.
   Remaining profile items: the GS ring copy in kzgs (the "GSOptions::operator=" lines are a folded copy routine),
   timer reads (~4%, partly the perf log). Next: the user's recorded playthrough (Ru Nan to its end first).
+- Team meeting 22 (`work/codex/brief-next-speed.md`; Codex `next-speed-codex.md`, Groq `next-speed-groq.md`).
+  Codex: C, E, D, B, A (measure the player build first). Groq: A, D, B, C, E (VU1 thread first). Decided: C, then D,
+  then A only if misses remain; Groq's "A first" rejected: the largest-risk change before measuring the player build
+  is against the measure-first rule, and the generated game code itself is only 1.65% of the thread.
+  - C: a cheap frame-time counter that does not need PS2X_PERF_LOG (game frames per 5 s and frames over 33 ms, from
+    the existing frame-release count), run on the player build (no perf log) over the battle replay. Pass: at least
+    4 of 5 battle stretches average >= 29.5 game fps. Pass = stop speed work, validate by the user's play.
+  - D if C fails: skip the arbiter's per-packet copy for PATH1 when its queue is empty and it drains at once; same test.
+  - A (VIF1+VU1 worker) only if D still fails.
