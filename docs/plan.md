@@ -694,3 +694,12 @@ Order as agreed in meeting 16 (A, B; C was not needed).
 - Quick estimate for A (from the perf-log replay's dip lines): busy time per frame in the dips is 23-40 ms (mostly
   31-34), of which DMA/VU1/GS hand-off 10-17 ms; without it 13-25 ms, so all 21 dip lines would fit 33.3 ms with a
   VIF1+VU1 worker (an upper bound: 5-s averages, sync waits not counted).
+- PCSX2 unlocked (F4) from the clash save state: 63-75 game fps (212-252% speed), its EE thread 97-100% and VU1
+  thread 78-91%: about 2.3x headroom with VU1 on its own core; our port ~1.3-1.5x on one thread.
+- Frozen tested build for the user's play: `out/play-tested` (exe 07:08, project 97f5e7b, fork bb0de91); launchers
+  `work/play-tested.bat` and `work/play-vu1-proto.bat` (`work/play-build.ps1`: per session in `work/sessions/<tag>/`
+  game.log with perf and slow-frame lines, input.rec, a shot a minute, the card as it was before).
+- VU1 worker prototype farmed to Codex (brief `work/codex-vu1/BRIEF.md`, scratch copy `work/codex-vu1`): it cannot
+  run commands or write on this Windows setup in any sandbox mode, and in stdin mode (210 KB of input) it twice
+  declined, saying parts of the included files were missing (probably the input is cut). Not built; `out/play-vu1`
+  does not exist yet.
