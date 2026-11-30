@@ -712,3 +712,11 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   (programs are ~4.5 us, 220,000/s), 214 s of 700 s spent waiting; per-program hand-off costs more than it saves.
   Lesson: for many tiny VU1 programs move the whole VIF1 stream to the worker (PCSX2 MTVU; meeting 20 design) so the
   game thread queues a DMA send once, never per program. Kept as `out/play-vu1` for comparison.
+- Second VU1 worker design (`PS2X_VU1_THREAD=1`): the whole VIF1 stream moves. The fork hands every VIF1 send (DMA
+  channel 1 data, VIF1 FIFO writes) to `ps2xSetVif1StreamHook` as one byte block; the app's worker runs
+  processVIF1Data on it in order and MSCAL runs the program there; the game thread waits only at the sync points.
+  Smoke test (`work/vu1s1.log`, 700 s, player build): **29.83 game fps, 5 of 5 battle stretches >= 29.5, 29 slow
+  frames** (single-thread 29.14 / 3 of 5 / 782), 60.00 VBlank/s, no crash, no missing target, a full clash drawn
+  right. Worker: 20,897 sends, 231 M programs, no backpressure; the game thread waited
+  67 s in 700 s, all at VIF1 register reads (12,506 of 44,450 found the worker busy). Not yet done: Codex review,
+  the regression set. Kept as `out/play-vu1` (launcher `work/play-vu1-proto.bat`) for the user's play-test.

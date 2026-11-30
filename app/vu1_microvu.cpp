@@ -37,6 +37,7 @@
 void ps2xSetExternalVu0Memory(uint8_t *code, uint8_t *data) noexcept;
 void ps2xSetVu0MicroprogramHandler(bool (*handler)(PS2Runtime &, R5900Context *, uint32_t)) noexcept;
 void ps2xSetVu1SyncHook(void (*hook)(int kind)) noexcept;
+void ps2xSetVif1StreamHook(bool (*hook)(PS2Memory &memory, std::vector<uint8_t> &&bytes)) noexcept;
 
 namespace kessen2
 {
@@ -61,7 +62,11 @@ namespace kessen2
             static_cast<PS2Memory *>(user)->submitGifPacket(GifPathId::Path1, packet, bytes);
         }
 
-    // ---- VU1 on a worker thread (PS2X_VU1_THREAD; 2026-11-30 prototype) -----------------------------------------
+    // ---- VIF1 + VU1 on a worker thread (PS2X_VU1_THREAD=1; 2026-11-30 prototype, second design) ------------------
+    // First design (one queued VU1 program at a time) measured slower: ~220,000 programs/s of ~4.5 us each, and every
+    // MSCAL waited for the previous program. Now, as PCSX2's MTVU, the whole VIF1 stream moves: the fork hands every
+    // VIF1 send (DMA channel 1, VIF1 FIFO) to streamHook as one byte block; the worker runs processVIF1Data on it,
+    // in order, and MSCAL runs the program right there. The game thread waits only at the sync points below.
     // Why: in big battles the game thread spends 10-17 ms of a 33 ms frame in DMA sends, most of it VU1 programs and
     // their XGKICK hand-off; PCSX2 runs VU1 on its own core (MTVU) and holds 30 fps there. Here every VU1 program runs
     // on one worker thread: MSCAL/MSCNT wait for the previous program (as VIF1 stalls on hardware), queue the new one
@@ -76,10 +81,10 @@ namespace kessen2
         return (v && *v) ? std::atoi(v) : 0;
     }();
 
-    struct Vu1Job
+    struct StreamJob
     {
-        uint32_t start = 0, top = 0, itop = 0, fbrst = 0;
-        uint64_t generation = 0;
+        std::vector<uint8_t> bytes;
+        uint32_t fbrst = 0;
     };
 
     std::thread g_worker;
@@ -87,8 +92,9 @@ namespace kessen2
     std::mutex g_workerMutex;
     std::condition_variable g_workerCv;
     std::deque<std::function<void()>> g_workerCalls;
-    Vu1Job g_job;
-    bool g_jobPending = false;
+    std::deque<StreamJob> g_streamJobs;
+    uint32_t g_streamFbrst = 0; // the worker's: FBRST of the send being processed
+    std::atomic<uint64_t> g_streamSends{0}, g_streamBytes{0}, g_streamBackpressure{0};
     bool g_workerBusy = false;
     bool g_workerStop = false;
     std::atomic<bool> g_workerIdle{true};
@@ -110,7 +116,7 @@ namespace kessen2
         for (;;)
         {
             g_workerCv.wait(lock, []
-                            { return !g_workerCalls.empty() || g_jobPending || g_workerStop; });
+                            { return !g_workerCalls.empty() || !g_streamJobs.empty() || g_workerStop; });
             if (!g_workerCalls.empty())
             {
                 std::function<void()> call = std::move(g_workerCalls.front());
@@ -123,16 +129,17 @@ namespace kessen2
                 g_workerCv.notify_all();
                 continue;
             }
-            if (g_jobPending)
+            if (!g_streamJobs.empty())
             {
-                const Vu1Job job = g_job;
-                g_jobPending = false;
+                StreamJob job = std::move(g_streamJobs.front());
+                g_streamJobs.pop_front();
                 g_workerBusy = true;
                 lock.unlock();
-                runProgramCore(job.start, job.top, job.itop, job.fbrst, job.generation);
+                g_streamFbrst = job.fbrst;
+                g_runtime->memory().processVIF1Data(job.bytes.data(), static_cast<uint32_t>(job.bytes.size()));
                 lock.lock();
                 g_workerBusy = false;
-                if (g_workerCalls.empty() && !g_jobPending)
+                if (g_workerCalls.empty() && g_streamJobs.empty())
                     g_workerIdle.store(true, std::memory_order_release);
                 g_workerCv.notify_all();
                 continue;
@@ -150,7 +157,7 @@ namespace kessen2
         g_workerCalls.push_back(std::move(call));
         g_workerCv.notify_all();
         g_workerCv.wait(lock, []
-                        { return g_workerCalls.empty() && !g_jobPending && !g_workerBusy; });
+                        { return g_workerCalls.empty() && g_streamJobs.empty() && !g_workerBusy; });
         g_workerIdle.store(true, std::memory_order_release);
     }
 
@@ -175,7 +182,7 @@ namespace kessen2
             const auto t0 = std::chrono::steady_clock::now();
             std::unique_lock<std::mutex> lock(g_workerMutex);
             g_workerCv.wait(lock, []
-                            { return g_workerCalls.empty() && !g_jobPending && !g_workerBusy; });
+                            { return g_workerCalls.empty() && g_streamJobs.empty() && !g_workerBusy; });
             g_workerIdle.store(true, std::memory_order_release);
             lock.unlock();
             g_syncWaited[kind].fetch_add(1, std::memory_order_relaxed);
@@ -187,24 +194,29 @@ namespace kessen2
         applyVpuStat();
     }
 
-    // MSCAL/MSCALF/MSCNT in thread mode: wait for the previous program, queue this one, return.
-    void queueProgram(uint32_t startPcOrContinue, uint32_t top, uint32_t itop)
+    // The fork's VIF1 stream hook (game thread): queue the send for the worker and return at once. A bounded queue:
+    // when the worker is far behind, the game thread waits (counted as backpressure).
+    bool streamHook(PS2Memory &, std::vector<uint8_t> &&bytes)
     {
-        vu1Sync(0);
         R5900Context *context = g_runtime->eeScheduler().currentContext();
-        Vu1Job job;
-        job.start = startPcOrContinue;
-        job.top = top;
-        job.itop = itop;
+        StreamJob job;
         job.fbrst = context ? context->vu0_fbrst : 0u;
-        job.generation = g_runtime->memory().getVU1CodeGeneration();
+        g_streamSends.fetch_add(1, std::memory_order_relaxed);
+        g_streamBytes.fetch_add(bytes.size(), std::memory_order_relaxed);
+        job.bytes = std::move(bytes);
         {
-            std::lock_guard<std::mutex> lock(g_workerMutex);
-            g_job = job;
-            g_jobPending = true;
+            std::unique_lock<std::mutex> lock(g_workerMutex);
+            if (g_streamJobs.size() >= 256u)
+            {
+                g_streamBackpressure.fetch_add(1, std::memory_order_relaxed);
+                g_workerCv.wait(lock, []
+                                { return g_streamJobs.size() < 64u; });
+            }
+            g_streamJobs.push_back(std::move(job));
             g_workerIdle.store(false, std::memory_order_release);
         }
         g_workerCv.notify_all();
+        return true;
     }
 
     void startWorker()
@@ -263,7 +275,15 @@ namespace kessen2
         {
             if (g_worker.joinable())
             {
-                queueProgram(startPcOrContinue, top, itop);
+                // Thread mode: MSCAL/MSCNT come from processVIF1Data on the worker; the program runs here, in order.
+                if (std::this_thread::get_id() == g_workerId)
+                {
+                    runProgramCore(startPcOrContinue, top, itop, g_streamFbrst, g_runtime->memory().getVU1CodeGeneration());
+                    return;
+                }
+                static std::atomic<int> warned{0};
+                if (warned.fetch_add(1) < 5)
+                    std::cerr << "[vu1] MSCAL on the game thread in thread mode (not routed through the worker)" << std::endl;
                 return;
             }
             PS2Runtime &runtime = *g_runtime;
@@ -489,6 +509,7 @@ namespace kessen2
         if (g_worker.joinable())
         {
             ps2xSetVu1SyncHook(&vu1Sync);
+            ps2xSetVif1StreamHook(&streamHook);
             std::cout << "[vu1] worker thread: mode " << g_vu1ThreadMode
                       << (g_vu1ThreadMode == 2 ? " (safe: waits before every UNPACK)" : "") << std::endl;
         }
@@ -500,6 +521,7 @@ namespace kessen2
     {
         if (!g_worker.joinable())
             return;
+        ps2xSetVif1StreamHook(nullptr);
         vu1Sync(0);
         ps2xSetVu1SyncHook(nullptr);
         {
@@ -508,7 +530,9 @@ namespace kessen2
         }
         g_workerCv.notify_all();
         g_worker.join();
-        static const char *kKinds[9] = {"mscal", "mpg", "flush", "direct", "reg_read", "reg_write", "vu1_mem", "path3",
+        std::cerr << "[vu1] worker stream: sends " << g_streamSends.load() << ", MB " << g_streamBytes.load() / 1000000ull
+                  << ", backpressure waits " << g_streamBackpressure.load() << std::endl;
+        static const char *kKinds[9] = {"shutdown", "mpg", "flush", "direct", "reg_read", "reg_write", "vu1_mem", "path3",
                                         "unpack"};
         std::cerr << "[vu1] worker stats: mode " << g_vu1ThreadMode << ", programs " << g_workerPrograms.load()
                   << ", wait time " << g_syncWaitNs.load() / 1000000ull << " ms; waits (blocked/calls):";
