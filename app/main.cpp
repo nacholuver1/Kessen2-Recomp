@@ -398,6 +398,7 @@ int main(int argc, char *argv[])
                 std::cout << "[kessen2] RAM dump to " << dumpPath << (written && closed ? " written" : " FAILED") << std::endl;
             }
         }
+        kessen2::shutdownVu1();
         kessen2::shutdownGs();
         const kessen2::Stats st = kessen2::stats();
         const uint64_t vsyncs = runtime.eeScheduler().currentVSyncTick();

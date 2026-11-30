@@ -703,3 +703,12 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   run commands or write on this Windows setup in any sandbox mode, and in stdin mode (210 KB of input) it twice
   declined, saying parts of the included files were missing (probably the input is cut). Not built; `out/play-vu1`
   does not exist yet.
+- VU1 worker prototype, written here after the Codex farm-out failed (`PS2X_VU1_THREAD=1`, 2 = also wait before every
+  UNPACK; off by default; fork hooks `ps2xVu1Sync`, app `vu1_microvu.cpp` worker). First build crashed at the first
+  VU0 compile: kzvuInit had run on the worker after kzvuBindVu1Thread, which points that thread's VU0 registers at a
+  private copy, so the real VU0 state was never initialised (lldb: GameThread in mVUcompile via mVUexecute<0>);
+  init and config now stay on the main thread. Smoke test (`work/vu1t2.log`, 700 s replay, player build): no crash,
+  picture correct, but 22.0 game fps against 29.1: 139.6 M of 156 M MSCALs found the previous program still running
+  (programs are ~4.5 us, 220,000/s), 214 s of 700 s spent waiting; per-program hand-off costs more than it saves.
+  Lesson: for many tiny VU1 programs move the whole VIF1 stream to the worker (PCSX2 MTVU; meeting 20 design) so the
+  game thread queues a DMA send once, never per program. Kept as `out/play-vu1` for comparison.

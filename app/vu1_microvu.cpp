@@ -22,7 +22,12 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -31,6 +36,7 @@
 // Fork hooks (ps2_memory.cpp, ps2_runtime.cpp), declared where they are used.
 void ps2xSetExternalVu0Memory(uint8_t *code, uint8_t *data) noexcept;
 void ps2xSetVu0MicroprogramHandler(bool (*handler)(PS2Runtime &, R5900Context *, uint32_t)) noexcept;
+void ps2xSetVu1SyncHook(void (*hook)(int kind)) noexcept;
 
 namespace kessen2
 {
@@ -55,21 +61,170 @@ namespace kessen2
             static_cast<PS2Memory *>(user)->submitGifPacket(GifPathId::Path1, packet, bytes);
         }
 
-        void runProgram(uint32_t startPcOrContinue, uint32_t top, uint32_t itop)
-        {
-            PS2Runtime &runtime = *g_runtime;
-            PS2Memory &memory = runtime.memory();
+    // ---- VU1 on a worker thread (PS2X_VU1_THREAD; 2026-11-30 prototype) -----------------------------------------
+    // Why: in big battles the game thread spends 10-17 ms of a 33 ms frame in DMA sends, most of it VU1 programs and
+    // their XGKICK hand-off; PCSX2 runs VU1 on its own core (MTVU) and holds 30 fps there. Here every VU1 program runs
+    // on one worker thread: MSCAL/MSCNT wait for the previous program (as VIF1 stalls on hardware), queue the new one
+    // and return, so the game thread goes on with the next VIF1 commands and game code while VU1 runs. The fork calls
+    // vu1Sync (ps2xVu1Sync) before anything that could see a running program: MPG, FLUSH*, DIRECT, VIF1 register
+    // access, EE access to VU1 memory, PATH3 sends; mode 2 also before every UNPACK (safe mode for diagnosis).
+    // kzvu rule: all VU1 calls (init, config, execute, MicroWritten, XGKICK) on the worker, which binds itself first.
+    // Mode 0 (default): none of this runs.
+    const int g_vu1ThreadMode = []
+    {
+        const char *v = std::getenv("PS2X_VU1_THREAD");
+        return (v && *v) ? std::atoi(v) : 0;
+    }();
 
+    struct Vu1Job
+    {
+        uint32_t start = 0, top = 0, itop = 0, fbrst = 0;
+        uint64_t generation = 0;
+    };
+
+    std::thread g_worker;
+    std::thread::id g_workerId;
+    std::mutex g_workerMutex;
+    std::condition_variable g_workerCv;
+    std::deque<std::function<void()>> g_workerCalls;
+    Vu1Job g_job;
+    bool g_jobPending = false;
+    bool g_workerBusy = false;
+    bool g_workerStop = false;
+    std::atomic<bool> g_workerIdle{true};
+    std::atomic<bool> g_vpuStatDirty{false};
+    std::atomic<uint32_t> g_vpuStatResult{0};
+    // Wait counters by kind: 0 MSCAL/MSCNT, 1 MPG, 2 FLUSH, 3 DIRECT/PATH2, 4 VIF1 reg read, 5 VIF1 reg write,
+    // 6 VU1 memory, 7 PATH3, 8 UNPACK (mode 2). waited = had to block; ns = time blocked.
+    std::atomic<uint64_t> g_syncCalls[9] = {};
+    std::atomic<uint64_t> g_syncWaited[9] = {};
+    std::atomic<uint64_t> g_syncWaitNs{0};
+    std::atomic<uint64_t> g_workerPrograms{0};
+
+    void runProgramCore(uint32_t startPcOrContinue, uint32_t top, uint32_t itop, uint32_t fbrst, uint64_t generation);
+
+    void workerMain()
+    {
+        kzvuBindVu1Thread();
+        std::unique_lock<std::mutex> lock(g_workerMutex);
+        for (;;)
+        {
+            g_workerCv.wait(lock, []
+                            { return !g_workerCalls.empty() || g_jobPending || g_workerStop; });
+            if (!g_workerCalls.empty())
+            {
+                std::function<void()> call = std::move(g_workerCalls.front());
+                g_workerCalls.pop_front();
+                g_workerBusy = true;
+                lock.unlock();
+                call();
+                lock.lock();
+                g_workerBusy = false;
+                g_workerCv.notify_all();
+                continue;
+            }
+            if (g_jobPending)
+            {
+                const Vu1Job job = g_job;
+                g_jobPending = false;
+                g_workerBusy = true;
+                lock.unlock();
+                runProgramCore(job.start, job.top, job.itop, job.fbrst, job.generation);
+                lock.lock();
+                g_workerBusy = false;
+                if (g_workerCalls.empty() && !g_jobPending)
+                    g_workerIdle.store(true, std::memory_order_release);
+                g_workerCv.notify_all();
+                continue;
+            }
+            if (g_workerStop)
+                break;
+        }
+    }
+
+    // Runs `call` on the worker and waits for it (init and config: kzvu's VU1 functions belong to the worker).
+    void runOnWorker(std::function<void()> call)
+    {
+        std::unique_lock<std::mutex> lock(g_workerMutex);
+        g_workerIdle.store(false, std::memory_order_release);
+        g_workerCalls.push_back(std::move(call));
+        g_workerCv.notify_all();
+        g_workerCv.wait(lock, []
+                        { return g_workerCalls.empty() && !g_jobPending && !g_workerBusy; });
+        g_workerIdle.store(true, std::memory_order_release);
+    }
+
+    void applyVpuStat()
+    {
+        if (!g_vpuStatDirty.exchange(false, std::memory_order_acq_rel) || g_runtime == nullptr)
+            return;
+        if (R5900Context *context = g_runtime->eeScheduler().currentContext())
+            context->vu0_vpu_stat = (context->vu0_vpu_stat & ~0x0600u) | (g_vpuStatResult.load() & 0x0600u);
+    }
+
+    // The fork's ps2xVu1Sync hook (game thread): wait until the worker is idle, then apply its results.
+    void vu1Sync(int kind)
+    {
+        if (kind < 0 || kind > 8 || (kind == 8 && g_vu1ThreadMode != 2))
+            return;
+        if (std::this_thread::get_id() == g_workerId)
+            return; // a GIF packet the worker itself submitted
+        g_syncCalls[kind].fetch_add(1, std::memory_order_relaxed);
+        if (!g_workerIdle.load(std::memory_order_acquire))
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            std::unique_lock<std::mutex> lock(g_workerMutex);
+            g_workerCv.wait(lock, []
+                            { return g_workerCalls.empty() && !g_jobPending && !g_workerBusy; });
+            g_workerIdle.store(true, std::memory_order_release);
+            lock.unlock();
+            g_syncWaited[kind].fetch_add(1, std::memory_order_relaxed);
+            g_syncWaitNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                             std::chrono::steady_clock::now() - t0)
+                                                             .count()),
+                                   std::memory_order_relaxed);
+        }
+        applyVpuStat();
+    }
+
+    // MSCAL/MSCALF/MSCNT in thread mode: wait for the previous program, queue this one, return.
+    void queueProgram(uint32_t startPcOrContinue, uint32_t top, uint32_t itop)
+    {
+        vu1Sync(0);
+        R5900Context *context = g_runtime->eeScheduler().currentContext();
+        Vu1Job job;
+        job.start = startPcOrContinue;
+        job.top = top;
+        job.itop = itop;
+        job.fbrst = context ? context->vu0_fbrst : 0u;
+        job.generation = g_runtime->memory().getVU1CodeGeneration();
+        {
+            std::lock_guard<std::mutex> lock(g_workerMutex);
+            g_job = job;
+            g_jobPending = true;
+            g_workerIdle.store(false, std::memory_order_release);
+        }
+        g_workerCv.notify_all();
+    }
+
+    void startWorker()
+    {
+        if (g_worker.joinable())
+            return;
+        g_worker = std::thread([]
+                               { workerMain(); });
+        g_workerId = g_worker.get_id();
+    }
+
+        // One VU1 program (on the game thread, or on the worker in thread mode).
+        void runProgramCore(uint32_t startPcOrContinue, uint32_t top, uint32_t itop, uint32_t fbrst, uint64_t generation)
+        {
             // MPG wrote micro memory since the last program: let the JIT re-validate its cache.
-            const uint64_t generation = memory.getVU1CodeGeneration();
             if (generation != g_lastCodeGeneration)
             {
                 kzvuMicroWritten(0u, PS2_VU1_CODE_SIZE);
                 g_lastCodeGeneration = generation;
             }
-
-            R5900Context *context = runtime.eeScheduler().currentContext();
-            const uint32_t fbrst = context ? context->vu0_fbrst : 0u;
             kzvuSetFBRST(fbrst);
             kzvuSetTop(top, itop);
 
@@ -96,7 +251,25 @@ namespace kessen2
                 }
             }
             g_programs.fetch_add(1, std::memory_order_relaxed);
+            if (g_worker.joinable())
+            {
+                g_workerPrograms.fetch_add(1, std::memory_order_relaxed);
+                g_vpuStatResult.store(kzvuVpuStat(), std::memory_order_relaxed);
+                g_vpuStatDirty.store(true, std::memory_order_release);
+            }
+        }
 
+        void runProgram(uint32_t startPcOrContinue, uint32_t top, uint32_t itop)
+        {
+            if (g_worker.joinable())
+            {
+                queueProgram(startPcOrContinue, top, itop);
+                return;
+            }
+            PS2Runtime &runtime = *g_runtime;
+            R5900Context *context = runtime.eeScheduler().currentContext();
+            runProgramCore(startPcOrContinue, top, itop, context ? context->vu0_fbrst : 0u,
+                           runtime.memory().getVU1CodeGeneration());
             if (context)
             {
                 context->vu0_vpu_stat = (context->vu0_vpu_stat & ~0x0600u) | (kzvuVpuStat() & 0x0600u);
@@ -248,7 +421,14 @@ namespace kessen2
         config.vu0UseJit = true;
         config.vu0ClampMode = -1; // as VU1: PCSX2's default for this game
         std::string error;
-        if (!kzvuInit(config, &error))
+        // kzvuInit and kzvuSetConfig stay on this (unbound) thread even in thread mode: kzvuBindVu1Thread switches the
+        // binding thread's VU0 register pointer to a private copy, so an init on the worker set up that copy instead of
+        // the real VU0 state and the game thread's first VU0 compile crashed (2026-11-30). The worker starts after init
+        // and only runs programs.
+        const bool initOk = kzvuInit(config, &error);
+        if (initOk && g_vu1ThreadMode != 0 && engine == Vu1Engine::MicroVU)
+            startWorker();
+        if (!initOk)
         {
             std::cerr << "[vu1] microVU could not start (" << error << "): using the toolkit's interpreter" << std::endl;
             g_engine = Vu1Engine::ToolkitInterp;
@@ -289,7 +469,7 @@ namespace kessen2
         config.xgkickUser = &memory;
         config.vu0UseJit = true;
         config.vu0ClampMode = -1;
-        kzvuSetConfig(config);
+        kzvuSetConfig(config); // on this thread, before any program runs (see prepareVu1)
         if (g_vu0Jit && g_engine == Vu1Engine::MicroVU)
         {
             if (memory.getVU0Code() == kzvu0CodeMem() && memory.getVU0Data() == kzvu0DataMem())
@@ -306,8 +486,35 @@ namespace kessen2
                                    { runProgram(startPC, top, itop); });
         memory.setVu1MscntCallback([](uint32_t top, uint32_t itop)
                                    { runProgram(0xFFFFFFFFu, top, itop); });
+        if (g_worker.joinable())
+        {
+            ps2xSetVu1SyncHook(&vu1Sync);
+            std::cout << "[vu1] worker thread: mode " << g_vu1ThreadMode
+                      << (g_vu1ThreadMode == 2 ? " (safe: waits before every UNPACK)" : "") << std::endl;
+        }
         std::cout << "[vu1] engine: " << (g_engine == Vu1Engine::MicroVU ? "PCSX2 microVU" : "PCSX2 VU interpreter")
                   << " (kzvu)" << std::endl;
+    }
+
+    void shutdownVu1()
+    {
+        if (!g_worker.joinable())
+            return;
+        vu1Sync(0);
+        ps2xSetVu1SyncHook(nullptr);
+        {
+            std::lock_guard<std::mutex> lock(g_workerMutex);
+            g_workerStop = true;
+        }
+        g_workerCv.notify_all();
+        g_worker.join();
+        static const char *kKinds[9] = {"mscal", "mpg", "flush", "direct", "reg_read", "reg_write", "vu1_mem", "path3",
+                                        "unpack"};
+        std::cerr << "[vu1] worker stats: mode " << g_vu1ThreadMode << ", programs " << g_workerPrograms.load()
+                  << ", wait time " << g_syncWaitNs.load() / 1000000ull << " ms; waits (blocked/calls):";
+        for (int k = 0; k < 9; ++k)
+            std::cerr << " " << kKinds[k] << "=" << g_syncWaited[k].load() << "/" << g_syncCalls[k].load();
+        std::cerr << std::endl;
     }
 
     void vu1PerfCounters(uint64_t &programs, uint64_t &hostNs)

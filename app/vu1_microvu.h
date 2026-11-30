@@ -26,6 +26,10 @@ namespace kessen2
     // or when prepareVu1 failed.
     void installVu1(PS2Runtime &runtime);
 
+    // PS2X_VU1_THREAD: drains and joins the VU1 worker and prints its wait statistics (no-op otherwise). Call after
+    // runtime.run() returns, before shutdownGs().
+    void shutdownVu1();
+
     // One line for the exit statistics.
     std::string vu1Stats();
 
