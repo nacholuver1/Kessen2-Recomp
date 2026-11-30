@@ -629,3 +629,31 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   3. Then VIF1+VU1 on a worker thread if still needed (design and sync counts from meetings 20 and this night).
   4. The user's Ru Nan play to the battle's end (`sh work/play-runan.sh runan-play5`).
   Target: 30 game fps in big battles, like PCSX2; claimed only when a replay sustains it.
+
+## Profiler and three speed fixes: battle 19.4 -> 27.5 game fps (2026-11-30, early morning)
+- Sampler (`app/ee_sampler.cpp`, `PS2X_EE_SAMPLE=<report>`, `_FROM=<VBlank>` default 9000, `_SECONDS` default 120,
+  `_US` default 1000): suspends "GameThread" every ~1 ms, walks its stack with the x64 unwind data, resumes; names
+  addresses through DbgHelp and the PDB (public symbols cover the generated code too). Cost ~24 us a sample (~2.4%).
+  Reports `work/prof1.txt` (before) and `work/prof2.txt` (after fix 1).
+- First profile, Ru Nan battle stretch (61,134 samples): waiting for the next VBlank 22-24% (frames just missing the
+  33 ms of a 30 fps frame and waiting a third VBlank), DMA sends 24% (VIF1 UNPACK 13.9% self, vector copies of chain
+  data 5.5%, XGKICK/GS hand-off 7%), VU0 micro programs (VCALLMS) through the toolkit's cycle-by-cycle VU interpreter
+  22.8%, of which `resetScheduler` 7.7%.
+- Fixes (fork), each measured on the same 700 s replay of runan-play4.rec (battle stretch from VBlank 9,000, 110
+  lines, all at 60.00 VBlank/s and 0 underruns):
+
+  | build | change | game fps | idle | DMA share |
+  |---|---|---|---|---|
+  | backlog fix (bla1/bla4) | - | 19.33 / 19.47 | 22-28% | 29-30% |
+  | 59a9634 | `resetScheduler` no longer zeroes the 64 KB XGKICK buffer (twice per VU0 call) | 20.86 | 29.0% | 29.9% |
+  | 0f76bc6 | VIF1 UNPACK fast path (no mask, mode 0, CL == WL, 32/16/8-bit; same bytes as the general loop) | 21.91 | 33.8% | 22.6% |
+  | 2a05377 + app 9f591db | VU0 micro mode through PCSX2's microVU0 (`kzvu0Call`; `PS2X_VU0_JIT=0` = interpreter) | 27.46 | 36.2% | 28.7% |
+
+- VU0 check (`PS2X_VU0_VERIFY=50000`: both engines on the first 50,000 calls, compared): 253 differ, almost all
+  only in sticky status bits (US/SS, which microVU's flag hack skips, as in PCSX2) and a few in float lanes (the
+  rounding differences Killzone's kzvu tests also show); VI, Q, clip and VU0 memory the same. PCSX2 runs the game with
+  the same microVU settings. Pictures of a large clash correct (`work/shots/vu0jit1`).
+- Toolkit tests 545 of 545 after each change. Codex review of the three changes (whole files): round 1 found verify
+  mode not comparing R and I (fixed; P is not EE-visible); round 2 "NO ISSUES".
+- Remaining gap to PCSX2's steady 30: the thread is idle 36%, so most frames now fit; the next items in the profile
+  are VIF1/XGKICK hand-off and chain-data copies (DMA share ~29%). Next: re-profile on this build.
