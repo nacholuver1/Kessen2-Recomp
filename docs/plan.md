@@ -607,3 +607,25 @@ Order as agreed in meeting 16 (A, B; C was not needed).
 - VU1-thread feasibility (`[perf:sync]`, soak battle stretch): EE accesses to VU1 memory 0/s, D_STAT 0/s, GS
   privileged registers 0/s, VIF1 registers 36/s (max 60), DMA channel 1 registers 71/s: a few per game frame. A worker
   would need few waits; where in the frame they fall decides the overlap.
+
+## PCSX2 reference in the Ru Nan battle, and team meeting 21 (2026-11-29, night)
+- PCSX2 run, unattended (`work/pcsx2-key.ps1` presses PCSX2's keyboard bindings and screenshots its window): the
+  user's save (Liu Bei, after Xu) -> story -> Ru Nan tutorial -> a large clash. PCSX2 holds 29.97 game fps the whole
+  way, in the clash too: its EE thread 6.6-9.4 ms a frame (40-56% of a core), its VU1 thread (MTVU) 3.7-7.5 ms, GS
+  2-4 ms (`work/pcsx2ref/s19.png`, `osd-stack.png`). Our port at the same point: 12-20 game fps, one thread ~86% busy,
+  50-80 ms a frame. So the game runs at 30 there on a PS2, and our port is 3-5x slower per frame than PCSX2's EE JIT,
+  mostly in "rest" (68%), not in DMA/VU1 (29%). The user's card was unchanged; PCSX2 save state in the clash:
+  `D:\Tools\pcsx2-v2.8.2\sstates\SLUS-20275 (53A803AF).01.p2s` (F1 slot 1) for later reference pictures.
+- Team meeting 21 (`work/codex/brief-night-review.md`; Codex `night-codex.md`, Groq `night-groq.md`): both say profile
+  "rest" first; VU1 on a worker thread alone cannot reach 30 (it removes at most ~29%), decide on it after the profile.
+- Path forward (agreed order and goals):
+  1. In-process sampler of the EE host thread (app .cpp only, behind a switch): a thread suspends it every 1 ms, reads
+     RIP (and the guest PC from the EE context), resumes; runtime/app symbols through DbgHelp and the PDB, generated
+     game functions through the registration table's ranges; a shallow native stack. Measure its own overhead (on/off).
+     Run it on the battle replay. Goal: a ranked list where the top 3 items explain >= 60% of "rest".
+  2. Fix the top one or two (suspects: COP2/VU0 macro-mode helpers for soldier animation, the special-address check
+     in every load/store, dispatch/checkpoint cost, HLE calls, a polling loop). Goal: median battle frame time down
+     >= 20% on the same replay, no regression in the overnight checks (save-load, menus/movies, soak).
+  3. Then VIF1+VU1 on a worker thread if still needed (design and sync counts from meetings 20 and this night).
+  4. The user's Ru Nan play to the battle's end (`sh work/play-runan.sh runan-play5`).
+  Target: 30 game fps in big battles, like PCSX2; claimed only when a replay sustains it.
