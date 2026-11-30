@@ -193,20 +193,22 @@ static void dumpThreads(PS2Runtime &runtime)
 {
     const EeKernelSnapshot s = runtime.eeScheduler().snapshot();
     // Rates since the previous dump: host frames are VBlanks, game frames are main-loop passes.
-    static uint64_t lastVsync = 0, lastFrames = 0;
+    static uint64_t lastVsync = 0, lastFrames = 0, lastSlow = 0;
     static auto lastTime = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
     const double dt = std::chrono::duration<double>(now - lastTime).count();
     const uint64_t vsync = runtime.eeScheduler().currentVSyncTick();
     const uint64_t frames = kessen2::stats().framesReleased;
+    const uint64_t slow = kessen2::stats().slowFrames;
     std::ostringstream o;
     if (dt > 0.5)
     {
         o << "[kessen2] rate vblank/s=" << (vsync - lastVsync) / dt << " game_fps=" << (frames - lastFrames) / dt
-          << " game_time=" << vsync / 59.94 << "\n";
+          << " slow_frames=" << (slow - lastSlow) << " vsync=" << vsync << " game_time=" << vsync / 59.94 << "\n";
     }
     lastVsync = vsync;
     lastFrames = frames;
+    lastSlow = slow;
     lastTime = now;
     o << "[kessen2] threads running=" << s.runningThreadId;
     for (const EeThreadSnapshot &t : s.threads)

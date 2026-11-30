@@ -678,3 +678,9 @@ Order as agreed in meeting 16 (A, B; C was not needed).
     4 of 5 battle stretches average >= 29.5 game fps. Pass = stop speed work, validate by the user's play.
   - D if C fails: skip the arbiter's per-packet copy for PATH1 when its queue is empty and it drains at once; same test.
   - A (VIF1+VU1 worker) only if D still fails.
+- Step C result (player build, `NO_PERF_LOG=1`, `work/player1.log`, 700 s replay; new `slow_frames=` in the 10-s
+  `[kessen2] rate` line = frames that took 3+ VBlanks): battle 28.25 game fps at 60.00 VBlank/s (perf log costs
+  almost nothing: 28.43 with it). Five stretches 29.3 / 29.3 / 25.3 / 28.8 / 28.7: none >= 29.5, so C fails.
+  Shape: most 10-s lines 29.5-30 with 0-3 slow frames; a few heavy clashes drop to 20-25 (up to 200 slow frames in
+  10 s). D alone (2-3%) cannot fix those; next: D, then a sampler run started at a dip (around VBlank 33,000), then a
+  team meeting on A (VIF1+VU1 worker) with that evidence.

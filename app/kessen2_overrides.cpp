@@ -28,6 +28,10 @@ namespace
     std::atomic<uint64_t> g_polls{0};
     std::atomic<uint64_t> g_waits{0};
     std::atomic<uint64_t> g_framesReleased{0};
+    // Frame pacing without PS2X_PERF_LOG (2026-11-30): the VBlank of the last frame release, and the frames whose
+    // interval was 3 VBlanks or more (the game paces at 30 fps = 2 VBlanks a frame).
+    uint64_t g_lastReleaseVsync = 0;
+    std::atomic<uint64_t> g_slowFrames{0};
 
     uint32_t readGuestU32(const uint8_t *rdram, uint32_t address)
     {
@@ -57,6 +61,10 @@ namespace
             if (busy == 0u)
             {
                 g_framesReleased.fetch_add(1, std::memory_order_relaxed);
+                const uint64_t vsync = runtime->memory().gs().vsyncTick.load(std::memory_order_relaxed);
+                if (g_lastReleaseVsync != 0u && vsync - g_lastReleaseVsync >= 3u)
+                    g_slowFrames.fetch_add(1, std::memory_order_relaxed);
+                g_lastReleaseVsync = vsync;
             }
         }
         setReturnU32(ctx, busy);
@@ -82,6 +90,6 @@ namespace kessen2
 
     Stats stats()
     {
-        return Stats{g_polls.load(), g_waits.load(), g_framesReleased.load()};
+        return Stats{g_polls.load(), g_waits.load(), g_framesReleased.load(), g_slowFrames.load()};
     }
 }
