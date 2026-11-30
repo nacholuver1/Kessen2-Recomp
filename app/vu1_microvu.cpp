@@ -182,8 +182,12 @@ namespace kessen2
         const bool accSame = std::memcmp(&ctx->vu0_acc, &interp.vu0_acc, sizeof(ctx->vu0_acc)) == 0;
         const bool qSame = std::memcmp(&ctx->vu0_q, &interp.vu0_q, sizeof(float)) == 0;
         const bool dataSame = std::memcmp(data, dataInterp.data(), kKzvu0DataSize) == 0;
+        // R and I too; P is not compared: the EE cannot read it (only VU0 micro code, MFP), and microVU keeps its own.
         const bool flagsSame = ctx->vu0_mac_flags == interp.vu0_mac_flags && ctx->vu0_status == interp.vu0_status &&
-                               ctx->vu0_clip_flags == interp.vu0_clip_flags;
+                               ctx->vu0_clip_flags == interp.vu0_clip_flags &&
+                               std::memcmp(&ctx->vu0_i, &interp.vu0_i, sizeof(float)) == 0 &&
+                               (_mm_cvtsi128_si32(_mm_castps_si128(ctx->vu0_r)) & 0x7FFFFF) ==
+                                   (_mm_cvtsi128_si32(_mm_castps_si128(interp.vu0_r)) & 0x7FFFFF);
         if (!(vfSame && viSame && accSame && qSame && dataSame && flagsSame))
         {
             const uint64_t n = ++g_vu0VerifyMismatch;
