@@ -569,3 +569,26 @@ Order as agreed in meeting 16 (A, B; C was not needed).
     VBlank/s >= 59.9, re-anchors 0, audio underruns <= 5 per 10 min, no 5-s line under 58, game_fps not below the
     old rule; toolkit tests all pass; Codex review loop closed. Then the user's Ru Nan play to the battle's end
     with no 5-s line under 57 and no missing target.
+
+## Battle stutter fixed: bounded VBlank backlog (2026-11-29, evening; fork commit below)
+- Fix: `ps2xVBlankHostBase` in `EeScheduler.cpp` (fork). A VBlank up to K periods late stays on its host-time
+  grid, so the next VBlanks fire at once and the time is paid back; past K whole periods are skipped, phase kept.
+  `PS2X_VBLANK_BACKLOG=<K>`, default 3; 0 = the old re-anchor-to-now rule. Toolkit test "VBlank backlog ..."
+  (545 of 545). Codex review: three rounds, "NO ISSUES" (`work/codex/backlog-review1-3.md`; round 1's "advance the
+  cycle deadline too" rejected: past K the time is dropped on purpose and a VBlank interval stays one period of
+  cycles; round 2's counter naming fixed in a comment).
+- A/B (`work/ab-backlog.sh`, ABBA, replay of runan-play4.rec 700 s, battle stretch from VBlank 9,000, 550 s each,
+  all four on course, card unchanged; `work/ab-backlog-a.txt`):
+
+  | run | rule | mean VBlank/s | min | lines < 58 | VBlanks with time dropped | underruns | game fps |
+  |---|---|---|---|---|---|---|---|
+  | 1 | K = 3 | 60.00 | 59.8 | 0 | 0 | 0 | 19.33 |
+  | 2 | old | 59.97 | 59.6 | 0 | 15 | 0 | 19.22 |
+  | 3 | old | 59.81 | 56.4 | 4 | 89 | 18 | 19.08 |
+  | 4 | K = 3 | 60.00 | 59.6 | 0 | 0 | 0 | 19.47 |
+
+  Every goal of meeting 18b is met with the fix on (>= 59.9, no time dropped, underruns 0, no line under 58,
+  game fps not lower). The replay's battle is lighter than the user's play (the old rule's run 3 dipped to 56.4,
+  the play to 46), so the user's Ru Nan play is still the final check.
+- Game frames per second are unchanged by the fix (12-20 in big battles): that is the next limit (team meeting 20,
+  VIF1/VU1 on a worker thread; first measured with the `[perf:sync]` counters in the overnight runs).

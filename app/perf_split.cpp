@@ -27,6 +27,7 @@ void ps2xIopPerfCounters(uint64_t out[4]) noexcept; // fork: ps2xIOP iop_emulato
 uint64_t ps2xDmaPerfNs() noexcept;                  // fork: ps2_memory.cpp (diagnostics)
 void ps2xDmaSendPerf(uint64_t out[2]) noexcept;     // fork: ps2_memory.cpp (longest send, sends > 16.7 ms)
 void ps2xEeSchedPerfCounters(uint64_t out[3]) noexcept; // fork: EeScheduler.cpp (re-anchors, max late, idle)
+void ps2xEeSyncAccessCounters(uint64_t out[5]) noexcept; // fork: ps2_memory.cpp (VU1-thread sync points)
 
 namespace kessen2
 {
@@ -43,6 +44,7 @@ namespace kessen2
             uint64_t dmaNs = 0;
             uint64_t dmaSend[2] = {}; // longest send ns (since last sample), sends > 16.7 ms (total)
             uint64_t sched[3] = {};   // re-anchored VBlanks (total), max VBlank lateness ns (since last), idle ns
+            uint64_t sync[5] = {};    // EE accesses: VU1 memory, VIF1 regs, DMA ch1 regs, D_STAT, GS priv regs
             uint64_t vu1Programs = 0, vu1Ns = 0;
             uint64_t gsPackets[4] = {}, gsNs[4] = {};
         };
@@ -61,6 +63,7 @@ namespace kessen2
             s.dmaNs = ps2xDmaPerfNs();
             ps2xDmaSendPerf(s.dmaSend);
             ps2xEeSchedPerfCounters(s.sched);
+            ps2xEeSyncAccessCounters(s.sync);
             vu1PerfCounters(s.vu1Programs, s.vu1Ns);
             gsPerfCounters(s.gsPackets, s.gsNs);
             return s;
@@ -119,6 +122,13 @@ namespace kessen2
                              static_cast<double>(now.sched[1]) / 1e6, share(now.sched[2], last.sched[2]),
                              static_cast<double>(now.dmaSend[0]) / 1e6,
                              static_cast<unsigned long long>(now.dmaSend[1] - last.dmaSend[1]));
+                // How often the EE touches what a VIF1/VU1 worker thread would have to finish first (per second):
+                // each is a point where the EE would wait for the worker (team meeting 20).
+                std::fprintf(stderr,
+                             "[perf:sync] vsync=%llu vu1_mem/s=%.0f vif1_regs/s=%.0f dma1_regs/s=%.0f dstat/s=%.0f gs_priv/s=%.0f\n",
+                             static_cast<unsigned long long>(now.vsync), rate(now.sync[0], last.sync[0]),
+                             rate(now.sync[1], last.sync[1]), rate(now.sync[2], last.sync[2]),
+                             rate(now.sync[3], last.sync[3]), rate(now.sync[4], last.sync[4]));
                 last = now;
             } });
     }
