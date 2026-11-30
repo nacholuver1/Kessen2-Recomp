@@ -684,3 +684,13 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   Shape: most 10-s lines 29.5-30 with 0-3 slow frames; a few heavy clashes drop to 20-25 (up to 200 slow frames in
   10 s). D alone (2-3%) cannot fix those; next: D, then a sampler run started at a dip (around VBlank 33,000), then a
   team meeting on A (VIF1+VU1 worker) with that evidence.
+- Step 2 (decided after a sampler run inside the dips, `work/prof4.txt`, VBlank 20,500-26,500, player build): the
+  arbiter copy is under 1% since the pools, so D was dropped; the cheap item with weight was `advanceEeTimers` at
+  every checkpoint doing two unordered_map lookups (fromIPU CHCR in serviceIpuDma, GIF_STAT), ~4% with the IPU
+  idle. Fork commit caches the two entries (generation bumped by initialize and the destructor). Player build
+  (`work/player2.log`, same path as player1): 29.14 game fps (28.25), stretches 29.5 / 29.5 / 27.4 / 29.9 / 29.3
+  = 3 of 5 >= 29.5 (goal 4), slow frames 782 (1,754). Tests 545/545; Codex three rounds, no issues (round 1:
+  operator[] outside the try, and a new object at the same address; both fixed).
+- Quick estimate for A (from the perf-log replay's dip lines): busy time per frame in the dips is 23-40 ms (mostly
+  31-34), of which DMA/VU1/GS hand-off 10-17 ms; without it 13-25 ms, so all 21 dip lines would fit 33.3 ms with a
+  VIF1+VU1 worker (an upper bound: 5-s averages, sync waits not counted).
