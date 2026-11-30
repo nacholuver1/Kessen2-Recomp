@@ -657,3 +657,15 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   mode not comparing R and I (fixed; P is not EE-visible); round 2 "NO ISSUES".
 - Remaining gap to PCSX2's steady 30: the thread is idle 36%, so most frames now fit; the next items in the profile
   are VIF1/XGKICK hand-off and chain-data copies (DMA share ~29%). Next: re-profile on this build.
+- Fourth fix (fork, GS hand-off): GIF packets and DMA chain data reuse pooled buffers instead of a new vector each
+  (allocate, zero-fill, free; large ones went back to the OS). Same replay: 28.43 game fps (27.46 before), 5-s
+  lines under 27 fps 21 (31 before), thread idle 40%; this run drifted onto a slightly different path (overlay 31
+  not loaded), so part of the difference may be path. Codex: no issues. Tests 545/545.
+- Re-run of the regression set on the microVU0 build (exe 04:16; `work/overnight.txt`): save-load 10/10, menus/story
+  60.00 and no underruns, soak 60.00 VBlank/s and 28.9 game fps in battle with 0 dropped and 0 underruns, stress on
+  and off both 60.00. The soak's recording ends at VBlank 82,241 (the user's controller died there); the rest idles
+  on the battle map, as in the original session. Open: one 30-s memory sample at 513 s in two runs shows 1.27-1.29 GB
+  committed with under 400 MB in use (back to ~670 MB 30 s later): a short-lived large allocation, new on this build.
+- Where it stands: battle ~28.5 game fps against PCSX2's steady 30; the thread is idle 40%, so most frames fit.
+  Remaining profile items: the GS ring copy in kzgs (the "GSOptions::operator=" lines are a folded copy routine),
+  timer reads (~4%, partly the perf log). Next: the user's recorded playthrough (Ru Nan to its end first).
