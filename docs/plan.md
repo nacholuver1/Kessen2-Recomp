@@ -592,3 +592,18 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   the play to 46), so the user's Ru Nan play is still the final check.
 - Game frames per second are unchanged by the fix (12-20 in big battles): that is the next limit (team meeting 20,
   VIF1/VU1 on a worker thread; first measured with the `[perf:sync]` counters in the overnight runs).
+
+## Overnight regression on the backlog fix (2026-11-29, 20:42-22:16; `work/overnight.sh`, summary `work/overnight.txt`)
+- Exe 20:42 (fix default on, `[perf:sync]` counters). All runs on course unless noted; card unchanged.
+- Save-load batch: 10 of 10 good. Menus and story (runan-play3.rec, 300 s): 60.00 VBlank/s, 0 underruns, 0 black
+  frames, no missing target.
+- Soak, the whole 44-minute Ru Nan recording: battle stretch 2,550 s at 60.01 VBlank/s (min 59.7), 0 VBlanks with
+  time dropped (max lateness 28.2 ms, under the 50 ms backlog), 0 underruns, game fps 17.8; overlays up to 43, no
+  missing target. Host memory (private): 535 MB at start, 738 MB after 10 min, then flat (738-746) to the end: loading,
+  not a leak.
+- 4-core stress (game limited to 8 logical CPUs): fix on 60.00, 0 dropped, 0 underruns; fix off drifted off course
+  early (overlays stop at 40), so the off run is not a comparison. On this PC 8 logical CPUs are no limit for a game
+  that uses one main thread; a real weak-PC test needs the slowed-thread delay, not an affinity mask.
+- VU1-thread feasibility (`[perf:sync]`, soak battle stretch): EE accesses to VU1 memory 0/s, D_STAT 0/s, GS
+  privileged registers 0/s, VIF1 registers 36/s (max 60), DMA channel 1 registers 71/s: a few per game frame. A worker
+  would need few waits; where in the frame they fall decides the overlap.
