@@ -30,6 +30,9 @@ namespace kessen2
 {
     uint64_t vu1SyncWaitTotalNs();   // vu1_microvu.cpp: time the game thread waited for the VU1 worker
     uint64_t vu1SyncWaitMaxTake();   // vu1_microvu.cpp: the longest single wait since the last call
+    void vu1WorkerCounters(uint64_t out[5]); // vu1_microvu.cpp: worker stream/program/XGKICK ns, sends, bytes
+    uint64_t vu1WorkerQueueMaxTake();        // vu1_microvu.cpp: longest worker queue since the last call
+    std::string vu1TimelineSince(uint64_t from, uint64_t origin, uint64_t to); // vu1_microvu.cpp: events in [from, to]
 
     namespace
     {
@@ -46,6 +49,7 @@ namespace kessen2
         {
             uint64_t t = 0, blocked = 0, vu1 = 0, iop = 0, dma = 0;
             uint64_t cd[5] = {};
+            uint64_t wk[5] = {}; // VU1 worker: stream ns, program ns, XGKICK ns, sends, bytes
         };
 
         Snap snap()
@@ -60,6 +64,7 @@ namespace kessen2
             s.iop = iop[0];
             s.dma = ps2xDmaPerfNs();
             ps2xCdPerfCounters(s.cd);
+            vu1WorkerCounters(s.wk);
             return s;
         }
 
@@ -163,6 +168,7 @@ namespace kessen2
         if (!g_on)
             return;
         g_start = snap();
+        vu1WorkerQueueMaxTake();
         g_inFrame = true;
         g_startBlocked.store(g_start.blocked, std::memory_order_relaxed);
         for (int i = 0; i < 5; ++i)
@@ -185,6 +191,21 @@ namespace kessen2
         d.iop = e.iop - g_start.iop;
         d.dma = e.dma - g_start.dma;
         const double ms = double(d.t) / 1e6;
+        if (ms > 33.3)
+        {
+            // The slow frame's VU1 worker split (2026-11-30): what the worker did while the game thread waited on it.
+            // unpack = processVIF1Data time outside VU1 programs; vu1 = programs without XGKICK; xgkick = GIF hand-off.
+            const double stream = double(e.wk[0] - g_start.wk[0]) / 1e6, prog = double(e.wk[1] - g_start.wk[1]) / 1e6,
+                         kick = double(e.wk[2] - g_start.wk[2]) / 1e6;
+            std::fprintf(stderr,
+                         "[perf:slow] frame=%llu wall_ms=%.1f vu1wait=%.1f | worker stream=%.1f unpack=%.1f vu1=%.1f"
+                         " xgkick=%.1f | sends=%llu MB=%.2f queue_max=%llu | tl(ms from release):%s\n",
+                         (unsigned long long)g_frameNo.load(std::memory_order_relaxed), ms, d.vu1 / 1e6, stream,
+                         stream - prog, prog - kick, kick, (unsigned long long)(e.wk[3] - g_start.wk[3]),
+                         double(e.wk[4] - g_start.wk[4]) / 1e6, (unsigned long long)vu1WorkerQueueMaxTake(),
+                         // from 40 ms before the release, so the previous frame's send and job show too
+                         vu1TimelineSince(g_start.t > 40000000u ? g_start.t - 40000000u : 0u, g_start.t, e.t).c_str());
+        }
         if (ms >= 40.0)
             std::fprintf(stderr, "[stall:end] frame=%llu wall_ms=%.1f blocked=%.1f vu1wait=%.1f iop=%.1f dma=%.1f %s\n",
                          (unsigned long long)g_frameNo.load(std::memory_order_relaxed), ms, d.blocked / 1e6, d.vu1 / 1e6,

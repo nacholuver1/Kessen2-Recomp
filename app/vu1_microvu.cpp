@@ -19,6 +19,7 @@
 #include "runtime/gs/ps2_gif_arbiter.h"
 #include "runtime/ps2_memory.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -32,6 +33,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
+#include <string>
+#include <vector>
 
 // Fork hooks (ps2_memory.cpp, ps2_runtime.cpp), declared where they are used.
 void ps2xSetExternalVu0Memory(uint8_t *code, uint8_t *data) noexcept;
@@ -57,9 +60,53 @@ namespace kessen2
         // PS2X_PERF_LOG: host time inside runProgram (the program and the XGKICK packets it sends).
         const bool g_perfLog = std::getenv("PS2X_PERF_LOG") != nullptr;
         std::atomic<uint64_t> g_perfNs{0};
+        // PS2X_PERF_LOG, per-frame worker split (2026-11-30, the 10 slow battle frames): time in processVIF1Data on
+        // the worker (whole send), in XGKICK hand-offs to the GIF (submitGifPacket, inside the program time), and the
+        // longest worker queue seen. Read by frame_stats.cpp through vu1WorkerCounters / vu1WorkerQueueMaxTake.
+        std::atomic<uint64_t> g_workerStreamNs{0};
+        std::atomic<uint64_t> g_xgkickNs{0};
+        std::atomic<uint64_t> g_queueMax{0};
+        uint64_t g_jobKickMaxNs = 0; // worker only: longest single XGKICK hand-off in the current job
+
+        // PS2X_PERF_LOG timeline (2026-12-01, team meeting 24): where the slow frames wait. Events, newest last:
+        // E = VIF1 send queued (a = KB, ra/pc of the game thread), S = worker starts a job, F = worker ends it
+        // (len = XGKICK ns in the job, a = longest single XGKICK in us), W = a blocking sync (len = wait, a = kind,
+        // ra/pc of the game thread). frame_stats.cpp prints the events of a slow frame through vu1TimelineSince.
+        struct TimelineEvent
+        {
+            uint64_t t = 0, len = 0;
+            uint32_t a = 0, ra = 0, pc = 0;
+            char type = 0;
+        };
+        std::mutex g_timelineMutex;
+        std::array<TimelineEvent, 256> g_timeline{};
+        size_t g_timelineNext = 0;
+
+        void timelineAdd(char type, uint64_t t, uint64_t len, uint32_t a, uint32_t ra, uint32_t pc)
+        {
+            std::lock_guard<std::mutex> lock(g_timelineMutex);
+            g_timeline[g_timelineNext++ % g_timeline.size()] = TimelineEvent{t, len, a, ra, pc, type};
+        }
+
+        uint64_t perfNow()
+        {
+            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count());
+        }
 
         void onXgkick(void *user, const uint8_t *packet, uint32_t bytes, uint32_t /*startQw*/)
         {
+            if (g_perfLog)
+            {
+                const uint64_t t0 = perfNow();
+                static_cast<PS2Memory *>(user)->submitGifPacket(GifPathId::Path1, packet, bytes);
+                const uint64_t took = perfNow() - t0;
+                g_xgkickNs.fetch_add(took, std::memory_order_relaxed);
+                if (took > g_jobKickMaxNs)
+                    g_jobKickMaxNs = took;
+                return;
+            }
             static_cast<PS2Memory *>(user)->submitGifPacket(GifPathId::Path1, packet, bytes);
         }
 
@@ -138,7 +185,21 @@ namespace kessen2
                 g_workerBusy = true;
                 lock.unlock();
                 g_streamFbrst = job.fbrst;
+                const uint64_t t0 = g_perfLog ? perfNow() : 0u;
+                const uint64_t kick0 = g_perfLog ? g_xgkickNs.load(std::memory_order_relaxed) : 0u;
+                if (g_perfLog)
+                {
+                    g_jobKickMaxNs = 0;
+                    timelineAdd('S', t0, 0, 0, 0, 0);
+                }
                 g_runtime->memory().processVIF1Data(job.bytes.data(), static_cast<uint32_t>(job.bytes.size()));
+                if (g_perfLog)
+                {
+                    const uint64_t t1 = perfNow();
+                    g_workerStreamNs.fetch_add(t1 - t0, std::memory_order_relaxed);
+                    timelineAdd('F', t1, g_xgkickNs.load(std::memory_order_relaxed) - kick0,
+                                static_cast<uint32_t>(g_jobKickMaxNs / 1000u), 0, 0);
+                }
                 // Give the buffer back for the next send (2026-11-30 clash profile: regrowing ~4 MB per send was
                 // a third of the game thread's busy time).
                 ps2xRecycleChainBuffer(std::move(job.bytes));
@@ -195,6 +256,14 @@ namespace kessen2
                 std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
             g_syncWaitNs.fetch_add(waited, std::memory_order_relaxed);
             static const bool perfLog = std::getenv("PS2X_PERF_LOG") != nullptr; // the maximum only for the perf log
+            if (perfLog)
+            {
+                const R5900Context *context = g_runtime ? g_runtime->eeScheduler().currentContext() : nullptr;
+                const uint64_t tStart = static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
+                timelineAdd('W', tStart, waited, static_cast<uint32_t>(kind), context ? getRegU32(context, 31) : 0u,
+                            context ? context->pc : 0u);
+            }
             uint64_t prev = g_syncWaitMaxNs.load(std::memory_order_relaxed);
             while (perfLog && waited > prev && !g_syncWaitMaxNs.compare_exchange_weak(prev, waited, std::memory_order_relaxed))
             {
@@ -222,6 +291,11 @@ namespace kessen2
                                 { return g_streamJobs.size() < 64u; });
             }
             g_streamJobs.push_back(std::move(job));
+            if (g_perfLog) // E = queued (after any backpressure wait); the timeline mutex is a leaf lock
+                timelineAdd('E', perfNow(), 0, static_cast<uint32_t>(g_streamJobs.back().bytes.size() / 1024u),
+                            context ? getRegU32(context, 31) : 0u, context ? context->pc : 0u);
+            if (g_perfLog && g_streamJobs.size() > g_queueMax.load(std::memory_order_relaxed))
+                g_queueMax.store(g_streamJobs.size(), std::memory_order_relaxed); // writers hold g_workerMutex
             g_workerIdle.store(false, std::memory_order_release);
         }
         g_workerCv.notify_all();
@@ -574,4 +648,47 @@ namespace kessen2
 {
     uint64_t vu1SyncWaitTotalNs() { return g_syncWaitNs.load(std::memory_order_relaxed); }
     uint64_t vu1SyncWaitMaxTake() { return g_syncWaitMaxNs.exchange(0, std::memory_order_relaxed); }
+    // out: [0] worker ns in processVIF1Data, [1] ns in VU1 programs (incl. XGKICK), [2] ns in XGKICK hand-offs,
+    // [3] VIF1 sends queued, [4] bytes queued (all running totals; PS2X_PERF_LOG only).
+    void vu1WorkerCounters(uint64_t out[5])
+    {
+        out[0] = g_workerStreamNs.load(std::memory_order_relaxed);
+        out[1] = g_perfNs.load(std::memory_order_relaxed);
+        out[2] = g_xgkickNs.load(std::memory_order_relaxed);
+        out[3] = g_streamSends.load(std::memory_order_relaxed);
+        out[4] = g_streamBytes.load(std::memory_order_relaxed);
+    }
+    uint64_t vu1WorkerQueueMaxTake() { return g_queueMax.exchange(0, std::memory_order_relaxed); }
+    // The timeline events overlapping [from, to] (steady_clock ns), times in ms from `origin` (negative = before it),
+    // e.g. " E@0.4:6912K/ra14d848/pc... S@0.4 F@14.6:kick3.6/max120us W@0.6:k4/14.0ms/ra14d734/pc...".
+    std::string vu1TimelineSince(uint64_t from, uint64_t origin, uint64_t to)
+    {
+        const uint64_t t0 = from;
+        std::vector<TimelineEvent> events;
+        {
+            std::lock_guard<std::mutex> lock(g_timelineMutex);
+            const size_t n = std::min(g_timelineNext, g_timeline.size());
+            for (size_t i = g_timelineNext - n; i < g_timelineNext; ++i)
+                if (const TimelineEvent &ev = g_timeline[i % g_timeline.size()]; ev.t + ev.len >= t0 && ev.t <= to) // overlaps [from, to]
+                    events.push_back(g_timeline[i % g_timeline.size()]);
+        }
+        // W is recorded when its wait ends, with its start time: order by time
+        std::stable_sort(events.begin(), events.end(), [](const TimelineEvent &x, const TimelineEvent &y)
+                         { return x.t < y.t; });
+        std::ostringstream out;
+        out.setf(std::ios::fixed);
+        out.precision(1);
+        for (const TimelineEvent &e : events)
+        {
+            out << ' ' << e.type << '@' << (double(e.t) - double(origin)) / 1e6;
+            if (e.type == 'E')
+                out << ':' << e.a << "K/ra" << std::hex << e.ra << "/pc" << e.pc << std::dec;
+            else if (e.type == 'F')
+                out << ":kick" << double(e.len) / 1e6 << "/max" << e.a << "us";
+            else if (e.type == 'W')
+                out << ":k" << e.a << '/' << double(e.len) / 1e6 << "ms/ra" << std::hex << e.ra << "/pc" << e.pc
+                    << std::dec;
+        }
+        return out.str();
+    }
 }

@@ -884,3 +884,83 @@ insert near 3% of samples.
   (`vu1wait`), on top of ~20-25 ms of game-thread work. Next target: the worker's own time in heavy frames (VIF1
   unpack + microVU), not the game thread. recycle1 (97 late) was spoiled by another program running.
 - Status: implemented, measured (1 replay). Not committed; play copy `out/play-vu1` not updated yet.
+
+### The 10 slow battle frames: VU1 worker split (2026-11-30, 21:19; `work/slowsplit1.log`)
+- New perf-log counters (uncommitted): `[perf:slow]` per frame over 33.3 ms with the worker's time in that frame
+  (`app/vu1_microvu.cpp` `vu1WorkerCounters`: processVIF1Data, VU1 programs, XGKICK hand-off; `app/frame_stats.cpp`).
+  Cost: none seen (battle window 11 late vs 10 in recycle2; 29.96 fps, 0 underruns). Battle at #40@8412 this run.
+- Every vu1wait slow frame has the same shape: ONE VIF1 send of 6.7-7.2 MB, worker 13.6-14.6 ms on it
+  (unpack/VIF ~5.2, VU1 programs ~5.3, XGKICK to the GIF/kzgs ~3.6), and the game thread waits 12.7-14.5 ms for it:
+  no overlap. queue_max=1. A few slow frames (35-39 ms, vu1wait 0) have the worker 19-25 ms busy beside 1-2 MB
+  sends, i.e. game-thread compute.
+- The wait is the fork's HLE `sceGsSyncPath(0)` (Kernel/Stubs/GS.cpp): its VIF1_STAT read goes through
+  `readIORegister` -> `ps2xVu1Sync(4)` (every read in 0x10003C00-0x10003DFF waits for the worker).
+  PCSX2 MTVU (`pcsx2/Vif.cpp vifRead32`) waits for the VU1 thread only on VIF1 ROW/COL reads, not STAT; VU memory reads
+  wait (Memory.cpp), and MTGS keeps PATH1 packets in EE order (MTGS.cpp semaXGkick). So under MTVU the game's
+  sceGsSyncPath does not wait for VU1, and PCSX2 holds 30 fps here.
+- Candidate fix (not built): MTVU-style sync, behind a switch: sceGsSyncPath / VIF1_STAT reads don't wait for the
+  worker (STAT answered as idle: all data is already handed off; ROW/COL and VU memory still wait). Open questions
+  before building: (1) ordering of the next frame's PATH2/PATH3 and the display flip (DISPFB, privileged GS writes)
+  against the worker's PATH1 (PATH3 already syncs, kind 7; privileged writes do not); (2) whether FUN_0014d6e0 syncs
+  before or after its send (guest PCs: sync 0x14D734, send 0x14D848): if the game waits on the previous frame's list,
+  the overlap gain is smaller. Cheap check: read that function locally in Ghidra, or add send/sync times to [perf:slow].
+
+### MTVU-style sync: static reading and team meeting 24 (2026-11-30, night; `work/meeting-mtvu/`)
+- (a) Read locally in Ghidra: the present function 0x14D6E0 builds the list, calls sceGsSyncPath #1 (ra 0x14D734), sets
+  frame-busy and polls it (ra 0x14D75C, our frame "ready"), reads the pad (0x142D10), sceGsSyncPath #2 (0x14D79C), then
+  sceDmaSendI (ra 0x14D848) and swaps the 1.5 MB packet buffers. So the send is at the START of our frame window and
+  sync #1 at its end: the game already double-buffers, and the 14 ms worker job should overlap ~22 ms of game work.
+  The measured no-overlap contradicts that, and the 0x14D734 attribution came from a profile with no slow frames.
+- (b) The display swap is done by the VBlank node (HLE sceGsSwapDBuffDc: DISPFB plus FRAME and the draw environment,
+  written straight to kzgs from the game thread). If STAT answers idle, that swap can overtake the worker's PATH1 for
+  the current list: half-drawn display and PATH1 drawn with the new FRAME. A guard is required.
+- Team (Codex, OpenRouter): both say solve the puzzle first; G1 (a VIF1 register read right after the send blocks on
+  the job just queued) most likely; guard A (the VBlank swap waits for the worker) over B. Codex adds: log enqueue-to-
+  start delay and split XGKICK submission (a GIF arbiter stall would look the same). OpenRouter's lead: something
+  right after the send polls VIF1_STAT (FIFO/idle). Rejected: OpenRouter's dismissal of G3 (it read the window order
+  backwards).
+- Next (not run): app-only timeline in `[perf:slow]` (send enqueue, worker start/end, XGKICK lock wait, each blocking
+  sync's start, length, register offset and guest pc/ra), one 8-min replay. Only then decide on the switch.
+
+### Timeline replay: the slow-frame wait found (2026-12-01, 05:37; `work/timeline1.log`)
+- App-only `[perf:slow]` timeline (`app/vu1_microvu.cpp` event ring: E send queued, S/F worker job, W blocking sync
+  with kind and guest ra; `app/frame_stats.cpp` prints from 40 ms before the frame release). One 480 s replay, card
+  restored, battle reached (#40).
+- Every vu1wait slow frame: the send (ra 0x14D848) at +1.4-2.5 ms after the release, worker starts at once (S = E),
+  and 0-0.2 ms later a blocking VIF1 read waits for the whole job (13.1-17.3 ms) at ra 0x643170: a SECOND
+  `sceGsSyncPath(0,0)` call, in a periodic game step (0x643100, runs when a flag is set; after the sync it calls a
+  dozen setup functions). The game then does ~20 ms of work: no overlap. G1 confirmed; G2 (worker starved or lock
+  stall) ruled out: S = E, longest single XGKICK hand-off 4-114 us. G3 ruled out.
+- Normal frames, for comparison: send at +2 ms, the present function's sync #1 (ra 0x14D734) ~7 ms later waits the
+  rest of the job (7-10 ms) and the thread then idles until the VBlank: that wait is slack.
+- The HLE `sceGsSyncPath` (fork `Kernel/Stubs/GS.cpp`) polls VIF1_STAT & 0x1F000003 through `readIORegister`, which
+  syncs the worker. The HLE GS stubs' register writes (`GS::writeRegister`, gs_frontend.cpp) go to kzgs at once, not
+  through the worker, and nothing orders them after the worker's PATH1.
+- Proposed proof of concept (not built): switch `PS2X_VU1_SYNCPATH_NOWAIT=1` in the fork: (1) the HLE sceGsSyncPath
+  skips its VIF1_STAT poll (other VIF1 reads still wait); (2) guard: `GS::writeRegister` calls ps2xVu1Sync(3) before
+  forwarding (not inside the arbiter drain, which holds the arbiter lock the worker's XGKICK needs). No header change.
+  Measure with the same timeline: do the waits vanish or move to k3/k7 inside 0x643100's step?
+
+### sceGsSyncPath no-wait switch: first replay (2026-12-01, 06:31; `work/nowait1.log`)
+- Fork (uncommitted): `PS2X_VU1_SYNCPATH_NOWAIT=1`: HLE `sceGsSyncPath(0)` skips its VIF1_STAT poll
+  (`Kernel/Stubs/GS.cpp`); guard: `GS::writeRegister` (HLE GS stubs' register writes: swap, draw env, clear) calls
+  `ps2xVu1Sync(3)` before forwarding to kzgs (`gs/gs_frontend.cpp`). No header change, no game-code rebuild.
+- One 480 s replay, PC idle, card restored, same scene sequence as the baselines. 240 s from the battle start (#40):
+
+  | run | game fps | VBlank/s | underruns | frames over 33.3 ms |
+  |---|---|---|---|---|
+  | slowsplit1 (off) | 29.96 | 60.00 | 0 | 11 |
+  | recycle2 (off) | 29.96 | 59.99 | 0 | 10 |
+  | timeline1 (off) | 29.96 | 60.00 | 0 | 14 |
+  | nowait1 (on) | 29.97 | 60.00 | 0 | **3** |
+
+- Worker wait over the whole run: 40,095 ms -> 0 ms; VIF1 register reads 31,406 -> 0; the guard ran 316,074 times
+  and never blocked (the HLE writes always came after the worker had finished). The remaining slow frames have
+  vu1wait 0: game-thread work beside 9 MB sends (the worker overlaps 22-30 ms jobs).
+- Status: implemented, measured (1 replay). Picture not yet eye-tested (tearing, half-drawn frames).
+- Guard audit (all host-GS entry points): GS::writeRegister now guarded; PATH3 submits follow ps2xVu1Sync(7); PATH2
+  comes only from the VIF1 interpreter on the worker; hostGs.vsync/copyFrame carry no GS state (display follows
+  DISPFB, set only by the guarded swap); game writes to 0x12000000 are not forwarded to kzgs.
+- Codex review (`work/meeting-mtvu/review1-5.md`): 5 rounds to "No issues". Fixed: timeline window bounds, events sorted
+  by time, E recorded after the push. Answered: guard coverage (audit above). Fork ps2x_tests 545/545 (fresh exe).
+- Next: the user's eye test with the switch on (half-drawn frames, tearing, missing clears); then decide on default on.
