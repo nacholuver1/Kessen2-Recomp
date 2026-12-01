@@ -3,6 +3,7 @@
 //
 // Rule: an override must behave like the guest code it replaces. Addresses, no game code.
 #include "kessen2_overrides.h"
+#include "overlay_manager.h"
 #include "frame_stats.h"
 
 #include "game_overrides.h"
@@ -10,9 +11,17 @@
 #include "runtime/ps2_memory.h"
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <iostream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
 
 void ps2SetDisplayAspect(float aspect); // PS2Recomp fork, ps2_runtime.cpp
 
@@ -48,6 +57,373 @@ namespace
         return value;
     }
 
+    void writeGuestU32(uint8_t *rdram, uint32_t address, uint32_t value)
+    {
+        const uint32_t physical = address & (PS2_RAM_SIZE - 1u);
+        if (physical <= PS2_RAM_SIZE - sizeof(value))
+            std::memcpy(rdram + physical, &value, sizeof(value));
+    }
+
+    uint32_t floatBits(float f)
+    {
+        uint32_t u = 0;
+        std::memcpy(&u, &f, sizeof(u));
+        return u;
+    }
+
+    // Mid-run frame-rate switch (2026-12-01, frame-rate notes in docs/plan.md, off by default):
+    // PS2X_FRAME_INTERVAL_AT=<vsync>[:N] writes frame interval N (default 0 = 60 fps) once, at the first frame release
+    // at or after that absolute VBlank count, on the game thread between frames. It writes what the game's setter
+    // 0x14D8A0 writes, with the setter's formulas: interval (gp-0x7FAC), fps = 60/(N+1) (gp-0x7FA4), seconds per
+    // frame = 1/fps (gp-0x7FA0), fps^2 (gp-0x7F9C), seconds per frame^2 (gp-0x7F98). The main loop re-arms the skip
+    // counter from the interval right after the release, so the frame that follows already runs at the new rate.
+    // Logged: old and new values (read back), the next release VBlanks, and the values again ~60 VBlanks later.
+    uint64_t g_switchAt = 0;       // 0 = off
+    int32_t g_switchTo = 0;
+    bool g_switchDone = false;
+    int g_switchCadenceLeft = 0;   // releases still to log after the switch
+    uint64_t g_switchVsync = 0;    // VBlank of the release where it fired
+    bool g_switchRechecked = false;
+
+    void logTimingWords(const char *what, const uint8_t *rdram, uint32_t gp, uint64_t vsync)
+    {
+        float fps = 0.0f, spf = 0.0f, fps2 = 0.0f, spf2 = 0.0f;
+        const uint32_t w[5] = {readGuestU32(rdram, gp - 0x7FACu), readGuestU32(rdram, gp - 0x7FA4u),
+                               readGuestU32(rdram, gp - 0x7FA0u), readGuestU32(rdram, gp - 0x7F9Cu),
+                               readGuestU32(rdram, gp - 0x7F98u)};
+        std::memcpy(&fps, &w[1], 4);
+        std::memcpy(&spf, &w[2], 4);
+        std::memcpy(&fps2, &w[3], 4);
+        std::memcpy(&spf2, &w[4], 4);
+        std::cout << "[kessen2] frame switch " << what << " vsync=" << vsync << " interval=" << static_cast<int32_t>(w[0])
+                  << " fps=" << fps << " seconds_per_frame=" << spf << " fps^2=" << fps2 << " spf^2=" << spf2 << std::hex
+                  << " (hex " << w[1] << " " << w[2] << " " << w[3] << " " << w[4] << ")" << std::dec << std::endl;
+    }
+
+    void frameSwitchAtRelease(uint8_t *rdram, uint32_t gp, uint64_t vsync)
+    {
+        if (g_switchAt == 0u)
+            return;
+        if (!g_switchDone && vsync >= g_switchAt)
+        {
+            logTimingWords("old", rdram, gp, vsync);
+            const float fps = 60.0f / static_cast<float>(g_switchTo + 1);
+            const float spf = 1.0f / fps;
+            writeGuestU32(rdram, gp - 0x7FACu, static_cast<uint32_t>(g_switchTo));
+            writeGuestU32(rdram, gp - 0x7FA4u, floatBits(fps));
+            writeGuestU32(rdram, gp - 0x7FA0u, floatBits(spf));
+            writeGuestU32(rdram, gp - 0x7F9Cu, floatBits(fps * fps));
+            writeGuestU32(rdram, gp - 0x7F98u, floatBits(spf * spf));
+            std::cout << "[kessen2] frame switch fired: target vsync=" << g_switchAt << " actual vsync=" << vsync
+                      << " interval -> " << g_switchTo << std::endl;
+            logTimingWords("new", rdram, gp, vsync);
+            g_switchDone = true;
+            g_switchVsync = vsync;
+            g_switchCadenceLeft = 8;
+            return;
+        }
+        if (g_switchCadenceLeft > 0)
+        {
+            --g_switchCadenceLeft;
+            std::cout << "[kessen2] frame switch cadence: release at vsync=" << vsync << " (+" << (vsync - g_switchVsync)
+                      << ")" << std::endl;
+        }
+        if (g_switchDone && !g_switchRechecked && vsync >= g_switchVsync + 60u)
+        {
+            g_switchRechecked = true;
+            logTimingWords("recheck", rdram, gp, vsync);
+        }
+    }
+
+    // RAM snapshots for the frame-rate notes (2026-12-01, off by default, game data: local reading only):
+    // PS2X_RAM_DUMP_AT=<dir>|<first vsync>:<step>:<count> copies the 32 MB of EE RAM at the first frame release at or
+    // after each target VBlank (first, first+step, ...), on the game thread between frames, and a background thread
+    // writes it to <dir>/v<actual vsync>.bin. <dir>/index.txt: target, actual vsync, frames released, host ms.
+    struct RamSnapshots
+    {
+        std::string dir;
+        uint64_t next = 0, step = 0;
+        int left = 0;
+        std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        std::mutex mutex;
+        std::condition_variable cv;
+        std::deque<std::pair<std::string, std::vector<uint8_t>>> queue;
+        std::thread writer;
+        bool stop = false;
+    };
+    RamSnapshots *g_snaps = nullptr;
+
+    void snapshotWriter()
+    {
+        for (;;)
+        {
+            std::pair<std::string, std::vector<uint8_t>> job;
+            {
+                std::unique_lock lock(g_snaps->mutex);
+                g_snaps->cv.wait(lock, [] { return g_snaps->stop || !g_snaps->queue.empty(); });
+                if (g_snaps->queue.empty())
+                    return;
+                job = std::move(g_snaps->queue.front());
+                g_snaps->queue.pop_front();
+            }
+            if (FILE *f = std::fopen(job.first.c_str(), "wb"))
+            {
+                std::fwrite(job.second.data(), 1, job.second.size(), f);
+                std::fclose(f);
+            }
+        }
+    }
+
+    void snapshotAtRelease(const uint8_t *rdram, uint64_t vsync)
+    {
+        if (!g_snaps || g_snaps->left <= 0 || vsync < g_snaps->next)
+            return;
+        std::vector<uint8_t> copy(rdram, rdram + PS2_RAM_SIZE);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_snaps->start).count();
+        const std::string path = g_snaps->dir + "/v" + std::to_string(vsync) + ".bin";
+        if (FILE *f = std::fopen((g_snaps->dir + "/index.txt").c_str(), "a"))
+        {
+            std::fprintf(f, "target=%llu vsync=%llu frames=%llu host_ms=%.1f\n", static_cast<unsigned long long>(g_snaps->next),
+                         static_cast<unsigned long long>(vsync), static_cast<unsigned long long>(g_framesReleased.load()), ms);
+            std::fclose(f);
+        }
+        {
+            std::lock_guard lock(g_snaps->mutex);
+            g_snaps->queue.emplace_back(path, std::move(copy));
+        }
+        g_snaps->cv.notify_one();
+        g_snaps->next += g_snaps->step;
+        if (--g_snaps->left == 0)
+            std::cout << "[kessen2] ram snapshots: last one taken at vsync " << vsync << std::endl;
+    }
+
+    // Animation speed at frame rates above 30 (2026-12-01, PS2X_ANIM_SCALE=1, off by default; notes in docs/plan.md).
+    // 0x13FDD0 is the object update: once per frame it adds the object's animation speed (float at obj+0xF8, about
+    // 1.0) to its animation time (obj+0xB8) without the game's fps, so at 60 fps animations run double. The wrapper
+    // scales obj+0xF8 by 30/fps (fps = the game's own value at gp-0x7FA4) around the original call and puts the value
+    // back afterwards, so nothing else ever sees the scaled value. At 30 fps the factor is 1 and nothing changes.
+    constexpr uint32_t kObjectUpdate = 0x0013FDD0u;
+    PS2Runtime::RecompiledFunction g_objectUpdateOriginal = nullptr;
+    std::atomic<uint64_t> g_animScaled{0}, g_animNotReturned{0};
+
+    // The same field is also a scale: the update passes it to the VU0 vector-times-scalar helper 0x127B58 for the rows
+    // of two matrices (8 call sites; negated at two). The helper has ~470 other callers, so the hook changes its
+    // scalar only when all three hold: (1) the real return address in $ra is one of the 8 call sites, (2) the update
+    // wrapper is active now (it scaled the field this call), (3) the scalar is exactly the scaled value or its
+    // negative. Then it puts back the original value (same sign), so the matrices are bit-exact as the game had them.
+    constexpr uint32_t kVecScale = 0x00127B58u;
+    constexpr uint32_t kVecScaleSites[8] = {0x13FF08u, 0x13FF20u, 0x13FF30u, 0x13FF40u,
+                                            0x140040u, 0x140058u, 0x140068u, 0x140078u};
+    PS2Runtime::RecompiledFunction g_vecScaleOriginal = nullptr;
+    struct ActiveScale
+    {
+        bool active = false;  // inside the update wrapper
+        bool changed = false; // and it scaled the field (false at 30 fps: then nothing to put back)
+        uint32_t obj = 0, original = 0, scaled = 0;
+    };
+    ActiveScale g_activeScale; // game thread only
+    std::atomic<uint64_t> g_vecFixed[8] = {};
+    std::atomic<uint64_t> g_vecSiteNotActive{0}, g_vecSiteValueMismatch{0};
+
+    void vecScale(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t ra = getRegU32(ctx, 31);
+        int site = -1;
+        for (int i = 0; i < 8; ++i)
+            if (kVecScaleSites[i] == ra)
+                site = i;
+        if (site >= 0)
+        {
+            uint32_t scalar = 0;
+            std::memcpy(&scalar, &ctx->f[12], sizeof(scalar));
+            if (!g_activeScale.active)
+            {
+                if (g_vecSiteNotActive.fetch_add(1) < 5)
+                    std::cout << "[kessen2] anim scale: helper call from 0x" << std::hex << ra
+                              << " while the update wrapper is not active: left alone" << std::dec << std::endl;
+            }
+            else if (!g_activeScale.changed)
+            {
+                // At 30 fps (factor 1) the wrapper changed nothing: nothing to put back.
+            }
+            else if (scalar == g_activeScale.scaled || scalar == (g_activeScale.scaled ^ 0x80000000u))
+            {
+                const uint32_t restored = (scalar == g_activeScale.scaled) ? g_activeScale.original
+                                                                           : (g_activeScale.original ^ 0x80000000u);
+                std::memcpy(&ctx->f[12], &restored, sizeof(restored));
+                g_vecFixed[site].fetch_add(1, std::memory_order_relaxed);
+            }
+            else if (g_vecSiteValueMismatch.fetch_add(1) < 5)
+            {
+                std::cout << "[kessen2] anim scale: helper call from 0x" << std::hex << ra << " scalar 0x" << scalar
+                          << " is not the scaled value 0x" << g_activeScale.scaled << " (object 0x" << g_activeScale.obj
+                          << "): left alone" << std::dec << std::endl;
+            }
+        }
+        g_vecScaleOriginal(rdram, ctx, runtime);
+    }
+
+    // Elapsed-time step (2026-12-01, with PS2X_ANIM_SCALE=1): VBlanks the previous frame took, measured at each frame
+    // release (game thread). Used only while the game runs unlocked (its fps global above 30): the game's fps and
+    // seconds-per-frame globals stay at 60 / 1/60 (the event timeline divides by fps, so they must not change per
+    // frame); instead each per-frame step is scaled by E/2. Animation uses E capped at kMaxAnimE (a loading stall
+    // must not make characters jump; the capped-off VBlanks are counted); the event timeline uses E uncapped up to
+    // kMaxTimelineE so it keeps real time with the sound.
+    constexpr uint32_t kMaxAnimE = 4u, kMaxTimelineE = 30u;
+    bool g_animScaleOn = false;
+    uint32_t g_frameE = 2u;                          // VBlanks of the previous frame (2 = the game's own 30 fps pace)
+    std::atomic<uint64_t> g_frameEHist[6] = {};      // E = 1, 2, 3, 4, 5-8, >8 (unlocked frames only)
+    std::atomic<uint64_t> g_animCappedVblanks{0};    // VBlanks not given to animation because of the cap
+
+    bool gameUnlocked(const uint8_t *rdram, uint32_t gp)
+    {
+        const uint32_t fpsWord = readGuestU32(rdram, gp - 0x7FA4u);
+        float fps = 30.0f;
+        std::memcpy(&fps, &fpsWord, sizeof(fps));
+        return fps > 30.5f && fps < 1000.0f;
+    }
+
+    void objectUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t obj = getRegU32(ctx, 4);
+        const uint32_t ra = getRegU32(ctx, 31);
+        const uint32_t speedWord = readGuestU32(rdram, obj + 0xF8u);
+        bool scaled = false;
+        uint32_t scaledWord = speedWord;
+        const uint32_t e = g_frameE < kMaxAnimE ? g_frameE : kMaxAnimE;
+        if (gameUnlocked(rdram, getRegU32(ctx, 28)) && obj != 0u && e != 2u)
+        {
+            float speed = 0.0f;
+            std::memcpy(&speed, &speedWord, sizeof(speed));
+            scaledWord = floatBits(speed * (static_cast<float>(e) * 0.5f));
+            writeGuestU32(rdram, obj + 0xF8u, scaledWord);
+            scaled = true;
+            g_animScaled.fetch_add(1, std::memory_order_relaxed);
+        }
+        const ActiveScale outer = g_activeScale; // the update is not expected to nest, but keep it correct if it does
+        g_activeScale = ActiveScale{true, scaled, obj, speedWord, scaledWord};
+        g_objectUpdateOriginal(rdram, ctx, runtime);
+        g_activeScale = outer;
+        if (scaled)
+        {
+            if (ctx->pc != ra && g_animNotReturned.fetch_add(1) == 0)
+                std::cout << "[kessen2] anim scale: object update 0x" << std::hex << obj << std::dec
+                          << " did not return straight to its caller; speed put back anyway" << std::endl;
+            // Put the original back unless the update itself changed the field meanwhile.
+            if (readGuestU32(rdram, obj + 0xF8u) == scaledWord)
+                writeGuestU32(rdram, obj + 0xF8u, speedWord);
+        }
+    }
+
+    // Event timeline (event overlay #2 evs.bin, function 0x7F5260; same switch). Per call it may add a literal 30.0 to
+    // two timers that its readers divide by the fps global:
+    //  - T1 (0x803094): read for the pose BEFORE the add (then only for the end check), so the add is corrected
+    //    after the call: if T1 went up by exactly 30, it becomes before + 30 x E (the next pose uses it).
+    //  - T2 (0x803064, while 0x803060 is set): added first and read after the add in the same call, so it is
+    //    adjusted BEFORE the call by 30 x E - 30; if the call then did not add 30, the adjustment is taken back.
+    constexpr uint32_t kTimelineOverlay = 2u, kTimelineFn = 0x007F5260u;
+    constexpr uint32_t kTimelineT1 = 0x00803094u, kTimelineT2 = 0x00803064u;
+    PS2Runtime::RecompiledFunction g_timelineOriginal = nullptr;
+    std::atomic<uint64_t> g_t1Fixed{0}, g_t1NoAdd{0}, g_t2Fixed{0}, g_t2Undone{0}, g_t2Other{0};
+
+    float readGuestF32(const uint8_t *rdram, uint32_t address)
+    {
+        const uint32_t w = readGuestU32(rdram, address);
+        float f = 0.0f;
+        std::memcpy(&f, &w, sizeof(f));
+        return f;
+    }
+
+    void timelineStep(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t e = g_frameE < kMaxTimelineE ? g_frameE : kMaxTimelineE;
+        // The readers divide by the fps global, which stays 60 while unlocked: the game's own +30 is right for a frame
+        // of one VBlank, so a frame of E VBlanks needs 30 x E (2026-12-01: 15 x E ran the timeline at half speed).
+        if (!gameUnlocked(rdram, getRegU32(ctx, 28)) || e == 1u)
+        {
+            g_timelineOriginal(rdram, ctx, runtime);
+            return;
+        }
+        const float step = 30.0f * static_cast<float>(e);
+        const float t1Before = readGuestF32(rdram, kTimelineT1);
+        const float t2Before = readGuestF32(rdram, kTimelineT2);
+        const float t2Adjusted = t2Before + (step - 30.0f);
+        writeGuestU32(rdram, kTimelineT2, floatBits(t2Adjusted));
+        g_timelineOriginal(rdram, ctx, runtime);
+        const float t1After = readGuestF32(rdram, kTimelineT1);
+        if (t1After == t1Before + 30.0f)
+        {
+            writeGuestU32(rdram, kTimelineT1, floatBits(t1Before + step));
+            g_t1Fixed.fetch_add(1, std::memory_order_relaxed);
+        }
+        else
+        {
+            g_t1NoAdd.fetch_add(1, std::memory_order_relaxed);
+        }
+        const float t2After = readGuestF32(rdram, kTimelineT2);
+        if (t2After == t2Adjusted + 30.0f)
+            g_t2Fixed.fetch_add(1, std::memory_order_relaxed);
+        else if (t2After == t2Adjusted)
+        {
+            writeGuestU32(rdram, kTimelineT2, floatBits(t2Before)); // no add this call: take the adjustment back
+            g_t2Undone.fetch_add(1, std::memory_order_relaxed);
+        }
+        else
+        {
+            g_t2Other.fetch_add(1, std::memory_order_relaxed); // reset or other write by the game: leave it
+        }
+    }
+
+    // Cloth (capes; same switch, 2026-12-01). 0x16CA40 is the cloth update (a0 = cloth object; result unused; called
+    // once per cloth piece by 0x171600 from inside the object update). Its springs (0x166F10, under the step 0x16A920)
+    // apply a fixed impulse per step that does not use the time step, so the cape's speed follows the number of steps:
+    // scaling the step obj+0x120 by E/2 only took the cape from 2.10x to 1.87x (run fpswar2). So the cloth keeps the
+    // game's 30 steps a second: each frame gets a budget of steps from the VBlanks it covers (E/2, remainder carried,
+    // at most 2), decided once per frame at the frame release; a frame with budget 0 skips the update (the cape keeps
+    // its last pose for that frame), a frame with 2 runs it twice. At the game's own 30 fps nothing changes.
+    constexpr uint32_t kClothUpdate = 0x0016CA40u;
+    PS2Runtime::RecompiledFunction g_clothOriginal = nullptr;
+    uint32_t g_clothAccum = 0;       // VBlanks not yet turned into cloth steps (game thread)
+    uint32_t g_clothRunsThisFrame = 1;
+    std::atomic<uint64_t> g_clothRun{0}, g_clothSkipped{0}, g_clothTwice{0};
+
+    void clothBudgetAtRelease(uint32_t e)
+    {
+        g_clothAccum += (e < kMaxAnimE ? e : kMaxAnimE);
+        g_clothRunsThisFrame = g_clothAccum / 2u;
+        if (g_clothRunsThisFrame > 2u)
+            g_clothRunsThisFrame = 2u;
+        g_clothAccum -= 2u * g_clothRunsThisFrame;
+        if (g_clothAccum > 1u)
+            g_clothAccum = 1u; // a long stall is not made up
+    }
+
+    void clothUpdate(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        if (!gameUnlocked(rdram, getRegU32(ctx, 28)))
+        {
+            g_clothOriginal(rdram, ctx, runtime);
+            return;
+        }
+        const uint32_t obj = getRegU32(ctx, 4);
+        const uint32_t ra = getRegU32(ctx, 31);
+        if (g_clothRunsThisFrame == 0u)
+        {
+            g_clothSkipped.fetch_add(1, std::memory_order_relaxed);
+            ctx->pc = ra; // return to the caller without a step
+            return;
+        }
+        g_clothOriginal(rdram, ctx, runtime);
+        g_clothRun.fetch_add(1, std::memory_order_relaxed);
+        if (g_clothRunsThisFrame == 2u && ctx->pc == ra)
+        {
+            ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(obj))); // $a0 again for step 2
+            ctx->r[31] = _mm_set_epi64x(0, static_cast<int64_t>(static_cast<int32_t>(ra)));
+            g_clothOriginal(rdram, ctx, runtime);
+            g_clothTwice.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
     void frameBusyGetter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t returnAddress = getRegU32(ctx, 31);
@@ -71,7 +447,21 @@ namespace
                 const uint64_t vsync = runtime->memory().gs().vsyncTick.load(std::memory_order_relaxed);
                 if (g_lastReleaseVsync != 0u && vsync - g_lastReleaseVsync >= 3u)
                     g_slowFrames.fetch_add(1, std::memory_order_relaxed);
+                if (g_lastReleaseVsync != 0u && vsync > g_lastReleaseVsync)
+                {
+                    const uint64_t e = vsync - g_lastReleaseVsync;
+                    g_frameE = static_cast<uint32_t>(e < 1000u ? e : 1000u);
+                    if (gameUnlocked(rdram, getRegU32(ctx, 28)))
+                    {
+                        g_frameEHist[e <= 4u ? e - 1u : (e <= 8u ? 4u : 5u)].fetch_add(1, std::memory_order_relaxed);
+                        clothBudgetAtRelease(g_frameE);
+                        if (e > kMaxAnimE)
+                            g_animCappedVblanks.fetch_add(e - kMaxAnimE, std::memory_order_relaxed);
+                    }
+                }
                 g_lastReleaseVsync = vsync;
+                frameSwitchAtRelease(rdram, getRegU32(ctx, 28), vsync);
+                snapshotAtRelease(rdram, vsync);
             }
         }
         setReturnU32(ctx, busy);
@@ -89,10 +479,18 @@ namespace
 
     void frameIntervalSetter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
-        std::cout << "[kessen2] frame interval: game asks " << getRegU32(ctx, 4) << ", using " << g_frameIntervalOverride
-                  << std::endl;
+        const uint32_t asked = getRegU32(ctx, 4);
+        const uint32_t gp = getRegU32(ctx, 28);
         ctx->r[4] = _mm_set_epi64x(0, static_cast<int64_t>(g_frameIntervalOverride)); // $a0, sign-extended
         g_frameIntervalOriginal(rdram, ctx, runtime);
+        // The values the setter derived (gp-0x7FA4 fps, gp-0x7FA0 seconds per frame), for the frame-rate notes.
+        float fps = 0.0f, spf = 0.0f;
+        const uint32_t fpsWord = readGuestU32(rdram, gp - 0x7FA4u), spfWord = readGuestU32(rdram, gp - 0x7FA0u);
+        std::memcpy(&fps, &fpsWord, sizeof(fps));
+        std::memcpy(&spf, &spfWord, sizeof(spf));
+        std::cout << "[kessen2] frame interval: game asks " << asked << ", using " << g_frameIntervalOverride << std::hex
+                  << " (gp=0x" << gp << " interval at 0x" << (gp - 0x7FACu) << ")" << std::dec << " fps=" << fps
+                  << " seconds_per_frame=" << spf << std::endl;
     }
 
     // Widescreen (Hor+). 0x00156F10 builds the 3D projection matrix into the matrix at $a0; its X scale
@@ -130,6 +528,56 @@ namespace
         const bool ok = runtime.replaceFunction(kFrameBusyGetter, frameBusyGetter);
         std::cout << "[kessen2] override frame-busy getter 0x14D960: " << (ok ? "installed" : "FAILED")
                   << (g_idleSkip.load() ? "" : " (idle skip off)") << std::endl;
+        // Host address of guest RAM (guest address A lives at this + A), for debugger watchpoints on guest words.
+        std::cout << "[kessen2] rdram host base 0x" << std::hex
+                  << reinterpret_cast<uintptr_t>(runtime.memory().getRDRAM()) << std::dec << std::endl;
+        if (const char *v = std::getenv("PS2X_RAM_DUMP_AT"); v && *v)
+        {
+            const std::string text(v);
+            const size_t bar = text.rfind('|');
+            unsigned long long first = 0, step = 0;
+            int count = 0;
+            if (bar != std::string::npos &&
+                std::sscanf(text.c_str() + bar + 1, "%llu:%llu:%d", &first, &step, &count) == 3 && step > 0 && count > 0)
+            {
+                g_snaps = new RamSnapshots();
+                g_snaps->dir = text.substr(0, bar);
+                g_snaps->next = first;
+                g_snaps->step = step;
+                g_snaps->left = count;
+                g_snaps->writer = std::thread(snapshotWriter);
+                g_snaps->writer.detach(); // queued writes finish while the game runs; the last ones may be cut at exit
+                std::cout << "[kessen2] ram snapshots armed: " << count << " from vsync " << first << " every " << step
+                          << " into " << g_snaps->dir << std::endl;
+            }
+            else
+            {
+                std::cout << "[kessen2] PS2X_RAM_DUMP_AT takes <dir>|<first>:<step>:<count>: ignored" << std::endl;
+            }
+        }
+        if (const char *v = std::getenv("PS2X_ANIM_SCALE"); v && *v == '1')
+        {
+            g_objectUpdateOriginal = runtime.hasFunction(kObjectUpdate) ? runtime.lookupFunction(kObjectUpdate) : nullptr;
+            g_vecScaleOriginal = runtime.hasFunction(kVecScale) ? runtime.lookupFunction(kVecScale) : nullptr;
+            g_clothOriginal = runtime.hasFunction(kClothUpdate) ? runtime.lookupFunction(kClothUpdate) : nullptr;
+            const bool ok = g_objectUpdateOriginal && g_vecScaleOriginal && g_clothOriginal &&
+                            runtime.replaceFunction(kObjectUpdate, objectUpdate) &&
+                            runtime.replaceFunction(kVecScale, vecScale) &&
+                            runtime.replaceFunction(kClothUpdate, clothUpdate);
+            std::cout << "[kessen2] anim scale (object update 0x13FDD0, speed x E/2 when unlocked; scale helper "
+                         "0x127B58 at its 8 call sites gets the original; cloth update 0x16CA40 at 30 steps a second): "
+                      << (ok ? "installed" : "FAILED") << std::endl;
+            g_animScaleOn = ok;
+        }
+        if (const char *v = std::getenv("PS2X_FRAME_INTERVAL_AT"); v && *v)
+        {
+            char *end = nullptr;
+            g_switchAt = std::strtoull(v, &end, 10);
+            if (end && *end == ':')
+                g_switchTo = std::atoi(end + 1);
+            std::cout << "[kessen2] frame switch armed: at vsync " << g_switchAt << " to interval " << g_switchTo
+                      << std::endl;
+        }
         if (const char *v = std::getenv("PS2X_FRAME_INTERVAL"); v && *v)
         {
             g_frameIntervalOverride = std::atoi(v);
@@ -143,6 +591,39 @@ namespace
 }
 
 PS2_REGISTER_GAME_OVERRIDE("Kessen II (SLUS-20275)", "SLUS_202.75", 0x00100008u, 0xBAFBDE3Fu, applyKessen2)
+
+namespace kessen2
+{
+    void installFrameRateOverlayHooks()
+    {
+        if (!g_animScaleOn)
+            return;
+        g_timelineOriginal = replaceOverlayFunction(kTimelineOverlay, kTimelineFn, timelineStep);
+        std::cout << "[kessen2] anim scale: event timeline 0x7F5260 (overlay #2) "
+                  << (g_timelineOriginal ? "hooked" : "NOT FOUND, not hooked") << std::endl;
+    }
+
+    void printFrameRateStats()
+    {
+        if (!g_animScaleOn)
+            return;
+        std::cout << "[kessen2] anim scale stats: updates scaled=" << g_animScaled.load()
+                  << " not_returned=" << g_animNotReturned.load() << " helper fixed per site:";
+        for (int i = 0; i < 8; ++i)
+            std::cout << " 0x" << std::hex << kVecScaleSites[i] << std::dec << "=" << g_vecFixed[i].load();
+        std::cout << " site_but_wrapper_inactive=" << g_vecSiteNotActive.load()
+                  << " site_but_value_mismatch=" << g_vecSiteValueMismatch.load() << "\n[kessen2] elapsed step stats:"
+                  << " frames by VBlanks (unlocked) 1=" << g_frameEHist[0].load() << " 2=" << g_frameEHist[1].load()
+                  << " 3=" << g_frameEHist[2].load() << " 4=" << g_frameEHist[3].load()
+                  << " 5-8=" << g_frameEHist[4].load() << " >8=" << g_frameEHist[5].load()
+                  << " anim_capped_vblanks=" << g_animCappedVblanks.load() << " timeline T1 fixed=" << g_t1Fixed.load()
+                  << " no_add=" << g_t1NoAdd.load() << " T2 fixed=" << g_t2Fixed.load()
+                  << " undone=" << g_t2Undone.load() << " other=" << g_t2Other.load()
+                  << " cloth steps run=" << g_clothRun.load() << " skipped=" << g_clothSkipped.load()
+                  << " twice=" << g_clothTwice.load()
+                  << std::endl;
+    }
+}
 
 namespace kessen2
 {

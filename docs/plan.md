@@ -750,6 +750,161 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   engine. Camera follows seconds-per-frame; the character animation steps per frame.
 - Next: find the animation clock of the in-engine cutscenes (start with the frame-counter readers, then a RAM
   scan at interval 0 vs 1 for words that advance per frame) and step it by seconds-per-frame or every other frame.
+- Notes review (2026-12-01): the 12 frame-counter readers all use it modulo 3-72 (UI blink/pulse, probably "every
+  3rd frame" jobs): none is the animation clock. Expected but unmeasured: with N = 0, stretches that overrun to 30 fps
+  run everything on seconds-per-frame at half speed (the value stays 1/60).
+- Frame-rate team meeting (`work/meeting-fps2/`, Codex + Nemotron): both keep 30 as default and roll 60 out per scene (menus and
+  map first), both want the animation step found and scaled, both reject interpolation (D) for now. Codex: adaptive
+  timing plus scaling the animation step by the ELAPSED vblanks (/2), which also covers overruns; don't halve the
+  modulo readers wholesale (some may be gameplay schedules). Nemotron: per-scene policy only, no adaptive switching
+  (rejected points: N changing mid-frame can't upset the flip, the counter is re-armed after the frame; --selftest
+  does not replay). Decided: variable step, not switching N: keep N = 0 and each frame set fps and seconds-per-frame
+  from the previous frame's elapsed vblanks (the setter's derived values written directly, N untouched, or the
+  setter called and N put back); animation step x elapsed/2.
+- Order: (1) measured baseline: replay a 30-fps session to its first in-engine cutscene at N = 1 and N = 0, per-second
+  log of vblanks per frame, N and the two timing globals; (2) find the animation step: per-second call counts at 30
+  vs 60 (probes), then RAM diff at matched scene events, then write tracing on the character's data; (3) variable step
+  + animation scaling behind the switch; (4) the measured table (anim phase, camera, fades, UI blink, map clock) at 30
+  and 60 from the same replay; (5) menus and map first, cutscenes after, battle when it is fast enough.
+- Baseline (2026-12-01, `work/fps-baseline.sh`, session tested-20261130-1545 replayed from its card-before, 110 s,
+  logs `work/fpsbase-n1.log` / `fpsbase-n0.log`, shots `work/shots/fpsbase-n*`). gp = 0x253270, so the interval is at
+  0x24B2C4, fps at 0x24B2CC, seconds per frame at 0x24B2D0. N = 1: 30.0 throughout, on course (same 7 overlays,
+  ends in battle). N = 0: menus and movies 33-52, the Mei cutscene banner 60, the battle (tutorial) exactly 30 with
+  caught_up ~45% (frames of 17-33 ms wait for the second VBlank: port-bound, and seconds-per-frame then says 1/60 for
+  a 1/30 frame). It went off course in the first 20 s (overlay order differs, ends in the tutorial battle): the menus
+  react per frame, so a 30-fps recording cannot drive a 60-fps run through menus.
+- So matched comparisons need one run that switches mid-way: replay at N = 1 to a vblank just before the scene, then
+  write N = 0 and the derived values (fps, seconds per frame, squares) directly at that vblank (planned switch
+  `PS2X_FRAME_INTERVAL_AT=<vsync>`); run A without the switch, run B with it, both in step up to that point.
+- Built and run (2026-12-01): `PS2X_FRAME_INTERVAL_AT=<vsync>[:N]` (app/kessen2_overrides.cpp; one-shot, fires at
+  the first frame release at or after that absolute VBlank on the game thread, writes the setter's five words with
+  its formulas, logs old/new values read back, the next 8 release VBlanks and a recheck 60 VBlanks later). The
+  host-computed floats match the game's own bit for bit (run A writes N = 1: hex identical). Run A (`1860:1`) and
+  run B (`1860:0`), logs `work/fpsmatch-a.log` / `fpsmatch-b.log`, shots `work/shots/fpsmatch-*`: screenshots 0-30 s
+  identical, the same 7 overlays in the same order to the end, all 65 recorded inputs used in both: in step. B's
+  cadence changed at once (releases at +1, +2, ... VBlanks, no extra 2-VBlank frame) and nothing rewrote the values.
+  B ran 53-60 fps in the cutscene stretch, 29-30 in the battle. The cutscene pictures differ from 40 s on (A: Mei
+  waving; B: a dark close-up; at 50 s A is black, B shows the map arrow): the in-engine cutscene runs ahead at 60.
+- Next: RAM snapshots of A and B at the same VBlanks inside the cutscene (a `PS2X_RAM_DUMP_AT=<vsync>,...` option),
+  then words that advance twice as fast in B per VBlank = per-frame clocks; per-second call counts of candidate
+  functions in A vs B; then write tracing on the character's data.
+- Snapshots (2026-12-01): `PS2X_RAM_DUMP_AT=<dir>|<first>:<step>:<count>` (app/kessen2_overrides.cpp; copy at a frame
+  release, written on a background thread; index.txt with vsync, frames, host ms). Runs fpssnap-a / -b (switch at
+  1860, snapshots 1850-2150 every 10, `work/ramdumps/a|b`, ~2 GB, game data, local only). Snapshot 1851 byte-identical
+  in A and B; at 1861 the first difference is the interval word. Classifier `work/ramrate.py` (plain Python, ~80 s),
+  output `work/ramdumps/rates2.txt`. Validation: frame counter 0x24C71C rises 0.50/vblank in A, 0.90 in B (B drops some
+  frames), so per-frame values show ratio ~1.8-2.0, not exactly 2.
+- Per-frame candidates (ratio ~2): (1) in the event overlay's data (evs.bin, slot 0x7F1800): 12 floats 0x80323C..
+  0x804700 counting 0 -> 101 (A) / 206 (B), and 0x803094 / 0x814434 0 -> 3030 (= 101 x 30) / 6180, 0x815854 -> 3300,
+  0x815858 -> 3600 in 2 steps: looks like the event script's timeline in frames (guess); (2) ten ints 0x17755CC,
+  0x177897C, 0x17794CC ... 0x17854BC (spacing ~0xB30-0x2FB0) counting 0 -> 110 / 225: per-object counters, maybe the
+  characters' animation frames (guess); (3) floats 0x1768xxx / 0x176Axxx 0 -> 0.19-0.58 (ratio 1.8-2.3) and a group
+  at ratio 1.27-1.6 that level off near 1.0-1.13 / 100-160 (capped blends, guess).
+- Real-time (ratio 1.00, many small steps): 691 words, e.g. 0x2A5E88 0 -> 71.2 in both, with copies at 0x2C9688 and
+  0x425E88 (double/triple-buffered scene data; the camera's path is a guess).
+- Next: hardware watchpoints (lldb) on 0x803240 (timeline float) and 0x17755CC (object counter) in run B, first on the
+  frame counter 0x24C71C as a check, to name the writers; then read those functions locally.
+- Watchpoints (2026-12-01, `work/fps-watch.sh`, `work/lldb_watch.py`; the exe logs `rdram host base`; lldb attaches
+  2 s after the switch in run B; the game closes when lldb detaches). Frame counter check: written by 0x153BA0 from
+  the VBlank handler chain (0x1B67B0 -> 0x1B6670). 0x803094 (+30 per frame) is written by the event overlay's 0x7F5260
+  (called from 0x7F4DA0): it adds a literal 30.0 per frame and divides by the game's fps before use, so that timeline
+  is already frame-rate independent (its doubled rate is harmless). 0x803240 and 0x17755CC (+1 per frame) are written
+  through the runtime's shared store helper (lldb names it FUN_00104F40 = libmpeg _motionVector: wrong, nearest
+  symbol, no unwind info); r15 held the return address 0x140328 of the call at 0x140320 in 0x13FDD0 to 0x15BFA0 (a
+  skeleton evaluator: per-bone 0x40 matrices from the time in $f12 = obj+0xB8).
+- The animation clock: 0x13FDD0 (object update, called from the event overlay 0x7F5610 and battle overlays 012-014)
+  loads the object's animation speed obj+0xF8 into $f21 (and $f22) and adds it to the animation time obj+0xB8 once
+  per frame (0x1403CC, 0x1404DC; subtracts at 0x140400 for reverse), never scaled by fps / seconds-per-frame. Nothing
+  writes obj+0xF8 in that function. Planned fix (switch, off by default): a host wrapper on 0x13FDD0 that scales
+  obj+0xF8 by 30/fps (fps from 0x24B2CC) around the original call and puts the value back afterwards; factor 1 at 30
+  fps. Then a snapshot pair to check 0x803240 and the 0x17755CC counters drop to ratio ~1, and the user's eye test.
+- First fix tried (2026-12-01, `PS2X_ANIM_SCALE=1`, wrapper on 0x13FDD0 scaling obj+0xF8 by 30/fps around the call).
+  Pair fpsfix-a / -b (`work/ramdumps/a2|b2`, `rates-fix.txt`): at 30 fps RAM byte-identical to the run without it; at
+  60 the animation times (0x803240 ...) now advance at the 30 fps rate (0 -> 101 in both), but ~630 words that kept
+  real time before now run at half rate (0x2A5E88 0 -> 71.2 at 30, 0 -> 35.6 at 60): obj+0xF8 is ALSO a scale. The
+  update passes it (and a second load of it into $f22 at 0x13FF78) to the VU0 vector-times-scalar helper 0x127B58 on
+  the rows of two matrices: 8 calls, return addresses 0x13FF08 (negated, mirrored case), 0x13FF20, 0x13FF30,
+  0x13FF40, 0x140040 (negated), 0x140058, 0x140068, 0x140078. The helper has ~470 other callers. The ten int counters
+  (0x17755CC ...) still count per frame (readers unknown). One "did not return straight to its caller" at object
+  0x803860 (logged once).
+- Team meeting on the fix shape (`work/meeting-fps2/fix-*.md`, Codex + Nemotron): both choose option 1, keep the
+  update wrapper and also wrap 0x127B58 so the 8 known return addresses get the unscaled value; a next experiment,
+  not a proven fix. Codex: check camera, sound, battle overlays and the mirrored and reverse cases; identify the ~630
+  words and the counters' readers. Rejected from Nemotron: the update moving with overlays (it is resident code at
+  fixed addresses) and a per-frame matrix-norm log (the snapshot pair measures the same). Refinement: the helper
+  wrapper puts back the update wrapper's saved original value (sign kept for the negated calls) instead of multiplying
+  by fps/30, so the matrix scale is bit-exact at any rate.
+- Second fix (2026-12-01, same switch `PS2X_ANIM_SCALE=1`): plus a hook on 0x127B58 that puts back the original value
+  only when (1) $ra is one of the 8 call sites, (2) the update wrapper is active and changed the field, (3) the
+  scalar is exactly the scaled value or its negative; all other calls untouched. Pair fpsfix2-a / -b
+  (`work/ramdumps/a3|b3`, `rates-fix2.txt`): 30 fps RAM byte-identical to no fix; same overlays in both; no "wrapper
+  not active" or "value mismatch" lines. Half-rate words 630 -> 0; 0x2A5E88 back to 71.2 in both. Animation time
+  0x803240: 30 fps 0,1,21,...,101; 60 fps with fix 0.5,...,97.5 (no fix: 206). The 3.5% shortfall is the stretches
+  where B dropped below 60 (each frame still steps 1/60): the variable-step part (step by the VBlanks the frame really
+  took) is still to do. Still per-frame: the ten int counters (ratio 1.94; readers unknown), the event timeline
+  0x803094 (harmless, divided by fps), the frame counter. The exit stats line (atexit) did not print: the game ends
+  another way; print it from the run-ended path instead.
+- Elapsed-time step (2026-12-01, same switch): E = VBlanks the previous frame took (measured at the frame release);
+  the fps / seconds-per-frame globals stay 60 / 1/60. Animation: F x E/2 (E capped at 4, capped VBlanks counted).
+  Event timeline (overlay #2 0x7F5260, hooked through the overlay table, `replaceOverlayFunction`): T1 0x803094 is
+  read for the pose before the +30 and only for the end check after, so it is corrected after the call to
+  before + 30 x E; T2 0x803064 is used after its +30 in the same call, so it is pre-adjusted by 30 x E - 30 and the
+  adjustment is taken back if the call did not add. Stats line at run end (`[kessen2] anim scale stats`, `elapsed
+  step stats`). First build used 15 x E: the timeline ran at HALF speed at 60 (the divisor is the fps global = 60,
+  so +30 is already right for E = 1); Codex's review missed it too, the value comparison caught it.
+- Numerical assertions (`work/fps-assert.py <30fps dir> <60fps dir> [<30fps no-fix dir>]`): each timing word's median
+  rate per VBlank (first rising step left out; snapshots land +-1 VBlank off target) must match the 30 fps run
+  within 2 %, and 30 fps must be byte-identical to no fix; exit 1 on any failure. Proven on the three runs: no fix
+  FAILS (animation 1.800, timeline 0.900), the 15 x E build FAILS (timeline 0.500), the fixed build PASSES (animation
+  1.000 both records, timeline 1.000, 30 fps byte-identical). Run it after every timing change; add a row for each
+  timing value a change touches (still missing: a seconds-per-frame reader such as the camera).
+- Fixed run fpsfix4-b (`work/ramdumps/b5`): frames by VBlanks 1=1453 2=537 3..8=3 >8=2, 96 VBlanks capped for
+  animation (two load stalls); helper fixed at sites 0x140058/68/78 5,423 times each, at 0x13FF20/30/40 twice,
+  0x13FF08 / 0x140040 (mirrored) never; 3 helper calls at a site while the wrapper was not active (left alone: the
+  field had already been put back); 1,952 of 5,426 scaled updates did not return straight to the caller (the
+  animation rates still pass). Still per frame: the ten int counters.
+- User's play (2026-12-01, `work/sessions/dev-fi0-anim-20261201-0957`, fix on, VU1 worker thread, 1x): Mei's cutscene
+  timing perfect. Battle start ~30 fps for ~15 s (port speed, caught_up 40 %), then ~60 in the small battle. A cape
+  fluttering too fast and looking broken, in the war council (warconf.bin, 3 characters around a desk), two
+  cutscenes before the battle.
+- Cape (snapshot pair fpswar-a/-b in the war council, VBlank 3310-3600, `work/ramdumps/wa|wb`, `rates-war.txt`):
+  per-frame suspect 0x16B04A0 (float, +2.6e4/VBlank at 30, +5.2e4 at 60, ratio 2.04). Watchpoint: written through
+  the store helper; the return address at rsp names the caller 0x166F10, a damped spring between two particles
+  (VU0: spring vector, rest-length term via vrsqrt, adds the impulse to particle A and subtracts it from B): cloth.
+  Its driver 0x16A920 (3,800 bytes, the cloth step, called from 0x16CA40) takes the time step in $f12 from the cloth
+  object (+0x120 in the caller), divides it by the substep count (obj+0xFA) and uses 1/dt: a per-object constant,
+  not the fps global, so at 60 fps the cloth gets two full steps per 1/30 s. 0x16AB804 (also ratio ~2, 3-4 steps)
+  is a pose value from the skeleton chain (0x13FDD0 -> 0x15BFA0 -> 0x159070 -> 0x15B480 -> 0x1569B0), not cloth.
+- The cloth update 0x16CA40 (1,228 bytes, called from 0x171600; a0 = cloth object) reads the time step obj+0x120 on
+  every path: the 5-call warm-up loop into 0x16A920 (then obj+0x7FC = 0), the per-frame step into 0x16A920, and
+  a branch at 0x16CB6C that takes 1/step itself; nothing in the game writes obj+0x120 with an FPU store. Planned cloth
+  fix (same switch): a wrapper on 0x16CA40 that scales obj+0x120 by E/2 around the call when unlocked and puts it
+  back after (as for the animation speed), so every path sees the same step. Open: the warm-up loop would also run
+  with the smaller step (settles half as far in the first frame). Check: snapshot pair in the war council,
+  0x16B04A0 as a new row in fps-assert.py, then the user's eye test.
+- Cloth fix, first try (step obj+0x120 x E/2 around 0x16CA40, run fpswar2): ratio 2.10 -> 1.87 only. The spring
+  0x166F10 applies a fixed impulse per step with no time step in it, so the cape's speed follows the number of steps.
+  Second try (built 10:21, run fpswar3, `work/ramdumps/wa3|wb3`): the cloth keeps the game's 30 steps a second; at
+  each frame release the frame gets a step budget E/2 (remainder carried, at most 2, a long stall not made up); the
+  wrapper on 0x16CA40 skips the update when the budget is 0 (returns to the caller; 0x171600 ignores the result) and
+  runs it twice when 2. Stats: 1,858 steps run, 1,428 skipped, 2 doubled. fps-assert.py --scene war: cloth
+  accumulator 0x16B04A0 ratio 1.006 PASS; 30 fps byte-identical to the run before any cloth change PASS. Scene loads
+  unchanged. Watch in the eye test: the cape keeps its pose on skipped frames, so if its attachment to the body is
+  set inside the cloth step it may trail a moving character by a frame at 60.
+- User's eye test of the cloth fix (2026-12-01, `work/sessions/dev-fi0-anim-20261201-1028`, F12 shots in
+  out/kessen2/Release/Screenshots 10-29-55 .. 10-30-28): the purple cape (character with the horned helmet, back to
+  the camera in the war council) is "still tweaking out". Cloth steps run 4,943, skipped 4,943 (exactly 30 a second),
+  so the step rate is right and the remaining fault is something else. Not known yet: whether the cape looks the same
+  at 30 fps in the port (a fault that predates the unlock) or only at 60 (e.g. the cape's anchor following the
+  body every frame while the cloth steps every other frame). Next: the user's eye test of the same scene at 30 fps.
+- 30 fps check (2026-12-01, `work/sessions/dev-20261201-1032`, same dev build, no unlock or fixes, `work/play-dev-30.bat`):
+  the user sees the same cape twitching at 30 fps. So it predates the unlock and is a separate fault (the 60 fps
+  cloth fix stands: 30 steps a second, assertion PASS). The user does not remember whether the original game did it.
+  Next for the cape: PCSX2 as the reference (the same war council scene); if PCSX2 shows a calm cape, it is a port bug
+  in the cloth path (VU0 macro maths in the spring 0x166F10 / step 0x16A920 are the first suspects).
+- PCSX2 reference (2026-12-01, PCSX2 2.8.2, the user's own PCSX2 card, VU clamp mode not at its default): the cape is
+  calm ("it's right in pcsx2"); screenshots D:\Tools\pcsx2-v2.8.2\snaps\Kessen II_SLUS-20275_20261201103613..103636.png.
+  So the cape twitch is a port bug in the cloth path, at 30 fps too, separate from the unlock: its own task.
 
 ## Widescreen 16:9 (2026-11-30, evening)
 - PCSX2's patch for this game (patches.zip, SLUS-20275_53A803AF.pnach, "Widescreen 16:9", works in the emulator per

@@ -20,4 +20,9 @@ namespace kessen2
         uint64_t slowFrames = 0;     // game frames that took 3 or more VBlanks (missed the 30 fps pace)
     };
     Stats stats();
+
+    // Frame-rate test hooks (PS2X_ANIM_SCALE=1): the event-overlay timeline hook needs the overlay tables, so call
+    // after installOverlays(); the stats line at the end of a run.
+    void installFrameRateOverlayHooks();
+    void printFrameRateStats();
 }

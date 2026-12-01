@@ -513,6 +513,7 @@ int main(int argc, char *argv[])
         paths.cdImage = std::filesystem::absolute(opt.iso);
         PS2Runtime::setIoPaths(paths);
         kessen2::installOverlays();
+        kessen2::installFrameRateOverlayHooks(); // needs the overlay tables
         kessen2::installProbes(runtime);
         kessen2::installInputRecorder(runtime);
         if (opt.selfTest)
@@ -586,6 +587,7 @@ int main(int argc, char *argv[])
                   << " host_catchup=" << (opt.hostCatchUp ? "on" : "off")
                   << " ee_cycles=" << eeCycles << " caught_up=" << (eeCycles ? 100.0 * caughtUp / eeCycles : 0.0) << "%" << std::endl;
         kessen2::printOverlayStats();
+        kessen2::printFrameRateStats();
         kessen2::printProbeTotals();
         std::cout << kessen2::vu1Stats() << std::endl;
         std::cout << kessen2::gsStats() << std::endl;

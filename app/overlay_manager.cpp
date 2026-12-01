@@ -126,6 +126,22 @@ namespace kessen2
         std::cout << "[overlay] " << g_tables.size() << " overlay set(s), " << functions << " functions" << std::endl;
     }
 
+    PS2Runtime::RecompiledFunction replaceOverlayFunction(uint32_t index, uint32_t address,
+                                                          PS2Runtime::RecompiledFunction fn)
+    {
+        const auto it = g_tables.find(index);
+        if (it == g_tables.end())
+            return nullptr;
+        Table &table = it->second;
+        const uint32_t offset = address - table.set->loadAddress;
+        if (address < table.set->loadAddress + kHeaderBytes || (offset >> 2) >= table.functions.size())
+            return nullptr;
+        const PS2Runtime::RecompiledFunction old = table.functions[offset >> 2];
+        if (old)
+            table.functions[offset >> 2] = fn;
+        return old;
+    }
+
     void printOverlayStats()
     {
         std::cout << "[overlay] lookups=" << g_resolved.load() << " switches=" << g_switches.load() << std::endl;
