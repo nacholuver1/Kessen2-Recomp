@@ -57,7 +57,11 @@ namespace kessen2
         std::atomic<uint64_t> g_skippedBusy{0};
         std::atomic<uint64_t> g_presentedSeq{0};
         // PS2X_PERF_LOG: host time the EE thread spends handing packets to kzgs, by PATH.
-        const bool g_perfLog = std::getenv("PS2X_PERF_LOG") != nullptr;
+        bool g_perfLogFn()
+        {
+            static const bool on = std::getenv("PS2X_PERF_LOG") != nullptr;
+            return on;
+        }
         std::atomic<uint64_t> g_pathNs[4]{};
 
         // Window side: the frame last read back, reused until a newer one was presented.
@@ -110,7 +114,7 @@ namespace kessen2
                 return;
             g_pathPackets[path].fetch_add(1u, std::memory_order_relaxed);
             g_pathQwords[path].fetch_add(sizeBytes / 16u, std::memory_order_relaxed);
-            if (g_perfLog)
+            if (g_perfLogFn())
             {
                 const auto t0 = std::chrono::steady_clock::now();
                 kzgsGifTransfer(path, data, sizeBytes / 16u);

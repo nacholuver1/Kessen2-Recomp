@@ -106,6 +106,14 @@ namespace
 
 namespace kessen2
 {
+    uint32_t overlayIndexInSlot(uint32_t base)
+    {
+        for (Slot &slot : g_slots)
+            if (slot.base == base)
+                return slot.lastIndex.load(std::memory_order_relaxed);
+        return 0xFFFFFFFFu;
+    }
+
     void installOverlays()
     {
         size_t functions = 0;

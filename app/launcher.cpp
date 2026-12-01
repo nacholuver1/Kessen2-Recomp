@@ -170,7 +170,7 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx };
-        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kFps, kVolume, kKeyboard, kController,
+        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kFps, kFps60, kDiag, kVolume, kKeyboard, kController,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gBack, kGfxRows };
 
@@ -285,6 +285,8 @@ namespace kessen2
             case kVolume: return "Volume";
             case kMovies: return "Movies";
             case kFps: return "FPS Counter";
+            case kFps60: return "60 FPS (experimental)";
+            case kDiag: return "Diagnostics";
             case kKeyboard: return "Keyboard Bindings";
             case kController: return "Controller Bindings";
             case kRumble: return "Rumble";
@@ -316,6 +318,8 @@ namespace kessen2
             case kVolume: return std::to_string(s.volume) + "%";
             case kMovies: return s.movies43 ? "4:3 with black bars" : "Stretched";
             case kFps: return s.fpsCounter ? "On" : "Off";
+            case kFps60: return s.fps60 ? "On" : "Off";
+            case kDiag: return s.diagnostics ? "On" : "Off";
             case kRumble: return s.rumble ? "On" : "Off";
             case kCardBackup: return s.cardBackup ? "On" : "Off";
             case kLauncherRow: return s.launcher ? "On" : "Off";
@@ -339,6 +343,8 @@ namespace kessen2
             case kVolume: return "The game's sound and music.";
             case kMovies: return "Show the story movies at their own 4:3 shape, or stretched to the screen.";
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
+            case kFps60: return "The game runs at 30 fps. On: 60 fps where the PC can keep up; animation and cutscenes are corrected, but some scenes may look off.";
+            case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";
             case kKeyboard: return "Choose the keys for each PS2 button and the left stick.";
             case kController: return "Choose the controller button for each PS2 button.";
             case kRumble: return "Controller vibration (Xbox-style controllers).";
@@ -389,6 +395,8 @@ namespace kessen2
             case kGraphics: if (enter || dir > 0) { st.page = kGfx; st.sel = 0; } return 0;
             case kMovies: s.movies43 = !s.movies43; break;
             case kFps: s.fpsCounter = !s.fpsCounter; break;
+            case kFps60: s.fps60 = !s.fps60; break;
+            case kDiag: s.diagnostics = !s.diagnostics; break;
             case kRumble: s.rumble = !s.rumble; break;
             case kCardBackup: s.cardBackup = !s.cardBackup; break;
             case kLauncherRow: s.launcher = !s.launcher; break;

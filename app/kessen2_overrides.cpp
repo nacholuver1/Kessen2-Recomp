@@ -100,6 +100,18 @@ namespace
                   << " (hex " << w[1] << " " << w[2] << " " << w[3] << " " << w[4] << ")" << std::dec << std::endl;
     }
 
+    // The setter's five words for interval N (same formulas as the mid-run switch).
+    void writeTimingGlobals(uint8_t *rdram, uint32_t gp, int32_t n)
+    {
+        const float fps = 60.0f / static_cast<float>(n + 1);
+        const float spf = 1.0f / fps;
+        writeGuestU32(rdram, gp - 0x7FACu, static_cast<uint32_t>(n));
+        writeGuestU32(rdram, gp - 0x7FA4u, floatBits(fps));
+        writeGuestU32(rdram, gp - 0x7FA0u, floatBits(spf));
+        writeGuestU32(rdram, gp - 0x7F9Cu, floatBits(fps * fps));
+        writeGuestU32(rdram, gp - 0x7F98u, floatBits(spf * spf));
+    }
+
     void frameSwitchAtRelease(uint8_t *rdram, uint32_t gp, uint64_t vsync)
     {
         if (g_switchAt == 0u)
@@ -424,6 +436,95 @@ namespace
         }
     }
 
+    // 30 lock (2026-12-01, PS2X_FPS60_LOCK30=1, with PS2X_FRAME_INTERVAL=0 + PS2X_ANIM_SCALE=1; off by default).
+    // In 60 fps mode a frame whose work runs past one VBlank (battle: 20-30 ms against 16.7) waits for the next one
+    // and plays at 30-45 fps judder. The lock measures each frame's work time (release to the first poll that finds
+    // the frame done) and, while frames overrun, writes the game's frame interval word (gp-0x7FAC, re-armed into the
+    // VBlank skip counter right after each release) to 1: an even 30 fps. The fps and seconds-per-frame globals stay
+    // at 60 / 1/60, so every step stays E-based (E = 2 each frame while locked = the game's own 30 fps steps).
+    // Lock: >= kLockSlow of the last 16 frames had work > kLockWorkMs. Unlock: kUnlockFast frames in a row with work
+    // <= kLockWorkMs; the stretch doubles (to 8x) each time the lock returns within 20 s of an unlock.
+    // PS2X_LOCK30_FAKE_WORK_MS=<ms> adds that to every measured work time (tests: forces the lock on light scenes).
+    constexpr double kLockWorkMs = 15.0;
+    constexpr int kLockSlow = 5, kUnlockFast = 150;
+    bool g_lock30On = false;
+    // PS2X_FORCE30_OVERLAYS=<index>[,<index>...]: overlay numbers (slot 0x860000) during which the interval is held at 1
+    // (30 fps) in 60 fps mode. 2026-12-01: at 60 fps the politact scene (#5) goes black after the cutscene.
+    uint64_t g_force30Mask = 0;
+    bool g_forceActive = false;
+    // PS2X_FORCE30_GLOBALS=1: while forced, also write the 30 fps values of the game's fps / seconds-per-frame globals
+    // (the hooks then see a native 30 fps game). Without it only the interval word changes (globals stay 60).
+    bool g_force30Globals = false, g_globals30 = false;
+    int g_intervalWritten = 0;
+    bool g_lockActive = false;
+    double g_lockFakeMs = 0.0;
+    uint16_t g_lockHistory = 0;             // last 16 frames, bit set = slow
+    int g_lockFastRun = 0, g_lockBackoff = 1;
+    bool g_workPending = false;             // a frame released, its ready poll not seen yet
+    std::chrono::steady_clock::time_point g_workStart;
+    std::chrono::steady_clock::time_point g_lastUnlock;
+    std::atomic<uint64_t> g_lockEngaged{0}, g_lockReleased{0}, g_lockFramesLocked{0}, g_lockFramesFree{0};
+
+    int popcount16(uint16_t v)
+    {
+        int n = 0;
+        for (; v; v = static_cast<uint16_t>(v & (v - 1u)))
+            ++n;
+        return n;
+    }
+
+    void lockWorkDone()
+    {
+        if (!g_lock30On || !g_workPending)
+            return;
+        g_workPending = false;
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_workStart).count() +
+                          g_lockFakeMs;
+        const bool slow = ms > kLockWorkMs;
+        g_lockHistory = static_cast<uint16_t>((g_lockHistory << 1) | (slow ? 1u : 0u));
+        g_lockFastRun = slow ? 0 : g_lockFastRun + 1;
+    }
+
+    // At a frame release (game thread), after lockWorkDone for the previous frame. Returns the interval to write
+    // (-1 = leave alone).
+    int lockDecideAtRelease()
+    {
+        if (!g_lock30On)
+            return -1;
+        g_workPending = true;
+        g_workStart = std::chrono::steady_clock::now();
+        if (!g_lockActive)
+        {
+            g_lockFramesFree.fetch_add(1, std::memory_order_relaxed);
+            if (popcount16(g_lockHistory) >= kLockSlow)
+            {
+                const auto now = std::chrono::steady_clock::now();
+                if (g_lastUnlock.time_since_epoch().count() != 0 && now - g_lastUnlock < std::chrono::seconds(20) &&
+                    g_lockBackoff < 8)
+                    g_lockBackoff *= 2;
+                g_lockActive = true;
+                g_lockFastRun = 0;
+                g_lockEngaged.fetch_add(1, std::memory_order_relaxed);
+                std::cout << "[kessen2] 30 lock: engaged (backoff x" << g_lockBackoff << ")" << std::endl;
+                return 1;
+            }
+        }
+        else
+        {
+            g_lockFramesLocked.fetch_add(1, std::memory_order_relaxed);
+            if (g_lockFastRun >= kUnlockFast * g_lockBackoff)
+            {
+                g_lockActive = false;
+                g_lockHistory = 0;
+                g_lastUnlock = std::chrono::steady_clock::now();
+                g_lockReleased.fetch_add(1, std::memory_order_relaxed);
+                std::cout << "[kessen2] 30 lock: released" << std::endl;
+                return 0;
+            }
+        }
+        return -1;
+    }
+
     void frameBusyGetter(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const uint32_t returnAddress = getRegU32(ctx, 31);
@@ -432,7 +533,10 @@ namespace
         {
             g_polls.fetch_add(1, std::memory_order_relaxed);
             if (busy != 0u)
+            {
                 kessen2::frameStatsReady(); // the frame's work is done (first such poll after a release)
+                lockWorkDone();
+            }
             if (busy != 0u && g_idleSkip.load(std::memory_order_relaxed))
             {
                 g_waits.fetch_add(1, std::memory_order_relaxed);
@@ -460,6 +564,34 @@ namespace
                     }
                 }
                 g_lastReleaseVsync = vsync;
+                if ((g_lock30On || g_force30Mask != 0u) && (gameUnlocked(rdram, getRegU32(ctx, 28)) || g_globals30))
+                {
+                    if (g_lock30On && !g_globals30)
+                        lockDecideAtRelease();
+                    const uint32_t ov = kessen2::overlayIndexInSlot(0x00860000u);
+                    const bool forced = ov < 64u && ((g_force30Mask >> ov) & 1u) != 0u;
+                    if (forced != g_forceActive)
+                    {
+                        g_forceActive = forced;
+                        std::cout << "[kessen2] 30 lock: overlay #" << ov << (forced ? " forces 30 fps" : " left, back to normal")
+                                  << std::endl;
+                    }
+                    const int want = (g_lockActive || g_forceActive) ? 1 : 0;
+                    const uint32_t gp = getRegU32(ctx, 28);
+                    const bool wantGlobals30 = g_force30Globals && g_forceActive;
+                    if (wantGlobals30 != g_globals30)
+                    {
+                        // The setter's values (it also writes the interval word): 30 fps while forced, else back to 60.
+                        writeTimingGlobals(rdram, gp, wantGlobals30 ? 1 : 0);
+                        g_globals30 = wantGlobals30;
+                        g_intervalWritten = wantGlobals30 ? 1 : 0;
+                    }
+                    if (!g_globals30 && want != g_intervalWritten)
+                    {
+                        g_intervalWritten = want;
+                        writeGuestU32(rdram, gp - 0x7FACu, static_cast<uint32_t>(want));
+                    }
+                }
                 frameSwitchAtRelease(rdram, getRegU32(ctx, 28), vsync);
                 snapshotAtRelease(rdram, vsync);
             }
@@ -560,14 +692,43 @@ namespace
             g_objectUpdateOriginal = runtime.hasFunction(kObjectUpdate) ? runtime.lookupFunction(kObjectUpdate) : nullptr;
             g_vecScaleOriginal = runtime.hasFunction(kVecScale) ? runtime.lookupFunction(kVecScale) : nullptr;
             g_clothOriginal = runtime.hasFunction(kClothUpdate) ? runtime.lookupFunction(kClothUpdate) : nullptr;
-            const bool ok = g_objectUpdateOriginal && g_vecScaleOriginal && g_clothOriginal &&
+            // PS2X_CLOTH_FIX=0 leaves the cloth update alone (test: black screen after the politact cutscene at 60 fps).
+            const char *cf = std::getenv("PS2X_CLOTH_FIX");
+            const bool clothHook = !(cf && *cf == '0');
+            const bool ok = g_objectUpdateOriginal && g_vecScaleOriginal && (g_clothOriginal || !clothHook) &&
                             runtime.replaceFunction(kObjectUpdate, objectUpdate) &&
                             runtime.replaceFunction(kVecScale, vecScale) &&
-                            runtime.replaceFunction(kClothUpdate, clothUpdate);
+                            (!clothHook || runtime.replaceFunction(kClothUpdate, clothUpdate));
+            if (!clothHook)
+                std::cout << "[kessen2] cloth hook OFF (PS2X_CLOTH_FIX=0)" << std::endl;
             std::cout << "[kessen2] anim scale (object update 0x13FDD0, speed x E/2 when unlocked; scale helper "
                          "0x127B58 at its 8 call sites gets the original; cloth update 0x16CA40 at 30 steps a second): "
                       << (ok ? "installed" : "FAILED") << std::endl;
             g_animScaleOn = ok;
+            if (const char *fo = std::getenv("PS2X_FORCE30_OVERLAYS"); ok && fo && *fo)
+            {
+                for (const char *p = fo; *p;)
+                {
+                    char *end = nullptr;
+                    const unsigned long n = std::strtoul(p, &end, 10);
+                    if (end == p)
+                        break;
+                    if (n < 64u)
+                        g_force30Mask |= 1ull << n;
+                    p = (*end == ',') ? end + 1 : end;
+                }
+ g_force30Globals = std::getenv("PS2X_FORCE30_GLOBALS") && *std::getenv("PS2X_FORCE30_GLOBALS") == '1';
+                std::cout << "[kessen2] 30 fps forced in overlays (globals " << (g_force30Globals ? "30" : "60") << "), mask 0x" << std::hex << g_force30Mask << std::dec << std::endl;
+            }
+            if (const char *l = std::getenv("PS2X_FPS60_LOCK30"); ok && l && *l == '1')
+            {
+                g_lock30On = true;
+                if (const char *f = std::getenv("PS2X_LOCK30_FAKE_WORK_MS"); f && *f)
+                    g_lockFakeMs = std::atof(f);
+                std::cout << "[kessen2] 30 lock armed (work > " << kLockWorkMs << " ms in " << kLockSlow
+                          << " of 16 frames locks, " << kUnlockFast << " fast frames release)"
+                          << (g_lockFakeMs > 0.0 ? " FAKE WORK ADDED" : "") << std::endl;
+            }
         }
         if (const char *v = std::getenv("PS2X_FRAME_INTERVAL_AT"); v && *v)
         {
@@ -607,6 +768,10 @@ namespace kessen2
     {
         if (!g_animScaleOn)
             return;
+        if (g_lock30On)
+            std::cout << "[kessen2] 30 lock stats: engaged=" << g_lockEngaged.load() << " released=" << g_lockReleased.load()
+                      << " frames_locked=" << g_lockFramesLocked.load() << " frames_free=" << g_lockFramesFree.load()
+                      << std::endl;
         std::cout << "[kessen2] anim scale stats: updates scaled=" << g_animScaled.load()
                   << " not_returned=" << g_animNotReturned.load() << " helper fixed per site:";
         for (int i = 0; i < 8; ++i)

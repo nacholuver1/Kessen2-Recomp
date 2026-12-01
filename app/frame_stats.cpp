@@ -46,7 +46,11 @@ namespace kessen2
 
     namespace
     {
-        const bool g_on = std::getenv("PS2X_PERF_LOG") != nullptr;
+        bool g_onFn()
+        {
+            static const bool on = std::getenv("PS2X_PERF_LOG") != nullptr;
+            return on;
+        }
 
         uint64_t nowNs()
         {
@@ -186,7 +190,7 @@ namespace kessen2
 
     void frameStatsStart(PS2Runtime &runtime)
     {
-        if (!g_on || g_watcher.joinable())
+        if (!g_onFn() || g_watcher.joinable())
             return;
         g_runtime = &runtime;
         g_tsc0 = __rdtsc();
@@ -226,7 +230,7 @@ namespace kessen2
 
     void frameStatsRelease()
     {
-        if (!g_on)
+        if (!g_onFn())
             return;
         g_start = snap();
         vu1WorkerQueueMaxTake();
@@ -240,7 +244,7 @@ namespace kessen2
 
     void frameStatsReady()
     {
-        if (!g_on || !g_inFrame)
+        if (!g_onFn() || !g_inFrame)
             return;
         g_inFrame = false;
         g_frameStartNs.store(0, std::memory_order_release);
@@ -347,7 +351,7 @@ namespace kessen2
 
     std::string frameStatsLine()
     {
-        if (!g_on)
+        if (!g_onFn())
             return {};
         Acc a;
         {

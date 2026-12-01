@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <io.h>
 #include <iostream>
+#include <thread>
 
 namespace kessen2
 {
@@ -116,12 +118,34 @@ namespace kessen2
         // Our own console window (double-click start): close it. A console we were started from stays.
         DWORD pids[2];
         const bool ownConsole = GetConsoleProcessList(pids, 2) == 1;
+        // One handle for both streams (two handles on one file overwrite each other's bytes), also made the process's
+        // standard handles so code writing straight to them lands in the log. A flush thread writes the stdio buffer
+        // out twice a second: an Alt+F4 or a crash must not lose the log (2026-12-01: a played session left 0 bytes).
         if (!_wfreopen(file.wstring().c_str(), L"w", stdout))
             return;
-        _wfreopen(file.wstring().c_str(), L"a", stderr);
-        std::setvbuf(stdout, nullptr, _IOLBF, 4096);
+        _dup2(_fileno(stdout), _fileno(stderr));
+        if (const intptr_t h = _get_osfhandle(_fileno(stdout)); h != -1)
+        {
+            SetStdHandle(STD_OUTPUT_HANDLE, reinterpret_cast<HANDLE>(h));
+            SetStdHandle(STD_ERROR_HANDLE, reinterpret_cast<HANDLE>(h));
+        }
+        std::setvbuf(stdout, nullptr, _IOFBF, 1 << 16);
         std::setvbuf(stderr, nullptr, _IONBF, 0);
         std::ios::sync_with_stdio(true);
+        // 2026-12-01: after the redirect only cerr reached the file (cout lines were lost); cout now writes through
+        // cerr's buffer, which is the stream that is known to arrive.
+        std::cout.rdbuf(std::cerr.rdbuf());
+        std::fputs("[kessen2] log opened\n", stdout);
+        std::fflush(stdout);
+        std::thread([]
+                    {
+                        for (;;)
+                        {
+                            Sleep(500);
+                            std::fflush(stdout);
+                        }
+                    })
+            .detach();
         if (ownConsole)
             FreeConsole();
     }

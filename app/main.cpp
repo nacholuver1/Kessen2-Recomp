@@ -444,6 +444,16 @@ int main(int argc, char *argv[])
             if (!std::getenv(name))
                 _putenv_s(name, value.c_str());
         };
+        if (s.diagnostics)
+            setDefault("PS2X_PERF_LOG", "1");
+        if (s.fps60)
+        {
+            setDefault("PS2X_FRAME_INTERVAL", "0");
+            setDefault("PS2X_ANIM_SCALE", "1");
+            setDefault("PS2X_FPS60_LOCK30", "1");
+            setDefault("PS2X_FORCE30_OVERLAYS", "5");
+            setDefault("PS2X_FORCE30_GLOBALS", "1");
+        }
         setDefault("K2_GS_RENDERER", s.renderer);
         setDefault("K2_GS_AA", s.antiAliasing);
         setDefault("K2_GS_FILTER", s.textureFilter);
@@ -451,6 +461,8 @@ int main(int argc, char *argv[])
         setDefault("K2_GS_EDGEAA", s.edgeAA ? "1" : "0");
         // Loop cost (the fork reads PS2X_LOOP_CYCLES once, at its first checkpoint, after this).
         setDefault("PS2X_LOOP_CYCLES", std::to_string(s.eeLoopCycles));
+        std::cout << "[kessen2] diagnostics setting " << (s.diagnostics ? "on" : "off") << ", PS2X_PERF_LOG "
+                  << (std::getenv("PS2X_PERF_LOG") ? "set" : "NOT set") << " (timing lines need both)" << std::endl;
         kessen2::playerConfigure(opt.aspect);
         std::cout << "[kessen2] player mode: ee_loop_cycles " << (std::getenv("PS2X_LOOP_CYCLES") ? std::getenv("PS2X_LOOP_CYCLES") : "?")
                   << ", aspect " << s.aspect << ", display " << int(s.display) << ", internal resolution "

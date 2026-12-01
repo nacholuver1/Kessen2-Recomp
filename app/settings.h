@@ -27,21 +27,23 @@ namespace kessen2
 
     struct Settings
     {
-        std::string aspect = "auto";             // auto (the screen's shape), 4:3, 16:10, 16:9, 21:9, 32:9
+        std::string aspect = "16:9";             // auto (the screen's shape), 4:3, 16:10, 16:9, 21:9, 32:9
         DisplayMode display = DisplayMode::Borderless;
         int resWidth = 0, resHeight = 0;          // Fullscreen: the display mode; Windowed: the window. 0 = desktop
-        int upscale = 2;                          // internal resolution, 1..6 x native
+        int upscale = 6;                          // internal resolution, 1..6 x native
         std::string renderer = "d3d11";           // d3d11, d3d12, vulkan
-        std::string antiAliasing = "off";         // off, fxaa, smaa
+        std::string antiAliasing = "fxaa";        // off, fxaa, smaa
         std::string textureFilter = "ps2";        // ps2, forced, forced_sprites, nearest
-        int anisotropy = 0;                       // 0, 2, 4, 8, 16
-        bool edgeAA = false;                      // PS2 AA1 edge anti-aliasing
+        int anisotropy = 16;                     // 0, 2, 4, 8, 16
+        bool edgeAA = true;                       // PS2 AA1 edge anti-aliasing
         int volume = 100;                         // 0..100
         // Guest EE cycles a recompiled loop iteration costs (the runtime's default is 32). 4 (8 before) removes the game's
         // allocator hitches (team meeting 23c, 2026-11-30); 32 = the old timing. Advanced: no launcher row.
         int eeLoopCycles = 4;
         bool movies43 = true;                     // movies at 4:3 with black bars (false: stretched)
-        bool fpsCounter = false;                  // F1 switches it in game
+        bool fpsCounter = true;                   // F1 switches it in game
+        bool diagnostics = false;                 // per-frame timing lines in the log (PS2X_PERF_LOG), for dip hunting
+        bool fps60 = false;                       // experimental: run at 60 fps (the game's own rate is 30)
         bool rumble = true;
         bool cardBackup = true;                   // copy the memory card to backups\ at each start (last 5 kept)
         bool launcher = true;                     // show the launcher at start

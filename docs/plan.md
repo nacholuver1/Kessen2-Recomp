@@ -1171,3 +1171,56 @@ insert near 3% of samples.
     the same ~16-21 ns per guest cycle as busy frames (19): more work, not slower work.
   - 4678 and 7730: 35.5 ms, same shape (2.3 Mcyc). 11619: 316 ms, a load (game CPU 314 ms, no CD reads in the frame).
 - Next lead: profile the 9343 cluster with the in-process sampler (`app/ee_sampler.cpp`) to name the game code.
+
+### 30 lock for 60 fps mode (2026-12-01, `PS2X_FPS60_LOCK30=1`, uncommitted; exe 14:11)
+- `app/kessen2_overrides.cpp`: per frame the work time (release to the first poll that finds the frame done) is
+  measured; >= 5 of the last 16 frames over 15 ms lock the game's frame interval word (gp-0x7FAC) to 1 (even 30 fps);
+  150 fast frames in a row release it to 0 (the stretch doubles, up to 8x, when the lock returns within 20 s). fps and
+  seconds-per-frame globals stay 60 / 1/60, so all steps stay E-based (E = 2 while locked = the game's own 30 fps
+  steps). Only acts while the game is unlocked: 30 fps mode untouched. Launcher "60 FPS" row sets it (main.cpp).
+  Test aid: `PS2X_LOCK30_FAKE_WORK_MS=<ms>` adds to the measured work. Log: `30 lock: engaged/released`, stats line.
+- Test: `sh work/fps-lock-test.sh` (A 30 fps, B 60 fps + lock + 22 ms fake work, war-council window) then
+  `fps-assert.py --scene lock`: frame counter 0.5 per VBlank and interval word 1. Old build (wa3/wb3) FAILS both
+  (ratio 2.000, word 0); new build (la/lb) PASSES (ratio 1.000, 29/29). Locked run: 1,240 locked frames, E = 2 for 1,238.
+  Scene words are not compared (the locked run's scene drifts from the 30 fps run's).
+- Eye test open: engage/release behaviour in battle, cape, no judder.
+- Black screen at the end of the politact cutscene (2026-12-01, user's play, windowed): the game stays alive at 60 fps
+  but warconf (council) never loads. Bisect: 30 fps reaches the council; 60 fps with all hooks + lock black; 60 fps
+  with cloth hook off (`PS2X_CLOTH_FIX=0`, new switch) black; plain `PS2X_FRAME_INTERVAL=0` with no hooks
+  (`PS2X_ANIM_SCALE=0`) black. So it is the unlock itself (a game wait or fade tied to the frame rate), not the lock,
+  cloth or animation hooks; the 09:57 run passed only because the cutscene was skipped by input. Lock never engaged in
+  that scene (frames ~12 ms). Next: snapshots (`PS2X_RAM_DUMP_AT`) at the black state vs the 30 fps council start, find the
+  word the scene waits on. Note: in player mode (no --no-launcher/--seconds) kessen2.ini's fps60 row applies the
+  60 fps switches unless PS2X_* is set explicitly.
+- Black screen workaround (2026-12-01, user's test, exe 14:55): `PS2X_FORCE30_OVERLAYS=5` (overlay #5 politact) alone (interval 1,
+  fps globals still 60) stayed black; adding `PS2X_FORCE30_GLOBALS=1` (while overlay #5 is loaded, also write the setter's
+  30 fps values: fps 30, 1/30 s; back to the 60 values on leaving) reached the council: "worked". So that scene reads the
+  fps / seconds-per-frame globals at 60 and breaks (the user's guess: a fade that never completes; not verified). Both
+  are now defaults of the launcher's 60 FPS row (main.cpp). Cause not located (the fade word); the workaround is per
+  overlay, other scenes may need entries (`PS2X_FORCE30_OVERLAYS=5,<n>`). Eye test of the lock in battle still open.
+
+### 60 fps PARKED (2026-12-01, user's decision after the battle test)
+- Battle test of the 30 lock (exe 14:59, `work/sessions/lock-battle-20261201-1502`): the lock engaged on entering the battle
+  (#40) and held an even 30 (frames 20-30 ms, none over 33), as designed; but with the black-screen workaround (overlay #5
+  held at 30, plus the fps globals) and battles that are mostly over budget, the user judged 60 fps "not practical".
+- Parked: focus on a solid 30 fps with the efficiency improvements already made. All 60 fps code stays in the tree behind
+  switches (launcher row "60 FPS (experimental)" off by default; PS2X_FRAME_INTERVAL, PS2X_ANIM_SCALE, PS2X_FPS60_LOCK30,
+  PS2X_FORCE30_OVERLAYS/GLOBALS, PS2X_CLOTH_FIX, PS2X_LOCK30_FAKE_WORK_MS); 30 fps is untouched when they are off.
+- Open if resumed: cause of the politact black screen at 60 (a fade or other scene code reading the fps globals; the
+  workaround is per overlay), battle frames at 20-30 ms (profile: no single cheap fix), uncommitted files (ee_sampler,
+  launcher, main, settings, overrides, overlay_manager, work/fps-assert.py, work/fps-lock-test.sh, work/meeting-black,
+  work/meeting-lock30).
+
+### Player-mode start bug: env defaults applied too late (2026-12-01, found from the first shortcut log with Diagnostics on)
+- The desktop shortcut starts the exe in player mode, which sets defaults (PS2X_VU1_THREAD=1, PS2X_PERF_LOG from the Diagnostics
+  setting, ...) in main(). Code that read the variable at program load (namespace-scope `static`/`const`) had already run:
+  `g_vu1ThreadMode` (app/vu1_microvu.cpp) read 0, so every player-mode start ran VU1 inline on the game thread (log:
+  `worker stream=0.0 ... sends=0`, `[perf:slow] ... vu1=5.5 xgkick=4.2` on the game thread, 38-47 ms frames and 17-25 fps
+  stretches in the big battle with game thread CPU = wall) and the timing lines were missing.
+- Fixes (exe 16:3x): `vu1ThreadMode()` and the four PS2X_PERF_LOG modules read at first use; `app/early_env.cpp`
+  (`#pragma init_seg(compiler)`) applies `diagnostics = on` from kessen2.ini before any static initializer; startup line
+  `[kessen2] diagnostics setting ... PS2X_PERF_LOG set/NOT set`; log redirect (one handle, flush thread, cout via cerr);
+  settings defaults = the user's launcher choices (16:9, 6x, FXAA, aniso 16, edge AA, FPS counter); desktop shortcut
+  `Kessen II 30fps.lnk` (start in D:\Kessen II).
+- Check next: log line `[vu1] worker thread: mode 1` and `worker stream` sends > 0 in the big battle; then the volley.
+- Result (16:46 run, exe 16:35): worker mode 1; game_fps median 29.8 (max 30.0), 2,394 frames: 95% under 25 ms, 99% under 33.3 ms; the few over 40 ms are scene loads. User: rock solid at 30, volley screenshots taken.

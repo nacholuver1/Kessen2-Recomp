@@ -242,6 +242,8 @@ namespace kessen2
             else if (k == "movies" && (v == "4:3" || v == "stretch"))
                 s.movies43 = (v != "stretch");
             else if (k == "fps_counter" && parseBool(v, b)) s.fpsCounter = b;
+            else if (k == "fps60" && parseBool(v, b)) s.fps60 = b;
+            else if (k == "diagnostics" && parseBool(v, b)) s.diagnostics = b;
             else if (k == "rumble" && parseBool(v, b)) s.rumble = b;
             else if (k == "card_backup" && parseBool(v, b)) s.cardBackup = b;
             else if (k == "launcher" && parseBool(v, b)) s.launcher = b;
@@ -280,6 +282,8 @@ namespace kessen2
           << "volume = " << s.volume << "              # 0 to 100\n"
           << "movies = " << (s.movies43 ? "4:3" : "stretch") << "              # 4:3 (black bars) or stretch\n"
           << "fps_counter = " << (s.fpsCounter ? "on" : "off") << "          # F1 in game\n"
+          << "fps60 = " << (s.fps60 ? "on" : "off") << "              # experimental: 60 fps instead of the game's 30\n"
+          << "diagnostics = " << (s.diagnostics ? "on" : "off") << "      # frame timing lines in logs\\kessen2.log (for finding dips)\n"
           << "rumble = " << (s.rumble ? "on" : "off") << "\n"
           << "card_backup = " << (s.cardBackup ? "on" : "off") << "          # copy the memory card to backups\\ at each start\n"
           << "launcher = " << (s.launcher ? "on" : "off") << "              # show the launcher at start (--launcher shows it anyway)\n"

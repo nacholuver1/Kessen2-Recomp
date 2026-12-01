@@ -61,7 +61,11 @@ namespace kessen2
         std::atomic<uint64_t> g_programs{0};
         std::atomic<uint64_t> g_budgetStops{0};
         // PS2X_PERF_LOG: host time inside runProgram (the program and the XGKICK packets it sends).
-        const bool g_perfLog = std::getenv("PS2X_PERF_LOG") != nullptr;
+        bool g_perfLogFn()
+        {
+            static const bool on = std::getenv("PS2X_PERF_LOG") != nullptr;
+            return on;
+        }
         std::atomic<uint64_t> g_perfNs{0};
         // PS2X_PERF_LOG, per-frame worker split (2026-11-30, the 10 slow battle frames): time in processVIF1Data on
         // the worker (whole send), in XGKICK hand-offs to the GIF (submitGifPacket, inside the program time), and the
@@ -100,7 +104,7 @@ namespace kessen2
 
         void onXgkick(void *user, const uint8_t *packet, uint32_t bytes, uint32_t /*startQw*/)
         {
-            if (g_perfLog)
+            if (g_perfLogFn())
             {
                 const uint64_t t0 = perfNow();
                 static_cast<PS2Memory *>(user)->submitGifPacket(GifPathId::Path1, packet, bytes);
@@ -126,11 +130,17 @@ namespace kessen2
     // access, EE access to VU1 memory, PATH3 sends; mode 2 also before every UNPACK (safe mode for diagnosis).
     // kzvu rule: all VU1 calls (init, config, execute, MicroWritten, XGKICK) on the worker, which binds itself first.
     // Mode 0 (default): none of this runs.
-    const int g_vu1ThreadMode = []
+    // Read at first use, not at program load: player mode sets PS2X_VU1_THREAD=1 in main(), after static
+    // initialization (2026-12-01: read at load, every player-mode start ran VU1 inline on the game thread).
+    int vu1ThreadMode()
     {
-        const char *v = std::getenv("PS2X_VU1_THREAD");
-        return (v && *v) ? std::atoi(v) : 0;
-    }();
+        static const int mode = []
+        {
+            const char *v = std::getenv("PS2X_VU1_THREAD");
+            return (v && *v) ? std::atoi(v) : 0;
+        }();
+        return mode;
+    }
 
     struct StreamJob
     {
@@ -192,16 +202,16 @@ namespace kessen2
                 g_workerBusy = true;
                 lock.unlock();
                 g_streamFbrst = job.fbrst;
-                const uint64_t t0 = g_perfLog ? perfNow() : 0u;
-                const uint64_t kick0 = g_perfLog ? g_xgkickNs.load(std::memory_order_relaxed) : 0u;
-                if (g_perfLog)
+                const uint64_t t0 = g_perfLogFn() ? perfNow() : 0u;
+                const uint64_t kick0 = g_perfLogFn() ? g_xgkickNs.load(std::memory_order_relaxed) : 0u;
+                if (g_perfLogFn())
                 {
                     g_jobKickMaxNs = 0;
                     timelineAdd('S', t0, 0, 0, 0, 0);
                     g_workerCpuStart.store(GetCurrentProcessorNumber(), std::memory_order_relaxed);
                 }
                 g_runtime->memory().processVIF1Data(job.bytes.data(), static_cast<uint32_t>(job.bytes.size()));
-                if (g_perfLog)
+                if (g_perfLogFn())
                 {
                     const uint64_t t1 = perfNow();
                     g_workerStreamNs.fetch_add(t1 - t0, std::memory_order_relaxed);
@@ -247,7 +257,7 @@ namespace kessen2
     // The fork's ps2xVu1Sync hook (game thread): wait until the worker is idle, then apply its results.
     void vu1Sync(int kind)
     {
-        if (kind < 0 || kind > 8 || (kind == 8 && g_vu1ThreadMode != 2))
+        if (kind < 0 || kind > 8 || (kind == 8 && vu1ThreadMode() != 2))
             return;
         if (std::this_thread::get_id() == g_workerId)
             return; // a GIF packet the worker itself submitted
@@ -300,10 +310,10 @@ namespace kessen2
                                 { return g_streamJobs.size() < 64u; });
             }
             g_streamJobs.push_back(std::move(job));
-            if (g_perfLog) // E = queued (after any backpressure wait); the timeline mutex is a leaf lock
+            if (g_perfLogFn()) // E = queued (after any backpressure wait); the timeline mutex is a leaf lock
                 timelineAdd('E', perfNow(), 0, static_cast<uint32_t>(g_streamJobs.back().bytes.size() / 1024u),
                             context ? getRegU32(context, 31) : 0u, context ? context->pc : 0u);
-            if (g_perfLog && g_streamJobs.size() > g_queueMax.load(std::memory_order_relaxed))
+            if (g_perfLogFn() && g_streamJobs.size() > g_queueMax.load(std::memory_order_relaxed))
                 g_queueMax.store(g_streamJobs.size(), std::memory_order_relaxed); // writers hold g_workerMutex
             g_workerIdle.store(false, std::memory_order_release);
         }
@@ -332,7 +342,7 @@ namespace kessen2
             kzvuSetFBRST(fbrst);
             kzvuSetTop(top, itop);
 
-            if (g_perfLog)
+            if (g_perfLogFn())
             {
                 const auto t0 = std::chrono::steady_clock::now();
                 kzvuExecute(startPcOrContinue, kProgramCycleBudget);
@@ -538,7 +548,7 @@ namespace kessen2
         // the real VU0 state and the game thread's first VU0 compile crashed (2026-11-30). The worker starts after init
         // and only runs programs.
         const bool initOk = kzvuInit(config, &error);
-        if (initOk && g_vu1ThreadMode != 0 && engine == Vu1Engine::MicroVU)
+        if (initOk && vu1ThreadMode() != 0 && engine == Vu1Engine::MicroVU)
             startWorker();
         if (!initOk)
         {
@@ -602,8 +612,8 @@ namespace kessen2
         {
             ps2xSetVu1SyncHook(&vu1Sync);
             ps2xSetVif1StreamHook(&streamHook);
-            std::cout << "[vu1] worker thread: mode " << g_vu1ThreadMode
-                      << (g_vu1ThreadMode == 2 ? " (safe: waits before every UNPACK)" : "") << std::endl;
+            std::cout << "[vu1] worker thread: mode " << vu1ThreadMode()
+                      << (vu1ThreadMode() == 2 ? " (safe: waits before every UNPACK)" : "") << std::endl;
         }
         std::cout << "[vu1] engine: " << (g_engine == Vu1Engine::MicroVU ? "PCSX2 microVU" : "PCSX2 VU interpreter")
                   << " (kzvu)" << std::endl;
@@ -626,7 +636,7 @@ namespace kessen2
                   << ", backpressure waits " << g_streamBackpressure.load() << std::endl;
         static const char *kKinds[9] = {"shutdown", "mpg", "flush", "direct", "reg_read", "reg_write", "vu1_mem", "path3",
                                         "unpack"};
-        std::cerr << "[vu1] worker stats: mode " << g_vu1ThreadMode << ", programs " << g_workerPrograms.load()
+        std::cerr << "[vu1] worker stats: mode " << vu1ThreadMode() << ", programs " << g_workerPrograms.load()
                   << ", wait time " << g_syncWaitNs.load() / 1000000ull << " ms; waits (blocked/calls):";
         for (int k = 0; k < 9; ++k)
             std::cerr << " " << kKinds[k] << "=" << g_syncWaited[k].load() << "/" << g_syncCalls[k].load();

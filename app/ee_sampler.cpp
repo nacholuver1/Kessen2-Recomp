@@ -214,6 +214,11 @@ namespace kessen2
             { return runtime->memory().gs().vsyncTick.load(std::memory_order_acquire); };
             while (!g_stop.load() && vsync() < g_fromVsync)
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            // PS2X_EE_SAMPLE_TRIGGER=<file>: for a play session, start only once that file exists (made by hand
+            // when the scene to measure is on screen); the window is then PS2X_EE_SAMPLE_SECONDS long.
+            if (const char *trig = std::getenv("PS2X_EE_SAMPLE_TRIGGER"); trig && *trig)
+                while (!g_stop.load() && GetFileAttributesA(trig) == INVALID_FILE_ATTRIBUTES)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
             if (g_stop.load())
                 return;
             HANDLE thread = findGameThread();
