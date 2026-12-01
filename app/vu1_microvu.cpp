@@ -38,6 +38,7 @@ void ps2xSetExternalVu0Memory(uint8_t *code, uint8_t *data) noexcept;
 void ps2xSetVu0MicroprogramHandler(bool (*handler)(PS2Runtime &, R5900Context *, uint32_t)) noexcept;
 void ps2xSetVu1SyncHook(void (*hook)(int kind)) noexcept;
 void ps2xSetVif1StreamHook(bool (*hook)(PS2Memory &memory, std::vector<uint8_t> &&bytes)) noexcept;
+void ps2xRecycleChainBuffer(std::vector<uint8_t> &&buf) noexcept;
 
 namespace kessen2
 {
@@ -138,6 +139,9 @@ namespace kessen2
                 lock.unlock();
                 g_streamFbrst = job.fbrst;
                 g_runtime->memory().processVIF1Data(job.bytes.data(), static_cast<uint32_t>(job.bytes.size()));
+                // Give the buffer back for the next send (2026-11-30 clash profile: regrowing ~4 MB per send was
+                // a third of the game thread's busy time).
+                ps2xRecycleChainBuffer(std::move(job.bytes));
                 lock.lock();
                 g_workerBusy = false;
                 if (g_workerCalls.empty() && g_streamJobs.empty())

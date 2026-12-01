@@ -804,3 +804,83 @@ Order as agreed in meeting 16 (A, B; C was not needed).
 - K=4 (2026-11-30, night): battle stretch 29.95 fps, 0 frames over 50 ms (K=8: 6 at ~55 ms, now 40-48 ms), loading
   frame 1.04 s (same as 32 and 8; K=0 3.17 s). Regression: save-load 3/3 good, movies/story same scene loads, 60.00
   VBlank/s, 0 underruns, story-scene shots the same moments (small real-time animation drift). Default is now 4.
+- Clash profile (2026-11-30, night): sampler on the battle replay (work/runan-play4.rec, K=4, VU1 worker, GS 4x) over
+  VBlank 22,405-26,005, the heavy-clash windows with the remaining 33-48 ms frames: `work/prof-clash.txt` (30,794
+  samples), run log `work/profclash.log` ([perf:frame] lines). First look: 58% waiting (idle/sync), memmove 8.4%,
+  memchr 3.3%, advanceEeTimers 2.4%, NtFreeVirtualMemory 1.6%. Analysis handed to a new session.
+
+## Clash profile analysis (2026-11-30, night)
+Source: `work/prof-clash.txt` (VBlank 22,405-26,005), compared with `work/prof4.txt` (before the VU1 worker).
+Busy time = samples outside `RtlSleepConditionVariableSRW` (idle VBlank wait 13,115 + VU1-worker sync 4,918):
+12,587 of 30,794 samples. One sample is ~1.9 ms of wall time (the sampler got ~510 samples/s), so a share of all
+samples x 33.3 ms = ms per game frame.
+
+**Caveat: the profiled range has no late frames.** `loop-compare.sh 22400 26000` gives 0 frames over 33.3 ms in both
+`profclash.log` and `loop4.log`; the 33-48 ms frames sit in VBlank ~9,600-21,000 (9,000-21,500: profclash 12, loop4 22). The
+profile still shows the per-frame costs; the clash frames send larger VIF1 chains, so item 1 grows with them.
+
+Ranked (share of busy time):
+1. **VIF1 chain buffers are no longer recycled: ~36% of busy (up to ~45% with the heap frees).**
+   `_Insert_counted_range` 4,477 samples inclusive (14.5% of all; was 2.8% in prof4), all from `PS2Memory::writeIORegister`
+   <- `submitDmaSend` <- `sceDmaSendI`; under it `memmove` 2,584, `memchr` 1,024 (both leaf <- insert), `_Change_array`
+   494 (reallocation). `NtFreeVirtualMemory` 501 (<- "RtlCharToInteger", a misnamed heap internal), `free_base` 652 and
+   `RtlSizeHeap` 857 are big-block frees, most likely the old arrays dropped while the vector grows.
+   Cause: fork `ps2xRuntime/src/lib/ps2_memory.cpp` builds each chain in `chainBuf = takeChainBuffer()` (395878a: spare
+   buffers so a send reuses capacity). With the VU1 worker on, the VIF1 stream hook (260489c, line ~2508) moves
+   `p.chainData` to the worker (`app/vu1_microvu.cpp` `streamHook` -> `StreamJob::bytes`), which frees it, so
+   `recycleChainBuffers` sees capacity 0 and every send regrows a vector from empty: ~25 reallocations to the average
+   3.8 MB per send (`[vu1] worker stream: sends 16786, MB 63540`), each on fresh pages (page faults, zeroing).
+   Fix: the worker hands the emptied vector back. Fork: `ps2xRecycleChainBuffer(std::vector<uint8_t>&&)` in
+   ps2_memory.cpp, a mutex-guarded spare list that `takeChainBuffer` also drains; raise the 8 MB cap (clash chains may be
+   bigger; keep the count cap). App: call it after the worker finishes a job, declared in vu1_microvu.cpp like
+   `ps2xSetVif1StreamHook` (no runtime-header change, so no full rebuild). The direct-mode path that fills `bytes` from
+   scratch (line ~2535) can take a spare buffer too.
+   Expected: insert back to the prof4 level, ~4.8 -> ~0.9 ms per game frame in this stretch, plus part of the ~0.7 ms of
+   frees; more in clash frames. That should clear most 33-40 ms frames, not all of the 40-48 ms ones.
+2. **EE scheduler and timers: ~8-9%.** `EeScheduler::advanceGuestCycles` 964 (`PS2Memory::advanceEeTimers` 735 self),
+   `processPendingEvents` 1,152, `checkpointDue` 853 (overlapping). ~0.6-0.9 ms/frame. Next step only after item 1: count
+   calls per second and what advanceEeTimers does per call (it runs at every checkpoint).
+3. **Inline IOP + SPU2: ~6.6%.** `IopEmulator::Impl::runCycles` 827, of which `mixSpu2` 466 (`IopSpu2::generate` 435).
+   ~0.5 ms/frame; SPU2 mixing could move off the game thread, but it is small.
+4. **Locks and clocks: ~6.7%.** `Mtx_lock/unlock` 482 (GIF arbiter / worker queue; ~190k GS packets/s),
+   `QueryPerformanceCounter` 367 (likely the PERF_LOG timing; players run without it). Measure before touching.
+5. Generated game code and memory accessors (`translateAddress` 393, `inRange` 259, Load/Store): the remaining ~40%,
+   spread thin (top function `FUN_00104f40` 0.8%). No single target.
+Not busy, for the record: `sceGsSyncPath` -> `vu1Sync` waits 4,918 samples (~2.7 ms/frame); the late-frame split shows
+vu1wait ~0 in the slow frames, so it is slack, not a cause.
+
+Proof of concept for item 1 (after the user's OK): build the fork lib + app (no game-code rebuild), one battle replay
+(`work/frame-diag.sh`, same length as profclash, ~6.5 min, hands off), then
+`bash work/loop-compare.sh 9000 21500 work/profclash.log work/loop4.log work/<new>.log` (the clash windows) and the same
+over 22400 26000. Success: fewer frames over 33.3 ms than both baselines (12, 22) and the 25-33 ms bins shrinking; same
+scene loads, 60.00 VBlank/s, 0 underruns. Optional second check: a sampler run over the same range should show the
+insert near 3% of samples.
+
+### Chain-buffer recycle fix: first replay (2026-11-30, 20:28-20:36), void
+- Fix (uncommitted): fork `ps2_memory.cpp` `ps2xRecycleChainBuffer` + mutex-guarded returned list drained by
+  `takeChainBuffer` (also used by the direct VIF1 path); app `vu1_microvu.cpp` worker hands `job.bytes` back after
+  `processVIF1Data`. Game-thread pool keeps 16 x 8 MB, returned list 8 x 16 MB, >= 64 KB. Codex: 2 low findings (lock
+  inside the noexcept's try; keep the old 8 MB pool cap), fixed; round 2 "no issues".
+- Replay `work/recycle1.log` (K=4, 450 s, reached VBlank 26,847): 97 frames over 33.3 ms in 9,000-21,500 vs loop4 22,
+  late frames dominated by VU1-worker wait (max 25-45 ms per 5 s vs ~10 ms in loop4), same VU1 programs/s as loop4
+  (in step). The user ran something else on the PC during this run, so it does not count; repeat.
+- Baseline alignment: `profclash.log` enters the battle (overlay #40) at VBlank 11,418, loop4 and recycle1 at ~8,415:
+  profclash VBlank ranges are ~3,000 later than the others. Compare with loop4 (or a fresh K=4 run), not profclash.
+  The clash profile's 22,405-26,005 is ~19,400-23,000 in loop4 terms.
+
+### Chain-buffer recycle fix: clean replay (2026-11-30, 21:01; PC idle)
+- `work/recycle2.log` (K=4, 480 s). The title path varies between replays: the battle (overlay #40) starts at VBlank
+  11,419 here and in profclash, 8,413-8,419 in loop4/recycle1, so compare battle-aligned ranges (240 s from #40).
+- Frame-time bins (ms), 240 s of battle:
+
+  | run | <=20 | 20-25 | 25-30 | 30-33 | 33-36 | 36-40 | 40-50 | 50+ |
+  |---|---|---|---|---|---|---|---|---|
+  | loop4 (K=4, before) | 3405 | 3284 | 486 | 23 | 11 | 5 | 6 | 0 |
+  | profclash (K=4, before, sampler on) | 3631 | 3378 | 205 | 6 | 3 | 3 | 6 | 0 |
+  | recycle2 (fix) | 6997 | 216 | 9 | 0 | 5 | 4 | 1 | 0 |
+
+  game_fps 29.96, 59.99 VBlank/s, 0 underruns, same scene loads; same worker stream volume (~4 MB/send).
+- Frames over 33.3 ms: 22 / 12 -> 10. The rest is now the VU1 worker: each of the 10 waits 13-15 ms on it
+  (`vu1wait`), on top of ~20-25 ms of game-thread work. Next target: the worker's own time in heavy frames (VIF1
+  unpack + microVU), not the game thread. recycle1 (97 late) was spoiled by another program running.
+- Status: implemented, measured (1 replay). Not committed; play copy `out/play-vu1` not updated yet.
