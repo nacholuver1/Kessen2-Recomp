@@ -733,3 +733,71 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   try the same at the windowed size (an upscaling artifact of PCSX2's hardware GS at a larger output?).
 - Launcher fix: PowerShell 5 with ErrorActionPreference=Stop treated the game's first stderr line as a script
   error and killed the game; the game now runs through cmd with plain redirection (UTF-8 log).
+
+## 60 fps test (2026-11-30)
+- PCSX2 Unlimited only fast-forwards the whole console (vblank clock included), so it says nothing about frame ties.
+  Team meeting (Codex, OpenRouter; `work/meeting-fps/`): expect a mix; test by changing the frame wait at a fixed
+  60 Hz vblank, not the clock.
+- The frame gate: the main loop sets the frame-busy word (gp-0x6B60) and waits; the VBlank node 0x14D590 counts down
+  a skip counter (gp-0x7FA8), then clears busy and flips. The main loop rearms the counter each frame from the frame
+  interval (gp-0x7FAC), set once at graphics init by 0x14D8A0(1). That setter also stores fps = 60/(n+1)
+  (gp-0x7FA4), seconds per frame (gp-0x7FA0) and their squares. Hundreds of functions read fps and seconds per
+  frame; the frame counter gp-0x6B54 (+1 per frame) has ~10 reader functions.
+- Switch `PS2X_FRAME_INTERVAL=N` (app/kessen2_overrides.cpp; 0 = 60 fps), launcher `work/play-fps60.bat`.
+  User's play (`work/sessions/dev-fi0-20261130-1626`): 60 fps in light scenes, ~30 when frames run long (a frame
+  over 1 VBlank waits for the next). Sound normal speed; in-engine cutscene character animation double speed; the
+  camera zoom at its own (normal) pace, so it misses its target (the zoom on Mei lands to the left). So: mixed
+  engine. Camera follows seconds-per-frame; the character animation steps per frame.
+- Next: find the animation clock of the in-engine cutscenes (start with the frame-counter readers, then a RAM
+  scan at interval 0 vs 1 for words that advance per frame) and step it by seconds-per-frame or every other frame.
+
+## Widescreen 16:9 (2026-11-30, evening)
+- PCSX2's patch for this game (patches.zip, SLUS-20275_53A803AF.pnach, "Widescreen 16:9", works in the emulator per
+  the user): one word, 0x156F84 `lui v0,0x3F80` -> `0x3F40` (1.0 -> 0.75), plus gsaspectratio=16:9. 0x156F10 builds
+  the 3D projection matrix at $a0 (por s0,a0); [0][0] = 1.0/f22, and the closing matrix multiply only touches Z/W.
+- Ours: `--aspect 4:3|16:9|21:9|<number>` (app/main.cpp). A wrapper on 0x156F10 runs the game's function, then scales
+  matrix[0][0] by (4/3)/aspect (0.75 at 16:9, the patch's value); the fork's present loop fits a box of that aspect
+  (`ps2SetDisplayAspect`, ps2_runtime.cpp, no header change) and opens the window at that shape. Without --aspect
+  nothing changes. No code regeneration.
+- The user: the VU1 worker prototype is the main build from now on. out/play-vu1 refreshed (old exe kept as .old),
+  work/play-build.ps1 defaults to -Build vu1 -Aspect 16:9; work/play.bat starts it.
+- To check in play: 2D (HUD, menus, map, movies) is stretched to 16:9 as in PCSX2; whether that looks right and
+  whether anything is culled at the side edges.
+
+## Themed launcher and player options (2026-11-30, evening)
+- The user chose: 16:9, F1 FPS, F12 screenshots, Fullscreen / Borderless / Windowed, plus internal resolution, movies at
+  4:3, Borderless default with Alt+Enter, key and controller bindings with rumble, memory card backup, and the
+  standard rows (launcher at start, logs, reset, quit). AI movie upscaling: later.
+- Files: app/settings.cpp (kessen2.ini next to the exe), app/launcher.cpp (raylib, own window before the game's;
+  layout after Crimson Skies' launcher, look after Kessen II's title cards: lacquer, gold Palatino, astrolabe rings,
+  ink hills), app/player.cpp (display mode, Alt+Enter, F1, F12, movies 4:3, bindings mapper, rumble), app/win_platform.cpp
+  (Windows calls apart from raylib.h: XInput, Explorer, log redirect). Fork: ps2MpegPictureCount (MPEG.cpp),
+  g_ps2xPadActDirect (Pad.cpp), ps2SetDisplayAspect (ps2_runtime.cpp); no header changes.
+- Player mode = a start without --seconds/--replay/--input/--selftest: test scripts keep their old defaults.
+  Player mode defaults to --gs pcsx2 and PS2X_VU1_THREAD=1; K2_GS_UPSCALE from the setting. Esc no longer closes the
+  window (raylib's default exit key, which also was Circle).
+- Codex review (work/codex-launcher): 4 rounds to "no issues"; real finds: inline comments in the ini were parsed as
+  values; movies accepted any value; the screenshot-hook finding was rejected with raylib's source.
+- Not yet: recomplauncher.json, a message box when the disc image is missing (player mode logs only), the HUD at 4:3.
+
+## Graphics options, resolutions, and the battle hitches (2026-11-30, late evening)
+- Launcher: Resolution row (the monitor's modes, Desktop default), aspect Auto/4:3/16:10/16:9/21:9/32:9, Graphics page
+  (internal resolution, renderer D3D11/D3D12/Vulkan, AA off/FXAA/SMAA, texture filtering, anisotropic, edge AA), volume;
+  F3/F4 change internal resolution live (kzgsUpdateConfig). Settings reach kzgs as K2_GS_* variables.
+  Check runs (`work/gfx-test.sh`, `work/shots/gfx`): D3D12 and Vulkan open and match D3D11 pixel for pixel; FXAA and
+  SMAA change the picture; anisotropic, Nearest and edge AA unproven in the intro scenes (battle check by eye).
+- Fork fix: the present path cut upscaled host frames to their top-left 640x512 (looked like a zoom); the texture now
+  follows the frame size. The face dots are gone at internal resolution >= 2x (symptoms table).
+- Team meetings 23-23c (`work/meeting-perf/`): per-frame counters (`[perf:frame]`, app/frame_stats.cpp) on the battle
+  replay: 99.6% of frames fit 33.3 ms; 36 near-misses in heavy clashes; 21 frames over 100 ms with 77-106 ms "blocked".
+  Stall trace (`[stall]` lines; CD counters in the fork): no CD reads in those frames; the main guest thread is in the
+  game's heap free routine, a linked-list walk (5 instructions a step, ~1,850 blocks, many frees in one frame).
+  Cause: every loop back-edge checkpoint charges a flat 32 guest cycles (the 8-cycle dispatch charge is separate), so
+  the walk ran ahead of real time in guest cycles and the scheduler slept: 4-9 VBlanks per hitch.
+- Fix: `ee_loop_cycles` (kessen2.ini, `--ee-loop-cycles`, fork `PS2X_LOOP_CYCLES`), player-mode default 8; test runs
+  keep 32 unless the variable is set. Proof of concept (`work/loop-compare.sh`, VBlank 9,000-23,000): 32 -> 29.80 fps,
+  12 frames over 100 ms; 8 -> 29.92, 0 (6 at ~55 ms); 0 (diagnostic) -> 29.96, none over 50, but a loading screen 3.2 s
+  instead of 1.0. Regression at 8: save-load 3/3 good, menus/story/movies same scene loads, 60.00 VBlank/s, 0 underruns,
+  pictures identical to the 32 run through 160 s. Codex reviews: no issues (trace, settings; small hardening applied).
+- Not yet: K=4 (would remove the ~55 ms frames), per-loop instruction-count charges in the recompiler (exact, but
+  big-body loops would get more expensive), the HUD at 4:3.

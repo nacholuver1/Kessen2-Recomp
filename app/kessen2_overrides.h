@@ -8,6 +8,10 @@ namespace kessen2
     // Sleep until the next VBlank instead of spinning in the main loop's frame wait (default on).
     void setIdleSkip(bool enabled);
 
+    // Display aspect (width / height): 4/3 is the original; wider values widen the 3D view (Hor+, the
+    // same change as PCSX2's 16:9 patch for this game) and the window. Call before loadELF.
+    void setAspect(float aspect);
+
     struct Stats
     {
         uint64_t polls = 0;          // frame-busy polls from the main loop

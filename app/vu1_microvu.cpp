@@ -105,6 +105,7 @@ namespace kessen2
     std::atomic<uint64_t> g_syncCalls[9] = {};
     std::atomic<uint64_t> g_syncWaited[9] = {};
     std::atomic<uint64_t> g_syncWaitNs{0};
+    std::atomic<uint64_t> g_syncWaitMaxNs{0}; // longest single wait since the last vu1SyncWaitMaxTake
     std::atomic<uint64_t> g_workerPrograms{0};
 
     void runProgramCore(uint32_t startPcOrContinue, uint32_t top, uint32_t itop, uint32_t fbrst, uint64_t generation);
@@ -186,10 +187,14 @@ namespace kessen2
             g_workerIdle.store(true, std::memory_order_release);
             lock.unlock();
             g_syncWaited[kind].fetch_add(1, std::memory_order_relaxed);
-            g_syncWaitNs.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                                             std::chrono::steady_clock::now() - t0)
-                                                             .count()),
-                                   std::memory_order_relaxed);
+            const uint64_t waited = static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+            g_syncWaitNs.fetch_add(waited, std::memory_order_relaxed);
+            static const bool perfLog = std::getenv("PS2X_PERF_LOG") != nullptr; // the maximum only for the perf log
+            uint64_t prev = g_syncWaitMaxNs.load(std::memory_order_relaxed);
+            while (perfLog && waited > prev && !g_syncWaitMaxNs.compare_exchange_weak(prev, waited, std::memory_order_relaxed))
+            {
+            }
         }
         applyVpuStat();
     }
@@ -560,4 +565,9 @@ namespace kessen2
           << " jit_cache_resets=" << kzvuCacheResets(1);
         return o.str();
     }
+}
+namespace kessen2
+{
+    uint64_t vu1SyncWaitTotalNs() { return g_syncWaitNs.load(std::memory_order_relaxed); }
+    uint64_t vu1SyncWaitMaxTake() { return g_syncWaitMaxNs.exchange(0, std::memory_order_relaxed); }
 }

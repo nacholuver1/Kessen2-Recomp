@@ -105,3 +105,8 @@ following on upstream e5636981.
 - **Other PS2Recomp game projects** whose public notes gave leads (no code taken): Scotho/socom-unzipped,
   dvilelaf/battlestadium-don, jjmhalew/RampageRE, YYOzcan/Tobiichi-Port, koaque/Metropolismania-PC,
   Destinity13/TimeSplitters-2-Native-Recomp.
+- **PCSX2's widescreen patch** for SLUS-20275 (`patches.zip`, `SLUS-20275_53A803AF.pnach`, GPL-3.0+): the value
+  (0.75 for the projection's X scale at 16:9) used by our widescreen override in `app/kessen2_overrides.cpp`.
+- **Launcher layout** (`app/launcher.cpp`, our own code, drawn with raylib): the panel of "Label < value >" rows with a
+  note line follows our Crimson Skies recomp's launcher (MIT), itself after darkuni's recomp menus
+  (https://github.com/darkuni/outrun-arcade-recomp, MIT License, Copyright (c) 2026 darkuni).

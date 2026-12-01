@@ -20,6 +20,10 @@ namespace kessen2
     // false (with a message on stderr) when kzgs cannot open; the CPU renderer then stays.
     bool installGs(PS2Runtime &runtime, GsRenderer renderer);
 
+    // While the game runs (any thread): PCSX2 GS internal resolution, 1..8. Returns the value applied, 0 when the
+    // PCSX2 GS is not in use.
+    int setGsUpscale(int upscale);
+
     // After run(): closes kzgs (no-op for the CPU renderer).
     void shutdownGs();
 

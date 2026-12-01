@@ -21,6 +21,12 @@
 // --gs RENDERER    GS renderer: cpu (the toolkit's CPU backend, default) or pcsx2 (PCSX2's hardware
 //                  GS through kzgs, Direct3D 11)
 // --spu2 ENGINE    SPU2 (sound processor): toolkit (default) or pcsx2 (PCSX2's SPU2 through kzspu2)
+// --aspect A      display aspect: 4:3 (original), 16:9 or 21:9 (or a number such as 1.78); wider than
+//                  4:3 widens the 3D view (Hor+, as PCSX2's 16:9 patch) and the window
+// Player options (a normal start; ignored by test runs with --seconds, --replay, --input or --selftest): they
+// override kessen2.ini for one run. --launcher / --no-launcher, --display borderless|fullscreen|windowed,
+// --resolution desktop|WIDTHxHEIGHT, --internal-res 1-6, --movies 4:3|stretch, --fps-counter on|off, --rumble on|off,
+// --card-backup on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 8, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
@@ -28,6 +34,10 @@
 #include "input_record.h"
 #include "input_script.h"
 #include "kessen2_overrides.h"
+#include "launcher.h"
+#include "player.h"
+#include "settings.h"
+#include "win_platform.h"
 #include "overlay_manager.h"
 #include "ee_sampler.h"
 #include "perf_split.h"
@@ -65,6 +75,13 @@ namespace
         kessen2::GsRenderer gs = kessen2::GsRenderer::Cpu;
         kessen2::Spu2Engine spu2 = kessen2::Spu2Engine::Toolkit;
         std::string shotsDir;
+        float aspect = 0.0f; // 0: not set, the original picture
+        // Player options (command line overrides kessen2.ini for this run)
+        bool gsSet = false, replay = false;
+        int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
+        std::string aspectText, display, movies, fpsCounter, rumble, cardBackup;
+        int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
+        int eeLoopCycles = 0;              // 0: not given
         int shotEvery = 10;
     };
 
@@ -92,11 +109,58 @@ namespace
             {
                 opt.selfTest = true;
             }
+            else if (a == "--launcher" || a == "--no-launcher")
+            {
+                opt.launcher = a == "--launcher" ? 1 : 0;
+            }
+            else if (a == "--resolution")
+            {
+                const char *v = next();
+                int w = 0, h = 0;
+                if (v && std::string(v) == "desktop")
+                    opt.resWidth = opt.resHeight = 0;
+                else if (v && std::sscanf(v, "%dx%d", &w, &h) == 2 && w >= 640 && h >= 360 && w <= 15360 && h <= 8640)
+                    opt.resWidth = w, opt.resHeight = h;
+                else
+                {
+                    std::cerr << "[kessen2] --resolution takes desktop or WIDTHxHEIGHT (e.g. 2560x1440)" << std::endl;
+                    return false;
+                }
+            }
+            else if (a == "--display" || a == "--movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" ||
+                     a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
+            {
+                const char *v = next();
+                const std::string s = v ? v : "";
+                auto onOff = [&](std::string &out) { if (s != "on" && s != "off") return false; out = s; return true; };
+                bool ok = false;
+                if (a == "--display")
+                    ok = (s == "borderless" || s == "fullscreen" || s == "windowed") && (opt.display = s, true);
+                else if (a == "--movies")
+                    ok = (s == "4:3" || s == "stretch") && (opt.movies = s, true);
+                else if (a == "--fps-counter")
+                    ok = onOff(opt.fpsCounter);
+                else if (a == "--rumble")
+                    ok = onOff(opt.rumble);
+                else if (a == "--card-backup")
+                    ok = onOff(opt.cardBackup);
+                else if (a == "--ee-loop-cycles")
+                    ok = parseCount(s.c_str(), 64, opt.eeLoopCycles);
+                else if (a == "--window-height")
+                    ok = parseCount(s.c_str(), 4320, opt.windowHeight) && opt.windowHeight >= 360;
+                else
+                    ok = parseCount(s.c_str(), 6, opt.internalRes);
+                if (!ok)
+                {
+                    std::cerr << "[kessen2] bad value for " << a << ": " << s << std::endl;
+                    return false;
+                }
+            }
             else if (a == "--no-host-catchup")
             {
                 opt.hostCatchUp = false;
             }
-            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input" || a == "--record" || a == "--replay" || a == "--vu1" || a == "--gs" || a == "--spu2")
+            else if (a == "--iso" || a == "--elf" || a == "--seconds" || a == "--shots-dir" || a == "--shot-every" || a == "--probe" || a == "--input" || a == "--record" || a == "--replay" || a == "--vu1" || a == "--gs" || a == "--spu2" || a == "--aspect")
             {
                 const char *v = next();
                 if (!v)
@@ -128,9 +192,45 @@ namespace
                 }
                 else if (a == "--replay")
                 {
+                    opt.replay = true;
                     if (!kessen2::loadInputReplay(v))
                     {
                         std::cerr << "[kessen2] --replay: cannot read " << v << " (missing, empty or malformed)" << std::endl;
+                        return false;
+                    }
+                }
+                else if (a == "--aspect")
+                {
+                    opt.aspectText = v;
+                    if (opt.aspectText == "auto")
+                    {
+                        opt.aspect = 0.0f; // the screen's shape (player mode)
+                        continue;
+                    }
+                    // Tolerant: quotes, spaces, and 16x9 / 16/9 / 16:9 all mean the same.
+                    std::string s;
+                    for (const char *c = v; *c; ++c)
+                        if (*c != '"' && *c != 0x27 && *c != ' ')
+                            s += (*c == 'x' || *c == 'X' || *c == '/') ? ':' : *c;
+                    const size_t colon = s.find(':');
+                    char *end = nullptr;
+                    if (colon != std::string::npos)
+                    {
+                        const float w = std::strtof(s.c_str(), &end);
+                        const float h = std::strtof(s.c_str() + colon + 1, nullptr);
+                        opt.aspect = (h > 0.0f) ? w / h : 0.0f;
+                        if (s == "21:9")
+                            opt.aspect = 64.0f / 27.0f; // the 2560x1080 shape TVs call 21:9
+                    }
+                    else
+                    {
+                        const float n = std::strtof(s.c_str(), &end);
+                        opt.aspect = (end != s.c_str() && *end == 0) ? n : 0.0f;
+                    }
+                    if (!(opt.aspect >= 1.0f && opt.aspect <= 4.0f))
+                    {
+                        std::cerr << "[kessen2] --aspect got \"" << v << "\" (" << std::strlen(v)
+                                  << " chars): takes 4:3, 16:9, 21:9 or a number from 1 to 4" << std::endl;
                         return false;
                     }
                 }
@@ -144,6 +244,7 @@ namespace
                 }
                 else if (a == "--gs")
                 {
+                    opt.gsSet = true;
                     if (!kessen2::parseGsRenderer(v, opt.gs))
                     {
                         std::cerr << "[kessen2] --gs takes cpu or pcsx2" << std::endl;
@@ -175,7 +276,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|stretch] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -288,9 +389,82 @@ int main(int argc, char *argv[])
             watchdog.join();
     };
 
+    // Player mode: a normal start, not a test run. Settings from kessen2.ini, the launcher, a log file, the main
+    // build's engines (PCSX2 hardware GS, VU1 on its worker thread). Test runs keep the old defaults.
+    const bool testRun = opt.seconds > 0 || opt.replay || opt.selfTest || kessen2::hasInputScript();
+    if (!testRun)
+    {
+        if (kessen2::winStdoutIsConsole())
+            kessen2::winRedirectLog(kessen2::exeDir() / "logs" / "kessen2.log");
+        kessen2::Settings s = kessen2::loadSettings();
+        if (opt.launcher == 1 || (opt.launcher == -1 && s.launcher))
+        {
+            if (!kessen2::runLauncher(s))
+            {
+                std::cout << "[kessen2] launcher: quit" << std::endl;
+                std::cout.flush();
+                return 0;
+            }
+        }
+        // Command-line overrides, for this run only.
+        if (kessen2::validAspect(opt.aspectText))
+            s.aspect = opt.aspectText;
+        if (!opt.display.empty())
+            s.display = opt.display == "fullscreen" ? kessen2::DisplayMode::Fullscreen
+                        : opt.display == "windowed" ? kessen2::DisplayMode::Windowed : kessen2::DisplayMode::Borderless;
+        if (opt.windowHeight > 0)
+            s.resWidth = (opt.windowHeight * 16 / 9 + 1) & ~1, s.resHeight = opt.windowHeight;
+        if (opt.resWidth >= 0)
+            s.resWidth = opt.resWidth, s.resHeight = opt.resHeight;
+        if (opt.internalRes > 0)
+            s.upscale = opt.internalRes;
+        if (opt.eeLoopCycles > 0)
+            s.eeLoopCycles = opt.eeLoopCycles;
+        if (!opt.movies.empty())
+            s.movies43 = opt.movies == "4:3";
+        if (!opt.fpsCounter.empty())
+            s.fpsCounter = opt.fpsCounter == "on";
+        if (!opt.rumble.empty())
+            s.rumble = opt.rumble == "on";
+        if (!opt.cardBackup.empty())
+            s.cardBackup = opt.cardBackup == "on";
+        kessen2::activeSettings() = s;
+        // --aspect with a number (1.85) wins; otherwise the setting's aspect ("auto": the screen's shape).
+        if (opt.aspect <= 0.0f || kessen2::validAspect(opt.aspectText))
+            opt.aspect = kessen2::effectiveAspect(s);
+        if (!opt.gsSet)
+            opt.gs = kessen2::GsRenderer::Pcsx2;
+        if (!std::getenv("PS2X_VU1_THREAD"))
+            _putenv_s("PS2X_VU1_THREAD", "1");
+        if (!std::getenv("K2_GS_UPSCALE"))
+            _putenv_s("K2_GS_UPSCALE", std::to_string(s.upscale).c_str());
+        // The graphics settings, unless a switch was set by hand (tests).
+        auto setDefault = [](const char *name, const std::string &value)
+        {
+            if (!std::getenv(name))
+                _putenv_s(name, value.c_str());
+        };
+        setDefault("K2_GS_RENDERER", s.renderer);
+        setDefault("K2_GS_AA", s.antiAliasing);
+        setDefault("K2_GS_FILTER", s.textureFilter);
+        setDefault("K2_GS_ANISO", std::to_string(s.anisotropy));
+        setDefault("K2_GS_EDGEAA", s.edgeAA ? "1" : "0");
+        // Loop cost (the fork reads PS2X_LOOP_CYCLES once, at its first checkpoint, after this).
+        setDefault("PS2X_LOOP_CYCLES", std::to_string(s.eeLoopCycles));
+        kessen2::playerConfigure(opt.aspect);
+        std::cout << "[kessen2] player mode: ee_loop_cycles " << (std::getenv("PS2X_LOOP_CYCLES") ? std::getenv("PS2X_LOOP_CYCLES") : "?")
+                  << ", aspect " << s.aspect << ", display " << int(s.display) << ", internal resolution "
+                  << s.upscale << "x, movies " << (s.movies43 ? "4:3" : "stretch") << ", rumble " << (s.rumble ? "on" : "off")
+                  << std::endl;
+        if (s.cardBackup)
+            kessen2::backupMemoryCard(std::filesystem::absolute(opt.elf).parent_path() / "mc0");
+    }
+
     try
     {
         kessen2::setIdleSkip(opt.idleSkip);
+        if (opt.aspect > 0.0f)
+            kessen2::setAspect(opt.aspect); // before initialize() (window shape) and loadELF (overrides)
         // Before the runtime exists: its IOP emulator looks for the host SPU2 when it starts.
         kessen2::installSpu2(opt.spu2);
         PS2Runtime runtime;
@@ -306,16 +480,17 @@ int main(int argc, char *argv[])
             std::filesystem::create_directories(opt.shotsDir);
             kessen2::configureScreenshots(std::filesystem::absolute(opt.shotsDir).generic_string(), opt.shotEvery);
         }
-        if (!opt.shotsDir.empty() || kessen2::hasInputScript())
+        if (!opt.shotsDir.empty() || kessen2::hasInputScript() || kessen2::playerActive())
         {
             // The runtime calls the draw callback once per presented frame; it must be set before initialize().
-            runtime.setDebugUiCallbacks([](PS2Runtime &, void *) {},
+            runtime.setDebugUiCallbacks([](PS2Runtime &, void *) { kessen2::playerWindowInit(); },
                                         [](PS2Runtime &rt, void *)
                                         {
                                             // Game time (VBlanks at 59.94 Hz), not wall time: a loaded machine
                                             // must not shift the script against what is on screen.
                                             kessen2::applyInputScript(rt, static_cast<double>(rt.eeScheduler().currentVSyncTick()) / 59.94);
                                             kessen2::screenshotTick();
+                                            kessen2::playerFrame(rt);
                                         },
                                         [](PS2Runtime &, void *) {},
                                         nullptr);
@@ -416,6 +591,7 @@ int main(int argc, char *argv[])
         std::cout << kessen2::gsStats() << std::endl;
         std::cout << kessen2::spu2Stats() << std::endl;
         kessen2::shutdownSpu2();
+        kessen2::playerShutdown();
         kessen2::closeInputRecording();
         std::cout << "[kessen2] run ended" << std::endl;
     }

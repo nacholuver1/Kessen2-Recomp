@@ -1,0 +1,73 @@
+// Player settings: kessen2.ini next to the exe, written with defaults on the first start and on every launcher
+// change. Command-line flags override them for one run without saving.
+#pragma once
+
+#include <array>
+#include <filesystem>
+#include <string>
+
+namespace kessen2
+{
+    enum class DisplayMode
+    {
+        Borderless,
+        Fullscreen,
+        Windowed
+    };
+
+    // The PS2 buttons a binding can target, plus the left stick's four directions (keyboard only).
+    enum PadInput
+    {
+        kInUp, kInDown, kInLeft, kInRight, kInCross, kInCircle, kInSquare, kInTriangle,
+        kInL1, kInR1, kInL2, kInR2, kInStart, kInSelect, kInL3, kInR3,
+        kInStickUp, kInStickDown, kInStickLeft, kInStickRight,
+        kInCount
+    };
+    constexpr int kPadButtonInputs = kInStickUp; // inputs a controller button can be bound to
+
+    struct Settings
+    {
+        std::string aspect = "auto";             // auto (the screen's shape), 4:3, 16:10, 16:9, 21:9, 32:9
+        DisplayMode display = DisplayMode::Borderless;
+        int resWidth = 0, resHeight = 0;          // Fullscreen: the display mode; Windowed: the window. 0 = desktop
+        int upscale = 2;                          // internal resolution, 1..6 x native
+        std::string renderer = "d3d11";           // d3d11, d3d12, vulkan
+        std::string antiAliasing = "off";         // off, fxaa, smaa
+        std::string textureFilter = "ps2";        // ps2, forced, forced_sprites, nearest
+        int anisotropy = 0;                       // 0, 2, 4, 8, 16
+        bool edgeAA = false;                      // PS2 AA1 edge anti-aliasing
+        int volume = 100;                         // 0..100
+        // Guest EE cycles a recompiled loop iteration costs (the runtime's default is 32). 8 removes the game's
+        // allocator hitches (team meeting 23c, 2026-11-30); 32 = the old timing. Advanced: no launcher row.
+        int eeLoopCycles = 8;
+        bool movies43 = true;                     // movies at 4:3 with black bars (false: stretched)
+        bool fpsCounter = false;                  // F1 switches it in game
+        bool rumble = true;
+        bool cardBackup = true;                   // copy the memory card to backups\ at each start (last 5 kept)
+        bool launcher = true;                     // show the launcher at start
+        std::array<int, kInCount> keys{};         // raylib KeyboardKey per input, 0 = none
+        std::array<int, kPadButtonInputs> pad{};  // raylib GamepadButton per PS2 button, 0 = none
+    };
+
+    Settings defaultSettings();
+    float aspectValue(const std::string &aspect); // "16:9" -> 1.777...; 0 for "auto" or an unknown value
+    bool validAspect(const std::string &aspect);  // "auto" or a ratio aspectValue knows
+    // The picture's aspect for these settings: a fixed ratio, or with "auto" the shape of the chosen resolution
+    // (Borderless and "Desktop": the desktop's).
+    float effectiveAspect(const Settings &s);
+    std::string aspectLabel(float aspect);         // 2.389 -> "2.39:1", 1.778 -> "16:9"
+
+    const std::filesystem::path &exeDir();
+    std::filesystem::path settingsPath();          // exeDir()/kessen2.ini
+
+    // Missing file: defaults (and the file is written). Unknown or bad lines keep their defaults.
+    Settings loadSettings();
+    bool saveSettings(const Settings &s);
+
+    const char *inputName(int input);              // "Cross", "Stick up", ...
+    std::string keyName(int key);                  // raylib key -> "Space", "F", "Num 0"; "-" for none
+    std::string padButtonName(int button);         // raylib gamepad button -> "A", "LB", "D-pad up"; "-" for none
+
+    // The settings this run uses (after command-line overrides); set once by main before the game starts.
+    Settings &activeSettings();
+}

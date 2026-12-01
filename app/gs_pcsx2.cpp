@@ -38,6 +38,7 @@ namespace kessen2
 {
     namespace
     {
+        KzgsConfig g_config; // kept for live changes (setGsUpscale)
         GsRenderer g_renderer = GsRenderer::Cpu;
         bool g_open = false;
         PS2Runtime *g_runtime = nullptr;
@@ -220,7 +221,7 @@ namespace kessen2
         // Killzone's fixes). Direct3D 11 with the vertex-shader sprite expansion off: with it on,
         // KillzoneRecomp measured corrupted frames on NVIDIA under D3D11. Self-contained GIF
         // packets (each call starts with a GIFtag) match what the arbiter forwards.
-        KzgsConfig config;
+        KzgsConfig &config = g_config;
         config.renderer = KzgsRenderer::D3D11;
         config.upscale = 1;
         config.halfPixelOffset = 0;
@@ -231,6 +232,27 @@ namespace kessen2
         config.maxQueuedFrames = 2;
         if (const char *v = std::getenv("K2_GS_UPSCALE"))
             config.upscale = std::max(1, std::min(8, std::atoi(v)));
+        // Player settings (main.cpp sets these from kessen2.ini): K2_GS_FILTER ps2|forced|forced_sprites|nearest,
+        // K2_GS_ANISO 0|2|4|8|16, K2_GS_AA off|fxaa|smaa, K2_GS_EDGEAA 0|1.
+        if (const char *v = std::getenv("K2_GS_FILTER"))
+        {
+            const std::string f = v;
+            config.textureFiltering = f == "forced" ? KzgsTextureFilter::Forced
+                                      : f == "forced_sprites" ? KzgsTextureFilter::ForcedExceptSprites
+                                      : f == "nearest" ? KzgsTextureFilter::Nearest : KzgsTextureFilter::PS2;
+        }
+        if (const char *v = std::getenv("K2_GS_ANISO"))
+        {
+            const int a = std::atoi(v);
+            config.anisotropy = (a == 2 || a == 4 || a == 8 || a == 16) ? a : 0;
+        }
+        if (const char *v = std::getenv("K2_GS_AA"))
+        {
+            config.fxaa = std::string(v) == "fxaa";
+            config.smaa = std::string(v) == "smaa";
+        }
+        if (const char *v = std::getenv("K2_GS_EDGEAA"))
+            config.edgeAA = std::atoi(v) != 0;
         if (const char *v = std::getenv("K2_GS_RENDERER"))
         {
             const std::string r = v;
@@ -260,9 +282,24 @@ namespace kessen2
         const char *keep = std::getenv("K2_GS_KEEP_CPU");
         hooks.exclusive = !(keep && keep[0] == '1');
         ps2SetHostGs(hooks);
-        std::cout << "[gs] renderer: PCSX2 hardware GS (kzgs, D3D11, upscale " << config.upscale << ", "
+        std::cout << "[gs] renderer: PCSX2 hardware GS (kzgs, "
+                  << (config.renderer == KzgsRenderer::D3D12 ? "D3D12" : config.renderer == KzgsRenderer::Vulkan ? "Vulkan"
+                      : config.renderer == KzgsRenderer::Software ? "software" : "D3D11")
+                  << ", upscale " << config.upscale << ", filter " << int(config.textureFiltering) << ", aniso "
+                  << config.anisotropy << ", aa " << (config.smaa ? "smaa" : config.fxaa ? "fxaa" : "off") << ", edge_aa "
+                  << (config.edgeAA ? 1 : 0) << ", "
                   << (hooks.exclusive ? "exclusive" : "CPU GS kept") << ")" << std::endl;
         return true;
+    }
+
+    int setGsUpscale(int upscale)
+    {
+        if (g_renderer != GsRenderer::Pcsx2 || !kzgsIsOpen())
+            return 0;
+        g_config.upscale = std::max(1, std::min(8, upscale));
+        kzgsUpdateConfig(g_config); // queued to the GS thread, which applies it between frames
+        std::cout << "[gs] internal resolution changed in game: " << g_config.upscale << "x" << std::endl;
+        return g_config.upscale;
     }
 
     void shutdownGs()

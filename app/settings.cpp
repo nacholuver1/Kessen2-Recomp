@@ -1,0 +1,330 @@
+// Player settings file (kessen2.ini): plain "name = value" lines, written whole each time.
+#include "settings.h"
+
+#include "raylib.h"
+
+#include "win_platform.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+
+namespace kessen2
+{
+    namespace
+    {
+        const char *const kInputNames[kInCount] = {
+            "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Cross", "Circle", "Square", "Triangle",
+            "L1", "R1", "L2", "R2", "Start", "Select", "L3", "R3",
+            "Stick up", "Stick down", "Stick left", "Stick right"};
+        // ini keys of the inputs
+        const char *const kInputIds[kInCount] = {
+            "up", "down", "left", "right", "cross", "circle", "square", "triangle",
+            "l1", "r1", "l2", "r2", "start", "select", "l3", "r3",
+            "stick_up", "stick_down", "stick_left", "stick_right"};
+
+        std::string trim(const std::string &s)
+        {
+            const size_t b = s.find_first_not_of(" \t\r\n");
+            if (b == std::string::npos)
+                return {};
+            const size_t e = s.find_last_not_of(" \t\r\n");
+            return s.substr(b, e - b + 1);
+        }
+
+        bool parseBool(const std::string &v, bool &out)
+        {
+            if (v == "on" || v == "true" || v == "1" || v == "yes")
+                return (out = true), true;
+            if (v == "off" || v == "false" || v == "0" || v == "no")
+                return (out = false), true;
+            return false;
+        }
+
+        const std::map<int, std::string> &keyNames()
+        {
+            static const std::map<int, std::string> names = []
+            {
+                std::map<int, std::string> m;
+                for (int c = KEY_A; c <= KEY_Z; ++c)
+                    m[c] = std::string(1, char(c));
+                for (int c = KEY_ZERO; c <= KEY_NINE; ++c)
+                    m[c] = std::string(1, char(c));
+                for (int i = 0; i < 12; ++i)
+                    m[KEY_F1 + i] = "F" + std::to_string(i + 1);
+                for (int i = 0; i < 10; ++i)
+                    m[KEY_KP_0 + i] = "Num " + std::to_string(i);
+                m[KEY_SPACE] = "Space"; m[KEY_ENTER] = "Enter"; m[KEY_TAB] = "Tab"; m[KEY_ESCAPE] = "Esc";
+                m[KEY_BACKSPACE] = "Backspace"; m[KEY_UP] = "Up"; m[KEY_DOWN] = "Down"; m[KEY_LEFT] = "Left";
+                m[KEY_RIGHT] = "Right"; m[KEY_LEFT_SHIFT] = "Left Shift"; m[KEY_RIGHT_SHIFT] = "Right Shift";
+                m[KEY_LEFT_CONTROL] = "Left Ctrl"; m[KEY_RIGHT_CONTROL] = "Right Ctrl"; m[KEY_LEFT_ALT] = "Left Alt";
+                m[KEY_RIGHT_ALT] = "Right Alt"; m[KEY_INSERT] = "Insert"; m[KEY_DELETE] = "Delete";
+                m[KEY_HOME] = "Home"; m[KEY_END] = "End"; m[KEY_PAGE_UP] = "Page Up"; m[KEY_PAGE_DOWN] = "Page Down";
+                m[KEY_COMMA] = ","; m[KEY_PERIOD] = "."; m[KEY_SLASH] = "/"; m[KEY_SEMICOLON] = ";";
+                m[KEY_APOSTROPHE] = "'"; m[KEY_LEFT_BRACKET] = "["; m[KEY_RIGHT_BRACKET] = "]";
+                m[KEY_BACKSLASH] = "\\"; m[KEY_MINUS] = "-"; m[KEY_EQUAL] = "="; m[KEY_GRAVE] = "`";
+                m[KEY_KP_ENTER] = "Num Enter"; m[KEY_KP_ADD] = "Num +"; m[KEY_KP_SUBTRACT] = "Num -";
+                m[KEY_KP_MULTIPLY] = "Num *"; m[KEY_KP_DIVIDE] = "Num /"; m[KEY_KP_DECIMAL] = "Num .";
+                return m;
+            }();
+            return names;
+        }
+
+        const char *const kPadNames[] = {"-", "D-pad up", "D-pad right", "D-pad down", "D-pad left", "Y / Triangle",
+                                         "B / Circle", "A / Cross", "X / Square", "LB / L1", "LT / L2", "RB / R1",
+                                         "RT / R2", "Back / Select", "Guide", "Start", "Left stick press",
+                                         "Right stick press"};
+        const char *const kPadIds[] = {"none", "dpad_up", "dpad_right", "dpad_down", "dpad_left", "y", "b", "a", "x",
+                                       "lb", "lt", "rb", "rt", "back", "guide", "start", "ls", "rs"};
+        constexpr int kPadButtonCount = int(sizeof(kPadIds) / sizeof(kPadIds[0]));
+
+        std::string keyId(int key)
+        {
+            if (key == 0)
+                return "none";
+            const auto &m = keyNames();
+            const auto it = m.find(key);
+            return it != m.end() ? it->second : "key" + std::to_string(key);
+        }
+
+        int parseKey(const std::string &v)
+        {
+            if (v == "none" || v.empty())
+                return 0;
+            for (const auto &[k, n] : keyNames())
+                if (_stricmp(n.c_str(), v.c_str()) == 0)
+                    return k;
+            if (v.rfind("key", 0) == 0)
+                return std::atoi(v.c_str() + 3);
+            return -1;
+        }
+
+        int parsePad(const std::string &v)
+        {
+            for (int i = 0; i < kPadButtonCount; ++i)
+                if (v == kPadIds[i])
+                    return i;
+            return -1;
+        }
+    }
+
+    Settings defaultSettings()
+    {
+        Settings s;
+        s.keys = {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_X, KEY_C, KEY_Z, KEY_V,
+                  KEY_Q, KEY_E, KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT, KEY_ENTER, KEY_TAB, KEY_R, KEY_F,
+                  KEY_I, KEY_K, KEY_J, KEY_L};
+        s.pad = {GAMEPAD_BUTTON_LEFT_FACE_UP, GAMEPAD_BUTTON_LEFT_FACE_DOWN, GAMEPAD_BUTTON_LEFT_FACE_LEFT,
+                 GAMEPAD_BUTTON_LEFT_FACE_RIGHT, GAMEPAD_BUTTON_RIGHT_FACE_DOWN, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT,
+                 GAMEPAD_BUTTON_RIGHT_FACE_LEFT, GAMEPAD_BUTTON_RIGHT_FACE_UP, GAMEPAD_BUTTON_LEFT_TRIGGER_1,
+                 GAMEPAD_BUTTON_RIGHT_TRIGGER_1, GAMEPAD_BUTTON_LEFT_TRIGGER_2, GAMEPAD_BUTTON_RIGHT_TRIGGER_2,
+                 GAMEPAD_BUTTON_MIDDLE_RIGHT, GAMEPAD_BUTTON_MIDDLE_LEFT, GAMEPAD_BUTTON_LEFT_THUMB,
+                 GAMEPAD_BUTTON_RIGHT_THUMB};
+        return s;
+    }
+
+    float aspectValue(const std::string &aspect)
+    {
+        if (aspect == "4:3")
+            return 4.0f / 3.0f;
+        if (aspect == "16:9")
+            return 16.0f / 9.0f;
+        if (aspect == "21:9")
+            return 64.0f / 27.0f;
+        if (aspect == "16:10")
+            return 16.0f / 10.0f;
+        if (aspect == "32:9")
+            return 32.0f / 9.0f;
+        return 0.0f;
+    }
+
+    bool validAspect(const std::string &aspect) { return aspect == "auto" || aspectValue(aspect) > 0.0f; }
+
+    float effectiveAspect(const Settings &s)
+    {
+        if (const float a = aspectValue(s.aspect); a > 0.0f)
+            return a;
+        int w = s.resWidth, h = s.resHeight;
+        if (s.display == DisplayMode::Borderless || w <= 0 || h <= 0)
+            winDesktopSize(w, h);
+        return std::clamp(float(w) / float(h), 1.0f, 4.0f);
+    }
+
+    std::string aspectLabel(float aspect)
+    {
+        struct Named { float v; const char *name; };
+        for (const Named n : {Named{4.0f / 3.0f, "4:3"}, Named{1.6f, "16:10"}, Named{16.0f / 9.0f, "16:9"},
+                              Named{64.0f / 27.0f, "21:9"}, Named{32.0f / 9.0f, "32:9"}})
+            if (std::fabs(aspect - n.v) < 0.01f)
+                return n.name;
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%.2f:1", aspect);
+        return buf;
+    }
+
+    const std::filesystem::path &exeDir()
+    {
+        static const std::filesystem::path dir = winExePath().parent_path();
+        return dir;
+    }
+
+    std::filesystem::path settingsPath() { return exeDir() / "kessen2.ini"; }
+
+    Settings loadSettings()
+    {
+        Settings s = defaultSettings();
+        std::ifstream in(settingsPath());
+        if (!in)
+        {
+            saveSettings(s);
+            return s;
+        }
+        std::string line;
+        while (std::getline(in, line))
+        {
+            line = trim(line);
+            if (line.empty() || line[0] == '#' || line[0] == ';')
+                continue;
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos)
+                continue;
+            std::string rest = line.substr(eq + 1);
+            // An inline comment starts at " #" (a value never contains a space before '#').
+            for (size_t h = rest.find('#'); h != std::string::npos; h = rest.find('#', h + 1))
+                if (h > 0 && (rest[h - 1] == ' ' || rest[h - 1] == 9))
+                {
+                    rest.resize(h);
+                    break;
+                }
+            const std::string k = trim(line.substr(0, eq)), v = trim(rest);
+            bool b = false;
+            int n = 0;
+            if (k == "aspect" && validAspect(v))
+                s.aspect = v;
+            else if (k == "display")
+            {
+                if (v == "borderless") s.display = DisplayMode::Borderless;
+                else if (v == "fullscreen") s.display = DisplayMode::Fullscreen;
+                else if (v == "windowed") s.display = DisplayMode::Windowed;
+            }
+            else if (k == "resolution")
+            {
+                int w = 0, h = 0;
+                if (v == "desktop")
+                    s.resWidth = s.resHeight = 0;
+                else if (std::sscanf(v.c_str(), "%dx%d", &w, &h) == 2 && w >= 640 && h >= 360 && w <= 15360 && h <= 8640)
+                    s.resWidth = w, s.resHeight = h;
+            }
+            else if (k == "window_height" && (n = std::atoi(v.c_str())) >= 360 && n <= 4320 &&
+                     s.display == DisplayMode::Windowed && s.resWidth == 0)
+                s.resWidth = (n * 16 / 9 + 1) & ~1, s.resHeight = n; // older files: it sized windowed mode only
+            else if (k == "internal_resolution" && (n = std::atoi(v.c_str())) >= 1 && n <= 6)
+                s.upscale = n;
+            else if (k == "renderer" && (v == "d3d11" || v == "d3d12" || v == "vulkan"))
+                s.renderer = v;
+            else if (k == "anti_aliasing" && (v == "off" || v == "fxaa" || v == "smaa"))
+                s.antiAliasing = v;
+            else if (k == "texture_filtering" && (v == "ps2" || v == "forced" || v == "forced_sprites" || v == "nearest"))
+                s.textureFilter = v;
+            else if (k == "anisotropic_filtering" && (v == "0" || v == "2" || v == "4" || v == "8" || v == "16"))
+                s.anisotropy = std::atoi(v.c_str());
+            else if (k == "edge_aa" && parseBool(v, b)) s.edgeAA = b;
+            else if (k == "volume" && !v.empty() && v.size() <= 3 && v.find_first_not_of("0123456789") == std::string::npos && (n = std::atoi(v.c_str())) <= 100)
+                s.volume = n;
+            else if (k == "ee_loop_cycles" && !v.empty() && v.size() <= 2 && v.find_first_not_of("0123456789") == std::string::npos &&
+                     (n = std::atoi(v.c_str())) >= 1 && n <= 64)
+                s.eeLoopCycles = n;
+            else if (k == "movies" && (v == "4:3" || v == "stretch"))
+                s.movies43 = (v != "stretch");
+            else if (k == "fps_counter" && parseBool(v, b)) s.fpsCounter = b;
+            else if (k == "rumble" && parseBool(v, b)) s.rumble = b;
+            else if (k == "card_backup" && parseBool(v, b)) s.cardBackup = b;
+            else if (k == "launcher" && parseBool(v, b)) s.launcher = b;
+            else if (k.rfind("key_", 0) == 0 || k.rfind("pad_", 0) == 0)
+            {
+                const std::string id = k.substr(4);
+                for (int i = 0; i < kInCount; ++i)
+                {
+                    if (id != kInputIds[i])
+                        continue;
+                    if (k[0] == 'k' && (n = parseKey(v)) >= 0)
+                        s.keys[i] = n;
+                    else if (k[0] == 'p' && i < kPadButtonInputs && (n = parsePad(v)) >= 0)
+                        s.pad[i] = n;
+                }
+            }
+        }
+        return s;
+    }
+
+    bool saveSettings(const Settings &s)
+    {
+        std::ostringstream o;
+        o << "# Kessen II PC settings. The launcher writes this file; values can also be edited here.\n"
+          << "aspect = " << s.aspect << "               # auto, 4:3, 16:10, 16:9, 21:9, 32:9\n"
+          << "display = " << (s.display == DisplayMode::Borderless ? "borderless" : s.display == DisplayMode::Fullscreen ? "fullscreen" : "windowed")
+          << "          # borderless, fullscreen, windowed\n"
+          << "resolution = " << (s.resWidth > 0 ? std::to_string(s.resWidth) + "x" + std::to_string(s.resHeight) : std::string("desktop"))
+          << "       # desktop or WIDTHxHEIGHT: Fullscreen's display mode, Windowed's window size\n"
+          << "internal_resolution = " << s.upscale << "     # 1 (original 640x448) to 6\n"
+          << "renderer = " << s.renderer << "            # d3d11, d3d12, vulkan\n"
+          << "anti_aliasing = " << s.antiAliasing << "         # off, fxaa, smaa\n"
+          << "texture_filtering = " << s.textureFilter << "     # ps2, forced, forced_sprites, nearest\n"
+          << "anisotropic_filtering = " << s.anisotropy << "   # 0, 2, 4, 8, 16\n"
+          << "edge_aa = " << (s.edgeAA ? "on" : "off") << "              # PS2 edge anti-aliasing (AA1)\n"
+          << "volume = " << s.volume << "              # 0 to 100\n"
+          << "movies = " << (s.movies43 ? "4:3" : "stretch") << "              # 4:3 (black bars) or stretch\n"
+          << "fps_counter = " << (s.fpsCounter ? "on" : "off") << "          # F1 in game\n"
+          << "rumble = " << (s.rumble ? "on" : "off") << "\n"
+          << "card_backup = " << (s.cardBackup ? "on" : "off") << "          # copy the memory card to backups\\ at each start\n"
+          << "launcher = " << (s.launcher ? "on" : "off") << "              # show the launcher at start (--launcher shows it anyway)\n"
+          << "ee_loop_cycles = " << s.eeLoopCycles << "         # advanced: guest cycles per loop step, 1 to 64 (32 = old timing)\n"
+          << "\n# Keyboard (key names as the launcher shows them, or none)\n";
+        for (int i = 0; i < kInCount; ++i)
+            o << "key_" << kInputIds[i] << " = " << keyId(s.keys[i]) << "\n";
+        o << "\n# Controller: a, b, x, y, lb, rb, lt, rt, back, start, ls, rs, dpad_up/down/left/right, none\n";
+        for (int i = 0; i < kPadButtonInputs; ++i)
+            o << "pad_" << kInputIds[i] << " = " << kPadIds[std::clamp(s.pad[i], 0, kPadButtonCount - 1)] << "\n";
+        // Written whole: to a temporary file, then renamed over the old one.
+        const std::filesystem::path p = settingsPath(), tmp = p.string() + ".tmp";
+        {
+            std::ofstream out(tmp, std::ios::trunc);
+            if (!(out << o.str()))
+                return false;
+        }
+        // One replace step: if it fails, the old file stays as it was.
+        if (winReplaceFile(tmp, p))
+            return true;
+        std::cerr << "[settings] could not write " << p.string() << std::endl;
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+        return false;
+    }
+
+    const char *inputName(int input) { return input >= 0 && input < kInCount ? kInputNames[input] : "?"; }
+
+    std::string keyName(int key)
+    {
+        if (key == 0)
+            return "-";
+        const auto &m = keyNames();
+        const auto it = m.find(key);
+        return it != m.end() ? it->second : "Key " + std::to_string(key);
+    }
+
+    std::string padButtonName(int button)
+    {
+        return button > 0 && button < kPadButtonCount ? kPadNames[button] : "-";
+    }
+
+    Settings &activeSettings()
+    {
+        static Settings s = defaultSettings();
+        return s;
+    }
+}

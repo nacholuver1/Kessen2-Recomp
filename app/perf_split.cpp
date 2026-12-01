@@ -9,6 +9,7 @@
 // Shares are percent of wall time: iop + dma + rest = 100. vu1 is part of dma, and gs_path1 (the
 // XGKICK packets) is part of vu1. "rest" is game code, HLE calls and the thread's idle waits.
 #include "perf_split.h"
+#include "frame_stats.h"
 
 #include "gs_pcsx2.h"
 #include "kessen2_overrides.h"
@@ -74,6 +75,7 @@ namespace kessen2
     {
         if (std::getenv("PS2X_PERF_LOG") == nullptr || g_thread.joinable())
             return;
+        frameStatsStart(runtime);
         g_stop.store(false);
         g_thread = std::thread([&runtime]()
                                {
@@ -129,12 +131,15 @@ namespace kessen2
                              static_cast<unsigned long long>(now.vsync), rate(now.sync[0], last.sync[0]),
                              rate(now.sync[1], last.sync[1]), rate(now.sync[2], last.sync[2]),
                              rate(now.sync[3], last.sync[3]), rate(now.sync[4], last.sync[4]));
+                if (const std::string frame = frameStatsLine(); !frame.empty())
+                    std::fprintf(stderr, "%s\n", frame.c_str());
                 last = now;
             } });
     }
 
     void stopPerfSplit()
     {
+        frameStatsStop();
         g_stop.store(true);
         if (g_thread.joinable())
             g_thread.join();

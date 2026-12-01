@@ -75,8 +75,12 @@ namespace
         return out;
     }
 
+    kessen2::InputMapper g_mapper = nullptr;
+
     void hook(void *, int port, uint16_t &pressed, uint32_t &sticks)
     {
+        if (g_mapper) // the player's bindings first: what is recorded is what the game gets
+            g_mapper(port, pressed, sticks);
         const uint64_t vsync = g_runtime ? g_runtime->eeScheduler().currentVSyncTick() : 0;
         if (!g_replay.empty())
         {
@@ -223,13 +227,15 @@ namespace kessen2
 
     void installInputRecorder(PS2Runtime &runtime)
     {
-        if (!g_record && g_replay.empty())
+        if (!g_record && g_replay.empty() && !g_mapper)
             return;
         g_runtime = &runtime;
         runtime.padBackend().setInputHook(hook, nullptr);
         if (!g_replay.empty())
             g_ps2xPadDelivered = checkDelivered;
     }
+
+    void setInputMapper(InputMapper mapper) { g_mapper = mapper; }
 
     void closeInputRecording()
     {
