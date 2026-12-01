@@ -801,3 +801,6 @@ Order as agreed in meeting 16 (A, B; C was not needed).
   pictures identical to the 32 run through 160 s. Codex reviews: no issues (trace, settings; small hardening applied).
 - Not yet: K=4 (would remove the ~55 ms frames), per-loop instruction-count charges in the recompiler (exact, but
   big-body loops would get more expensive), the HUD at 4:3.
+- K=4 (2026-11-30, night): battle stretch 29.95 fps, 0 frames over 50 ms (K=8: 6 at ~55 ms, now 40-48 ms), loading
+  frame 1.04 s (same as 32 and 8; K=0 3.17 s). Regression: save-load 3/3 good, movies/story same scene loads, 60.00
+  VBlank/s, 0 underruns, story-scene shots the same moments (small real-time animation drift). Default is now 4.

@@ -37,9 +37,9 @@ namespace kessen2
         int anisotropy = 0;                       // 0, 2, 4, 8, 16
         bool edgeAA = false;                      // PS2 AA1 edge anti-aliasing
         int volume = 100;                         // 0..100
-        // Guest EE cycles a recompiled loop iteration costs (the runtime's default is 32). 8 removes the game's
+        // Guest EE cycles a recompiled loop iteration costs (the runtime's default is 32). 4 (8 before) removes the game's
         // allocator hitches (team meeting 23c, 2026-11-30); 32 = the old timing. Advanced: no launcher row.
-        int eeLoopCycles = 8;
+        int eeLoopCycles = 4;
         bool movies43 = true;                     // movies at 4:3 with black bars (false: stretched)
         bool fpsCounter = false;                  // F1 switches it in game
         bool rumble = true;
