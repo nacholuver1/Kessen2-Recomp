@@ -21,8 +21,16 @@
 #include <mutex>
 #include <string>
 
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <intrin.h>
+
 void ps2xIopPerfCounters(uint64_t out[4]) noexcept;     // fork: ps2xIOP iop_emulator.cpp (out[0] host ns)
 uint64_t ps2xDmaPerfNs() noexcept;                      // fork: ps2_memory.cpp
+uint64_t ps2xEeExecutedCycles() noexcept;          // fork: EeScheduler.cpp (cycles run, no catch-up)
 void ps2xEeSchedPerfCounters(uint64_t out[3]) noexcept; // fork: EeScheduler.cpp (out[2] idle ns)
 void ps2xCdPerfCounters(uint64_t out[5]) noexcept;      // fork: Stubs/CD.cpp (reads, sectors, stream reads/waits/VBlanks)
 
@@ -32,6 +40,8 @@ namespace kessen2
     uint64_t vu1SyncWaitMaxTake();   // vu1_microvu.cpp: the longest single wait since the last call
     void vu1WorkerCounters(uint64_t out[5]); // vu1_microvu.cpp: worker stream/program/XGKICK ns, sends, bytes
     uint64_t vu1WorkerQueueMaxTake();        // vu1_microvu.cpp: longest worker queue since the last call
+    uint64_t vu1WorkerCpuCycles();           // vu1_microvu.cpp: worker thread's QueryThreadCycleTime (0: none)
+    uint32_t vu1WorkerLastCpus();            // vu1_microvu.cpp: worker's last job, logical CPU at start<<16 | end
     std::string vu1TimelineSince(uint64_t from, uint64_t origin, uint64_t to); // vu1_microvu.cpp: events in [from, to]
 
     namespace
@@ -45,12 +55,31 @@ namespace kessen2
                                 .count());
         }
 
+        PS2Runtime *g_runtime = nullptr;
+
         struct Snap
         {
             uint64_t t = 0, blocked = 0, vu1 = 0, iop = 0, dma = 0;
             uint64_t cd[5] = {};
             uint64_t wk[5] = {}; // VU1 worker: stream ns, program ns, XGKICK ns, sends, bytes
+            // 2026-12-01 (slow frames beside 6-9 MB sends): is the game thread computing, stalled or off the CPU?
+            uint64_t cpuCyc = 0;  // QueryThreadCycleTime of the calling (game) thread, TSC ticks
+            uint64_t guest = 0;   // guest EE cycles run (checkpoint-accounted, no host-time catch-up)
+            uint32_t cpu = 0;     // logical processor the game thread is on
+            uint64_t wkCyc = 0;   // the VU1 worker thread's QueryThreadCycleTime (0: no worker)
         };
+
+        // TSC ticks per ns, from the run so far (thread cycle times count TSC ticks on current Windows).
+        uint64_t g_tsc0 = 0, g_ns0 = 0;
+        int g_calState = 0; // [perf:cpucal]: 0 none yet, 1 ok, 2 bad (game thread only)
+        double tscPerNs()
+        {
+            const uint64_t t = __rdtsc();
+            const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count());
+            return ns > g_ns0 ? double(t - g_tsc0) / double(ns - g_ns0) : 1.0;
+        }
 
         Snap snap()
         {
@@ -65,6 +94,12 @@ namespace kessen2
             s.dma = ps2xDmaPerfNs();
             ps2xCdPerfCounters(s.cd);
             vu1WorkerCounters(s.wk);
+            ULONG64 cyc = 0;
+            QueryThreadCycleTime(GetCurrentThread(), &cyc);
+            s.cpuCyc = cyc;
+            s.guest = ps2xEeExecutedCycles();
+            s.cpu = GetCurrentProcessorNumber();
+            s.wkCyc = vu1WorkerCpuCycles();
             return s;
         }
 
@@ -79,6 +114,9 @@ namespace kessen2
             uint64_t late = 0, lateWall = 0, lateBlocked = 0, lateVu1 = 0, lateIop = 0, lateDma = 0;
             Snap worst{}; // the longest frame's own split (t = its wall time)
             uint64_t longestBlocked = 0;
+            // all frames and the busy ones (25-33.3 ms) as the baseline for the slow frames' cpu and ns per guest cycle
+            uint64_t busy = 0, busyWall = 0, busyCpuNs = 0, busyGuest = 0, busyWaits = 0;
+            uint64_t lateCpuNs = 0, lateGuest = 0;
         };
 
         std::mutex g_mutex;
@@ -94,7 +132,6 @@ namespace kessen2
         std::atomic<uint64_t> g_frameNo{0};
         std::atomic<uint64_t> g_startBlocked{0};
         std::atomic<uint64_t> g_startCd[5] = {};
-        PS2Runtime *g_runtime = nullptr;
         std::thread g_watcher;
         std::atomic<bool> g_watcherStop{false};
 
@@ -152,6 +189,30 @@ namespace kessen2
         if (!g_on || g_watcher.joinable())
             return;
         g_runtime = &runtime;
+        g_tsc0 = __rdtsc();
+        g_ns0 = nowNs();
+        // Which logical processors share a physical core (SMT siblings), for the slow lines' cpu numbers.
+        {
+            DWORD len = 0;
+            GetLogicalProcessorInformation(nullptr, &len);
+            std::string map;
+            std::string raw(len, '\0');
+            auto *p = reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION *>(raw.data());
+            if (len && GetLogicalProcessorInformation(p, &len))
+                for (DWORD i = 0; i < len / sizeof(*p); ++i)
+                    if (p[i].Relationship == RelationProcessorCore)
+                    {
+                        map += " {";
+                        for (int b = 0, first = 1; b < 64; ++b)
+                            if (p[i].ProcessorMask & (ULONG_PTR(1) << b))
+                            {
+                                map += (first ? "" : ",") + std::to_string(b);
+                                first = 0;
+                            }
+                        map += "}";
+                    }
+            std::fprintf(stderr, "[perf:cores] physical cores (logical cpus):%s\n", map.c_str());
+        }
         g_watcherStop.store(false);
         g_watcher = std::thread(watch);
     }
@@ -191,6 +252,45 @@ namespace kessen2
         d.iop = e.iop - g_start.iop;
         d.dma = e.dma - g_start.dma;
         const double ms = double(d.t) / 1e6;
+        const double tpn = tscPerNs();
+        const uint64_t cpuNs = uint64_t(double(e.cpuCyc - g_start.cpuCyc) / tpn);
+        const uint64_t wkNs = e.wkCyc >= g_start.wkCyc ? uint64_t(double(e.wkCyc - g_start.wkCyc) / tpn) : 0u;
+        const uint64_t guest = e.guest - g_start.guest;
+        // Waits this file already times: the scheduler's idle sleep and VU1 syncs. Wall minus CPU minus these is
+        // time off the CPU for another reason (another host wait, or the OS running something else): not proof
+        // of preemption by itself.
+        const int64_t unacc = int64_t(d.t) - int64_t(cpuNs) - int64_t(d.blocked) - int64_t(d.vu1);
+        // Check the cycle-to-ns conversion (Codex review 2026-12-01): every 300 frames, the game thread's cycles since
+        // the first frame, converted with tscPerNs(), against GetThreadTimes over the same span. GetThreadTimes is
+        // charged by clock-tick sampling (per-10-s windows ranged 0.94-1.13 while the whole run read 0.998), so the
+        // check is cumulative and judged only once it has seen 10 s of CPU.
+        {
+            // g_calState: 0 = no check yet, 1 = cumulative ratio within 5%, 2 = outside (cpu fields not trusted)
+            static uint64_t calCyc = 0, calTimes = 0, calFrames = 0;
+            static bool calSet = false;
+            FILETIME c, x, k, u;
+            if (GetThreadTimes(GetCurrentThread(), &c, &x, &k, &u))
+            {
+                const uint64_t times = ((uint64_t(k.dwHighDateTime) << 32 | k.dwLowDateTime) +
+                                        (uint64_t(u.dwHighDateTime) << 32 | u.dwLowDateTime)) * 100u;
+                if (!calSet)
+                {
+                    calCyc = e.cpuCyc;
+                    calTimes = times;
+                    calSet = true;
+                }
+                else if (++calFrames >= 300)
+                {
+                    calFrames = 0;
+                    const double viaCyc = double(e.cpuCyc - calCyc) / tpn / 1e6, viaTimes = double(times - calTimes) / 1e6;
+                    std::fprintf(stderr, "[perf:cpucal] game thread cpu since the first frame: cycles %.1f ms, GetThreadTimes"
+                                         " %.1f ms (ratio %.3f), tsc_per_ns=%.4f\n",
+                                 viaCyc, viaTimes, viaTimes > 0 ? viaCyc / viaTimes : 0.0, tpn);
+                    if (viaTimes >= 10000.0)
+                        g_calState = (viaCyc / viaTimes > 0.95 && viaCyc / viaTimes < 1.05) ? 1 : 2;
+                }
+            }
+        }
         if (ms > 33.3)
         {
             // The slow frame's VU1 worker split (2026-11-30): what the worker did while the game thread waited on it.
@@ -199,10 +299,15 @@ namespace kessen2
                          kick = double(e.wk[2] - g_start.wk[2]) / 1e6;
             std::fprintf(stderr,
                          "[perf:slow] frame=%llu wall_ms=%.1f vu1wait=%.1f | worker stream=%.1f unpack=%.1f vu1=%.1f"
-                         " xgkick=%.1f | sends=%llu MB=%.2f queue_max=%llu | tl(ms from release):%s\n",
+                         " xgkick=%.1f | sends=%llu MB=%.2f queue_max=%llu | cpu cal=%s game_ms=%.1f worker_ms=%.1f"
+                         " unaccounted_ms=%.1f guest_mcyc=%.2f ns_per_cyc=%.2f game_cpu=%u->%u worker_lastjob_cpu=%u->%u"
+                         " | tl(ms from release):%s\n",
                          (unsigned long long)g_frameNo.load(std::memory_order_relaxed), ms, d.vu1 / 1e6, stream,
                          stream - prog, prog - kick, kick, (unsigned long long)(e.wk[3] - g_start.wk[3]),
                          double(e.wk[4] - g_start.wk[4]) / 1e6, (unsigned long long)vu1WorkerQueueMaxTake(),
+                         g_calState == 1 ? "ok" : g_calState == 2 ? "BAD" : "none", cpuNs / 1e6, wkNs / 1e6, double(unacc) / 1e6, guest / 1e6,
+                         guest ? double(cpuNs) / double(guest) : 0.0, g_start.cpu, e.cpu,
+                         vu1WorkerLastCpus() >> 16, vu1WorkerLastCpus() & 0xFFFFu,
                          // from 40 ms before the release, so the previous frame's send and job show too
                          vu1TimelineSince(g_start.t > 40000000u ? g_start.t - 40000000u : 0u, g_start.t, e.t).c_str());
         }
@@ -224,6 +329,16 @@ namespace kessen2
             g_acc.lateVu1 += d.vu1;
             g_acc.lateIop += d.iop;
             g_acc.lateDma += d.dma;
+            g_acc.lateCpuNs += cpuNs;
+            g_acc.lateGuest += guest;
+        }
+        else if (ms > 25.0)
+        {
+            ++g_acc.busy;
+            g_acc.busyWall += d.t;
+            g_acc.busyCpuNs += cpuNs;
+            g_acc.busyGuest += guest;
+            g_acc.busyWaits += d.blocked + d.vu1;
         }
         if (d.t > g_acc.worst.t)
             g_acc.worst = d;
@@ -241,7 +356,7 @@ namespace kessen2
             g_acc = Acc{};
         }
         const uint64_t vmax = vu1SyncWaitMaxTake();
-        char buf[640];
+        char buf[900];
         int n = std::snprintf(buf, sizeof(buf), "[perf:frame] frames=%llu ms<=20/25/30/33.3/36/40/50/66.7/100/more=",
                               (unsigned long long)a.frames);
         for (int i = 0; i < kBuckets; ++i)
@@ -255,6 +370,13 @@ namespace kessen2
                            avg(a.lateIop), avg(a.lateDma), a.worst.t / 1e6, a.worst.blocked / 1e6,
                            a.worst.vu1 / 1e6, a.worst.iop / 1e6, a.worst.dma / 1e6, a.longestBlocked / 1e6,
                            vmax / 1e6);
+        // Baseline for the slow lines: frames of 25-33.3 ms (busy but on time) against the late ones.
+        n += std::snprintf(buf + n, sizeof(buf) - n,
+                           " | busy25=%llu cpu/wall=%.0f%% waits_ms=%.1f ns_per_cyc=%.2f | late ns_per_cyc=%.2f",
+                           (unsigned long long)a.busy, a.busyWall ? 100.0 * double(a.busyCpuNs) / double(a.busyWall) : 0.0,
+                           a.busy ? double(a.busyWaits) / double(a.busy) / 1e6 : 0.0,
+                           a.busyGuest ? double(a.busyCpuNs) / double(a.busyGuest) : 0.0,
+                           a.lateGuest ? double(a.lateCpuNs) / double(a.lateGuest) : 0.0);
         return std::string(buf, std::min<size_t>(size_t(n), sizeof(buf) - 1));
     }
 }

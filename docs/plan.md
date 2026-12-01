@@ -1119,3 +1119,55 @@ insert near 3% of samples.
 - Codex review (`work/meeting-mtvu/review1-5.md`): 5 rounds to "No issues". Fixed: timeline window bounds, events sorted
   by time, E recorded after the push. Answered: guard coverage (audit above). Fork ps2x_tests 545/545 (fresh exe).
 - Next: the user's eye test with the switch on (half-drawn frames, tearing, missing clears); then decide on default on.
+
+### Slow-frame CPU split: one replay (2026-12-01, 06:55; `work/cpusplit1.log`)
+- New `[perf:slow]` fields (app only, plus a fork .cpp counter `ps2xEeExecutedCycles`, no header change): game-thread
+  CPU (QueryThreadCycleTime), worker CPU over the same interval, unaccounted = wall - CPU - timed waits (idle,
+  vu1wait), guest cycles run, game and worker logical CPU, `[perf:cores]` SMT map; `[perf:frame]` adds a 25-33.3 ms
+  baseline. Limits (the user's points): CPU ~ wall rules out descheduling, not memory stalls; CPU < wall does not
+  by itself separate preemption from other host waits. Guest cycles count only checkpointed guest code, so host
+  work on the game thread (inline IOP, HLE) is outside them: ns_per_cyc turned out too noisy to judge contention.
+- Same replay (runan-play4, 480 s, PS2X_VU1_SYNCPATH_NOWAIT=1), same 9-overlay sequence as nowait1.
+- Real slow frames (no idle): 4661, 7691, 9304, 9389, 9390: CPU = wall within 0.4 ms (executing throughout), worker
+  CPU only 3-6 ms in them, sends 1.6-2.6 MB, game and worker on different physical cores. Points to game-thread work,
+  not worker contention. The 6.5-9 MB big-send slow frames of nowait1 did not recur as such (5 frames: a lead only).
+- NEW, not in any earlier run: 18 hitches of 104-155 ms (3-4 frame periods), game thread idle 80-104 ms of it
+  (blocked = scheduler idle), unaccounted 0, game_fps 29.5 in the 10-s lines that hold one (nowait1: 1 such frame,
+  slowsplit1/recycle2/timeline1 1 each). Published thread state t1 pc 0x13f0b0 ra 0x15c8ec (a list walk that spins
+  on a field: parked by idle skip, so a wait for a flag something else sets). Cause unknown: this build is the first
+  replay of committed 467c34a (Codex-round changes after nowait1) plus the new counters. Next: A/B the same build
+  without the counters to split the two.
+- A/B without the counters (`work/ab-nocount1.log`, 467c34a as committed): the same 18 hitches at the same frames.
+  Cause: both runs lacked `PS2X_LOOP_CYCLES=4` (nowait1 had it; outside player mode the fork keeps 32, the known
+  allocator list-walk hitch at 0x13f0b0). Not a regression of 467c34a or the counters. cpusplit1's numbers are at
+  loop charge 32: rerun at 4 before drawing conclusions. `work/frame-diag.sh` now defaults to 4, and
+  `work/run-id.sh` warns when it is unset.
+- Codex review of the counters (`work/meeting-cpusplit/review1-3.md`): 3 rounds to "No issues". Added: `[perf:cpucal]`
+  every 300 frames (cycle-derived CPU vs GetThreadTimes) and `cal=ok|BAD|none` on each `[perf:slow]` line; field
+  renamed `worker_lastjob_cpu` (may be an earlier frame's job). Answered: worker_ms is interval-wide on purpose
+  (contention question); SMT map assumes one processor group (true here). Conclusion 1 reworded per Codex: game CPU
+  close to wall, so substantial descheduling unlikely; worker CPU small in those frames; memory stalls not excluded.
+- Next: one replay at loop charge 4 (frame-diag.sh default now) to judge the 6.5-9 MB big-send slow frames.
+
+### Loop charge 4 rerun: off course (2026-12-01, 07:20; `work/cpusplit2.log`)
+- Same replay at PS2X_LOOP_CYCLES=4: overlays only up to #40 (nowait1: then #55, #33); screenshots part from nowait1
+  from ~150 s inside the battle, and at 440 s it waits on a tutorial dialog where nowait1 is in the cavalry clash.
+  The known replay drift in real-time scenes: the heavy 6.5-9 MB send scene never ran, so no answer on big sends.
+- The long allocator hitches are gone at loop charge 4 (1 idle frame >= 50 ms, as in nowait1): confirms the
+  diagnosis above. 0 underruns.
+- [perf:cpucal]: ratio 0.998 over the first 84 s of CPU, but 0.94-1.13 per 300-frame window: GetThreadTimes is
+  charged by clock-tick sampling, so it is the noisy side at ~10 s windows. The per-window cal flag is too strict
+  (it marked frame 1308 BAD); a cumulative ratio since start would be the fairer check.
+
+### Loop charge 4 rerun 2: on course (2026-12-01, 07:33; `work/cpusplit3.log`)
+- Same 9 overlays as nowait1, 1 long idle frame, 0 underruns, cpucal cumulative ratio 0.999-1.005 (cal=ok on all lines).
+- The 6.5-9 MB big-send slow frames of nowait1 did NOT recur: the clash ran, its frames stayed under 33.3 ms. Frame
+  histogram (all run) 20/25/30/33.3/36/40/50/66.7/100/more: cpusplit3 10111/1570/51/1/2/1/0/1/1/3, nowait1
+  9874/1734/117/11/3/2/0/1/1/3: nowait1 had more 25-33 ms frames overall, so its big-send frames were near the
+  budget edge in a slower run. No evidence for worker contention; none against it either (not reproduced).
+- The slow frames that reproduce in every run are deterministic game events, not big sends:
+  - 9343/9428/9429 (nowait1 9342/9427/9428, cpusplit1 9304/9389/9390): 38-73 ms, game CPU = wall within 1.6-3.1 ms,
+    worker 3 ms, sends 1.5 MB, iop 0.8 ms, no waits. Guest work 1.75-4 Mcyc against ~1.4 for a 25-33 ms frame, at
+    the same ~16-21 ns per guest cycle as busy frames (19): more work, not slower work.
+  - 4678 and 7730: 35.5 ms, same shape (2.3 Mcyc). 11619: 316 ms, a load (game CPU 314 ms, no CD reads in the frame).
+- Next lead: profile the 9343 cluster with the in-process sampler (`app/ee_sampler.cpp`) to name the game code.

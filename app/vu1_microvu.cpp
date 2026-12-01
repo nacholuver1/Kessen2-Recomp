@@ -13,6 +13,9 @@
 // - XGKICK packets go to the GIF arbiter as PATH1, as the interpreter's did.
 #include "vu1_microvu.h"
 
+extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessorNumber(void); // kernel32
+extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles); // kernel32
+
 #include "kzvu.h"
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
@@ -158,6 +161,10 @@ namespace kessen2
 
     void runProgramCore(uint32_t startPcOrContinue, uint32_t top, uint32_t itop, uint32_t fbrst, uint64_t generation);
 
+    // Logical processor the worker ran its last job on, at the start and at the end (PS2X_PERF_LOG only;
+    // 2026-12-01: are the game thread and the worker on SMT siblings during the slow frames?).
+    std::atomic<uint32_t> g_workerCpuStart{~0u}, g_workerCpuEnd{~0u};
+
     void workerMain()
     {
         kzvuBindVu1Thread();
@@ -191,6 +198,7 @@ namespace kessen2
                 {
                     g_jobKickMaxNs = 0;
                     timelineAdd('S', t0, 0, 0, 0, 0);
+                    g_workerCpuStart.store(GetCurrentProcessorNumber(), std::memory_order_relaxed);
                 }
                 g_runtime->memory().processVIF1Data(job.bytes.data(), static_cast<uint32_t>(job.bytes.size()));
                 if (g_perfLog)
@@ -199,6 +207,7 @@ namespace kessen2
                     g_workerStreamNs.fetch_add(t1 - t0, std::memory_order_relaxed);
                     timelineAdd('F', t1, g_xgkickNs.load(std::memory_order_relaxed) - kick0,
                                 static_cast<uint32_t>(g_jobKickMaxNs / 1000u), 0, 0);
+                    g_workerCpuEnd.store(GetCurrentProcessorNumber(), std::memory_order_relaxed);
                 }
                 // Give the buffer back for the next send (2026-11-30 clash profile: regrowing ~4 MB per send was
                 // a third of the game thread's busy time).
@@ -657,6 +666,21 @@ namespace kessen2
         out[2] = g_xgkickNs.load(std::memory_order_relaxed);
         out[3] = g_streamSends.load(std::memory_order_relaxed);
         out[4] = g_streamBytes.load(std::memory_order_relaxed);
+    }
+    // The worker thread's CPU time in TSC ticks (QueryThreadCycleTime on its handle; 0 when there is no worker).
+    uint64_t vu1WorkerCpuCycles()
+    {
+        if (!g_worker.joinable())
+            return 0;
+        unsigned long long c = 0;
+        QueryThreadCycleTime(reinterpret_cast<void *>(g_worker.native_handle()), &c);
+        return c;
+    }
+    // Logical processor of the worker's last job: start in the high 16 bits, end in the low (0xFFFF: none yet).
+    uint32_t vu1WorkerLastCpus()
+    {
+        return ((g_workerCpuStart.load(std::memory_order_relaxed) & 0xFFFFu) << 16) |
+               (g_workerCpuEnd.load(std::memory_order_relaxed) & 0xFFFFu);
     }
     uint64_t vu1WorkerQueueMaxTake() { return g_queueMax.exchange(0, std::memory_order_relaxed); }
     // The timeline events overlapping [from, to] (steady_clock ns), times in ms from `origin` (negative = before it),
