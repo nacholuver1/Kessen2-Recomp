@@ -10,6 +10,9 @@ namespace kzgs
 	// Window handed to PCSX2 through Host::AcquireRenderWindow(). nullptr = surfaceless (no swap chain).
 	void SetRenderWindow(void* hwnd);
 
+	// Changes when PCSX2 creates a device: textures kept across frames are rebuilt when it moves.
+	unsigned WindowGeneration();
+
 	// Last error reported by the GS through Host::ReportErrorAsync / ReportFormattedErrorAsync (thread-safe).
 	void ClearLastError();
 	std::string GetLastError();

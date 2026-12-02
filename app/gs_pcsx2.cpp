@@ -24,6 +24,8 @@
 #include "runtime/ps2_host_gs.h"
 #include "runtime/ps2_memory.h"
 
+#include "raylib.h"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -33,10 +35,12 @@
 #include <iostream>
 #include <mutex>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 // Defined in the fork's ps2_runtime.cpp (declared here: runtime headers are an ABI).
 void ps2SetPresentSeqSource(uint64_t (*source)());
+bool ps2PresentedFrame(const uint8_t **rgba, uint32_t *w, uint32_t *h, float *src4, float *dst4);
 
 namespace kessen2
 {
@@ -74,6 +78,7 @@ namespace kessen2
         uint32_t g_frameWidth = 0u;
         uint32_t g_frameHeight = 0u;
         uint64_t g_frameSeq = ~0ull;
+        std::pair<int, int> g_frameTarget{0, 0}; // scaled readback size of g_frame, {0, 0} = full
         uint64_t g_readbacks = 0u;
         double g_readbackSeconds = 0.0;
 
@@ -177,6 +182,62 @@ namespace kessen2
             g_presentedSeq.fetch_add(1u, std::memory_order_release);
         }
 
+        // K2_FRAME_TIMING=1: host-side cost of a frame, averaged over 5 s (window thread only).
+        void frameTiming(int part, std::chrono::steady_clock::time_point from, std::chrono::steady_clock::time_point to)
+        {
+            static const bool on = std::getenv("K2_FRAME_TIMING") != nullptr;
+            if (!on)
+                return;
+            static double ms[3] = {};
+            static uint64_t n[3] = {};
+            static auto since = to;
+            ms[part] += std::chrono::duration<double, std::milli>(to - from).count();
+            ++n[part];
+            if (to - since < std::chrono::seconds(5))
+                return;
+            const auto avg = [&](int i) { return n[i] ? ms[i] / static_cast<double>(n[i]) : 0.0; };
+            std::fprintf(stderr, "[timing:app] readback_ms=%.2f alpha_ms=%.2f copy_out_ms=%.2f calls=%llu\n", avg(0), avg(1), avg(2),
+                         static_cast<unsigned long long>(n[2]));
+            for (int i = 0; i < 3; ++i)
+                ms[i] = 0.0, n[i] = 0;
+            since = to;
+        }
+
+        // The GPU scales the frame to the size of the picture box in the window (before a zoom crop) before it is read
+        // back: reading 6x frames at full size cost weak GPUs a third of the frame rate. K2_READBACK_SIZE=off reads
+        // the frame at internal resolution; "WxH" scales as if the box had that size (tests); unset or "auto" = the box.
+        // {0, 0}: the frame at internal resolution. Window thread only.
+        std::pair<int, int> readbackSize()
+        {
+            static const char *const setting = std::getenv("K2_READBACK_SIZE");
+            static std::pair<int, int> logged{0, 0};
+            std::pair<int, int> size{0, 0};
+            if (setting && std::strcmp(setting, "off") == 0)
+                return size;
+            if (!setting || std::strcmp(setting, "auto") == 0)
+            {
+                const uint8_t *rgba = nullptr;
+                uint32_t fw = 0, fh = 0;
+                float src[4] = {}, dst[4] = {};
+                if (ps2PresentedFrame(&rgba, &fw, &fh, src, dst) && src[3] > 0.0f && GetScreenWidth() > 0 && GetScreenHeight() > 0)
+                {
+                    const float sx = static_cast<float>(GetRenderWidth()) / static_cast<float>(GetScreenWidth());
+                    const float sy = static_cast<float>(GetRenderHeight()) / static_cast<float>(GetScreenHeight());
+                    size = {static_cast<int>(dst[2] * sx + 0.5f), static_cast<int>(dst[3] * sy * fh / src[3] + 0.5f)};
+                }
+            }
+            else if (std::sscanf(setting, "%dx%d", &size.first, &size.second) != 2)
+                size = {0, 0};
+            if (size.first <= 0 || size.second <= 0)
+                return {0, 0};
+            if (size != logged)
+            {
+                logged = size;
+                std::fprintf(stderr, "[kessen2] readback scaled to at most %dx%d\n", size.first, size.second);
+            }
+            return size;
+        }
+
         bool onCopyFrame(void *, std::vector<uint8_t> &rgba, uint32_t &width, uint32_t &height)
         {
             std::lock_guard<std::mutex> lock(g_frameMutex);
@@ -189,25 +250,36 @@ namespace kessen2
                 rgba.assign(static_cast<size_t>(width) * height * 4u, 0u);
                 return true;
             }
-            if (seq != g_frameSeq)
+            // A new window size reads the same frame again, so a still picture is not left at the old size.
+            const std::pair<int, int> target = readbackSize();
+            if (seq != g_frameSeq || target != g_frameTarget)
             {
                 const auto t0 = std::chrono::steady_clock::now();
                 int w = 0;
                 int h = 0;
-                if (kzgsReadback(g_frame, w, h) && w > 0 && h > 0)
+                const bool scaled = target.first > 0;
+                if ((scaled ? kzgsReadbackScaled(g_frame, w, h, target.first, target.second) : kzgsReadback(g_frame, w, h)) &&
+                    w > 0 && h > 0)
                 {
-                    for (size_t i = 3; i < g_frame.size(); i += 4)
-                        g_frame[i] = 0xFF; // PS2 alpha is not display alpha
+                    const auto t1 = std::chrono::steady_clock::now();
+                    // PS2 alpha is not display alpha (the scaled readback already writes 255).
+                    for (size_t i = 3; !scaled && i < g_frame.size(); i += 4)
+                        g_frame[i] = 0xFF;
+                    frameTiming(0, t0, t1);
+                    frameTiming(1, t1, std::chrono::steady_clock::now());
                     g_frameWidth = static_cast<uint32_t>(w);
                     g_frameHeight = static_cast<uint32_t>(h);
                     g_frameSeq = seq;
+                    g_frameTarget = target;
                     ++g_readbacks;
                     g_readbackSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
                 }
             }
             if (g_frame.empty())
                 return false;
+            const auto t2 = std::chrono::steady_clock::now();
             rgba = g_frame;
+            frameTiming(2, t2, std::chrono::steady_clock::now());
             width = g_frameWidth;
             height = g_frameHeight;
             return true;

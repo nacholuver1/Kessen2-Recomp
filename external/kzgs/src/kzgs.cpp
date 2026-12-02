@@ -92,7 +92,9 @@ namespace
 		int* width;
 		int* height;
 		int present_w = 0, present_h = 0; // >0: the image as presented in a window of this size (aspect-corrected, scaled)
+		int scale_w = 0, scale_h = 0; // >0: the whole frame scaled to at most this size (kzgsReadbackScaled)
 		bool ok = false;
+		long long push_ns = 0; // K2_FRAME_TIMING
 	};
 
 	struct CallRequest
@@ -389,6 +391,24 @@ namespace
 		}
 	}
 
+	// Test only (handheld imitation): KZGS_FRAME_DELAY_MS=<n> holds the GS thread that long after each
+	// frame, KZGS_FRAME_JITTER_MS=<j> varies it by up to +-j. Unset: no delay.
+	static void TestFrameDelay()
+	{
+		static const int delay_ms = [] { const char* v = std::getenv("KZGS_FRAME_DELAY_MS"); return v ? std::atoi(v) : 0; }();
+		static const int jitter_ms = [] { const char* v = std::getenv("KZGS_FRAME_JITTER_MS"); return v ? std::atoi(v) : 0; }();
+		if (delay_ms <= 0)
+			return;
+		static const bool announced = [] {
+			std::fprintf(stderr, "[kzgs] TEST frame delay %d ms +-%d ms\n", delay_ms, jitter_ms);
+			return true;
+		}();
+		static unsigned seed = 1; // fixed seed: every run gets the same sequence
+		seed = seed * 1103515245u + 12345u;
+		const int jitter = jitter_ms > 0 ? static_cast<int>((seed >> 16) % static_cast<unsigned>(2 * jitter_ms + 1)) - jitter_ms : 0;
+		std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms + jitter > 0 ? delay_ms + jitter : 0));
+	}
+
 	static void ApplyVsyncRegs(const VsyncPayload& p)
 	{
 		std::memcpy(s_gs_regs, p.regset1, sizeof(p.regset1));
@@ -425,6 +445,14 @@ namespace
 	// Copies the current output texture 1:1 through a CPU download texture. Unlike GSSaveSnapshotToMemory it neither
 	// creates nor recycles a render target, so taking a capture does not change the texture pool (and with it what later
 	// frames render when a pass reuses a pooled texture that was not fully overwritten).
+	// K2_FRAME_TIMING=1: where a frame readback spends its time, averaged over 5 s (GS thread only).
+	static const bool s_rb_timing = std::getenv("K2_FRAME_TIMING") != nullptr;
+	static long long RbNowNs()
+	{
+		return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+	static long long s_rb_queue, s_rb_create, s_rb_map, s_rb_copy, s_rb_n, s_rb_since;
+
 	static bool ReadbackCurrent(std::vector<u32>& pixels, u32& w, u32& h)
 	{
 		GSTexture* const current = g_gs_device ? g_gs_device->GetCurrent() : nullptr;
@@ -432,17 +460,88 @@ namespace
 			return false;
 		w = static_cast<u32>(current->GetWidth());
 		h = static_cast<u32>(current->GetHeight());
+		const long long t0 = s_rb_timing ? RbNowNs() : 0;
 		std::unique_ptr<GSDownloadTexture> dl(g_gs_device->CreateDownloadTexture(w, h, GSTexture::Format::Color));
 		if (!dl)
 			return false;
 		const GSVector4i rc(0, 0, static_cast<int>(w), static_cast<int>(h));
+		const long long t1 = s_rb_timing ? RbNowNs() : 0;
 		dl->CopyFromTexture(rc, current, rc, 0);
 		dl->Flush();
 		if (!dl->Map(rc))
 			return false;
+		const long long t2 = s_rb_timing ? RbNowNs() : 0;
 		pixels.resize(static_cast<size_t>(w) * h);
 		StringUtil::StrideMemCpy(pixels.data(), w * sizeof(u32), dl->GetMapPointer(), dl->GetMapPitch(), w * sizeof(u32), h);
 		dl->Unmap();
+		if (s_rb_timing)
+		{
+			s_rb_create += t1 - t0;
+			s_rb_map += t2 - t1;
+			s_rb_copy += RbNowNs() - t2;
+		}
+		return true;
+	}
+
+	// Render target and download texture of kzgsReadbackScaled, kept so that a readback every frame does not take
+	// from or add to PCSX2's texture pool (GS thread only).
+	static std::unique_ptr<GSTexture> s_scale_rt;
+	static std::unique_ptr<GSDownloadTexture> s_scale_dl;
+	static unsigned s_scale_generation;
+
+	static void ReleaseScaled()
+	{
+		// After a device change (a lost device), the old textures are let go without deleting them: their destructors
+		// would hand their resources to the new device. A few textures leak, once per reset.
+		if (s_scale_generation != kzgs::WindowGeneration())
+		{
+			(void)s_scale_dl.release();
+			(void)s_scale_rt.release();
+		}
+		s_scale_dl.reset();
+		s_scale_rt.reset();
+	}
+
+	static bool ReadbackScaled(std::vector<u32>& pixels, u32& w, u32& h, u32 max_w, u32 max_h)
+	{
+		GSTexture* const current = g_gs_device ? g_gs_device->GetCurrent() : nullptr;
+		if (!current)
+			return false;
+		w = std::min(max_w, static_cast<u32>(current->GetWidth()));
+		h = std::min(max_h, static_cast<u32>(current->GetHeight()));
+		const long long t0 = s_rb_timing ? RbNowNs() : 0;
+		const unsigned generation = kzgs::WindowGeneration();
+		if (!s_scale_rt || !s_scale_dl || s_scale_generation != generation ||
+			static_cast<u32>(s_scale_rt->GetWidth()) != w || static_cast<u32>(s_scale_rt->GetHeight()) != h)
+		{
+			ReleaseScaled();
+			s_scale_rt.reset(g_gs_device->CreateRenderTarget(w, h, GSTexture::Format::Color, false));
+			s_scale_dl = g_gs_device->CreateDownloadTexture(w, h, GSTexture::Format::Color);
+			s_scale_generation = generation;
+			if (!s_scale_rt || !s_scale_dl)
+			{
+				ReleaseScaled();
+				return false;
+			}
+		}
+		const GSVector4i rc(0, 0, static_cast<int>(w), static_cast<int>(h));
+		const long long t1 = s_rb_timing ? RbNowNs() : 0;
+		g_gs_device->StretchRect(current, GSVector4(0.0f, 0.0f, 1.0f, 1.0f), s_scale_rt.get(), GSVector4(rc),
+			ShaderConvert::TRANSPARENCY_FILTER, Biln);
+		s_scale_dl->CopyFromTexture(rc, s_scale_rt.get(), rc, 0);
+		s_scale_dl->Flush();
+		if (!s_scale_dl->Map(rc))
+			return false;
+		const long long t2 = s_rb_timing ? RbNowNs() : 0;
+		pixels.resize(static_cast<size_t>(w) * h);
+		StringUtil::StrideMemCpy(pixels.data(), w * sizeof(u32), s_scale_dl->GetMapPointer(), s_scale_dl->GetMapPitch(), w * sizeof(u32), h);
+		s_scale_dl->Unmap();
+		if (s_rb_timing)
+		{
+			s_rb_create += t1 - t0;
+			s_rb_map += t2 - t1;
+			s_rb_copy += RbNowNs() - t2;
+		}
 		return true;
 	}
 
@@ -450,14 +549,35 @@ namespace
 	{
 		u32 w = 0, h = 0;
 		std::vector<u32> pixels;
+		if (s_rb_timing && req->push_ns)
+			s_rb_queue += RbNowNs() - req->push_ns;
 		if (req->present_w > 0 && req->present_h > 0)
 			req->ok = GSSaveSnapshotToMemory(static_cast<u32>(req->present_w), static_cast<u32>(req->present_h), true, false, &w, &h, &pixels) && w > 0 && h > 0;
+		else if (req->scale_w > 0 && req->scale_h > 0)
+			req->ok = ReadbackScaled(pixels, w, h, static_cast<u32>(req->scale_w), static_cast<u32>(req->scale_h)) && w > 0 && h > 0;
 		else
 			req->ok = ReadbackCurrent(pixels, w, h) && w > 0 && h > 0;
 		if (req->ok)
 		{
+			const long long t3 = s_rb_timing ? RbNowNs() : 0;
 			req->rgba->resize(static_cast<size_t>(w) * h * 4);
 			std::memcpy(req->rgba->data(), pixels.data(), req->rgba->size());
+			if (s_rb_timing && req->push_ns)
+			{
+				const long long now = RbNowNs();
+				s_rb_copy += now - t3;
+				++s_rb_n;
+				if (!s_rb_since)
+					s_rb_since = now;
+				if (now - s_rb_since >= 5000000000ll)
+				{
+					const double d = 1e6 * static_cast<double>(s_rb_n);
+					std::fprintf(stderr, "[timing:gs] readbacks=%lld size=%ux%u queue_ms=%.2f create_ms=%.2f gpu_wait_ms=%.2f copy_ms=%.2f\n",
+						s_rb_n, w, h, s_rb_queue / d, s_rb_create / d, s_rb_map / d, s_rb_copy / d);
+					s_rb_queue = s_rb_create = s_rb_map = s_rb_copy = s_rb_n = 0;
+					s_rb_since = now;
+				}
+			}
 			*req->width = static_cast<int>(w);
 			*req->height = static_cast<int>(h);
 		}
@@ -658,6 +778,7 @@ namespace
 					s_cur_field = static_cast<int>(hdr.a);
 					ApplyFrameAspect((hdr.b & 2u) != 0);
 					GSvsync(hdr.a, (hdr.b & 1u) != 0);
+					TestFrameDelay();
 					if (s_present_log_path)
 					{
 						QueryPerformanceCounter(&t1);
@@ -808,6 +929,7 @@ namespace
 
 		GSThreadLoop();
 
+		ReleaseScaled();
 		GSclose();
 	}
 } // namespace
@@ -1017,6 +1139,25 @@ bool kzgsReadback(std::vector<uint8_t>& rgba, int& width, int& height, int prese
 	req.height = &height;
 	req.present_w = presentWidth;
 	req.present_h = presentHeight;
+	if (s_rb_timing)
+		req.push_ns = RbNowNs();
+	PushPtr(Cmd::Readback, &req);
+	req.sync.Wait();
+	return req.ok;
+}
+
+bool kzgsReadbackScaled(std::vector<uint8_t>& rgba, int& width, int& height, int maxWidth, int maxHeight)
+{
+	if (!s_open.load(std::memory_order_relaxed) || maxWidth <= 0 || maxHeight <= 0)
+		return false;
+	ReadbackRequest req;
+	req.rgba = &rgba;
+	req.width = &width;
+	req.height = &height;
+	req.scale_w = maxWidth;
+	req.scale_h = maxHeight;
+	if (s_rb_timing)
+		req.push_ns = RbNowNs();
 	PushPtr(Cmd::Readback, &req);
 	req.sync.Wait();
 	return req.ok;

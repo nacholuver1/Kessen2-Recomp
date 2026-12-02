@@ -12,6 +12,7 @@
 #include "common/StringUtil.h"
 #include "common/WindowInfo.h"
 
+#include <atomic>
 #include <cstdarg>
 #include <mutex>
 
@@ -22,6 +23,13 @@ static std::string s_last_error;
 void kzgs::SetRenderWindow(void* hwnd)
 {
 	s_hwnd = hwnd;
+}
+
+static std::atomic<unsigned> s_window_generation{0};
+
+unsigned kzgs::WindowGeneration()
+{
+	return s_window_generation.load(std::memory_order_relaxed);
 }
 
 void kzgs::ClearLastError()
@@ -49,6 +57,8 @@ static void RecordError(std::string_view title, std::string_view message)
 
 std::optional<WindowInfo> Host::AcquireRenderWindow(bool recreate_window)
 {
+	if (recreate_window) // device creation (all backends); a window update on a live device passes false
+		s_window_generation.fetch_add(1, std::memory_order_relaxed);
 	WindowInfo wi;
 	if (!s_hwnd)
 	{

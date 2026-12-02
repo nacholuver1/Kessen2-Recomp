@@ -157,6 +157,10 @@ void kzgsSync();
 // window of that size (letterboxed with black to exactly presentWidth x presentHeight).
 bool kzgsReadback(std::vector<uint8_t>& rgba, int& width, int& height, int presentWidth = 0, int presentHeight = 0);
 
+// The whole output frame, scaled on the GPU to at most maxWidth x maxHeight (never up), with alpha 255. No aspect
+// correction and no borders: the caller draws it into the same box as the full-size frame. Keeps its own textures.
+bool kzgsReadbackScaled(std::vector<uint8_t>& rgba, int& width, int& height, int maxWidth, int maxHeight);
+
 // Optional sink for GS log lines (device info, warnings, errors). Called from the GS thread. nullptr = OutputDebugString.
 using KzgsLogFn = void (*)(int level /*0 error, 1 warning, 2 info*/, const char* msg);
 void kzgsSetLogCallback(KzgsLogFn fn);

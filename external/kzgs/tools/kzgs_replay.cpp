@@ -57,6 +57,42 @@ static void Chunk(std::vector<uint8_t>& out, const char* type, const std::vector
 	PutBE32(out, Crc32(td.data(), td.size()));
 }
 
+// The full-size frame against a smaller one of it: each small pixel against a bilinear sample of the full frame at
+// the same relative position. Borders or another aspect in the small image show as a large difference.
+static void CompareScaled(const char* what, uint64_t frame, const std::vector<uint8_t>& full, int fw, int fh,
+	const std::vector<uint8_t>& small, int sw, int sh)
+{
+	double sum = 0;
+	long long over8 = 0, not_opaque = 0;
+	for (int y = 0; y < sh; y++)
+	{
+		const double v = std::max(0.0, (y + 0.5) * fh / sh - 0.5);
+		const int y0 = int(v), y1 = std::min(fh - 1, y0 + 1);
+		const double ay = v - y0;
+		for (int x = 0; x < sw; x++)
+		{
+			const double u = std::max(0.0, (x + 0.5) * fw / sw - 0.5);
+			const int x0 = int(u), x1 = std::min(fw - 1, x0 + 1);
+			const double ax = u - x0;
+			const uint8_t* s = &small[(size_t(y) * sw + x) * 4];
+			double worst = 0;
+			for (int c = 0; c < 3; c++)
+			{
+				const double top = full[(size_t(y0) * fw + x0) * 4 + c] * (1 - ax) + full[(size_t(y0) * fw + x1) * 4 + c] * ax;
+				const double bot = full[(size_t(y1) * fw + x0) * 4 + c] * (1 - ax) + full[(size_t(y1) * fw + x1) * 4 + c] * ax;
+				const double d = std::abs(top * (1 - ay) + bot * ay - s[c]);
+				sum += d;
+				worst = std::max(worst, d);
+			}
+			over8 += worst > 8.0;
+			not_opaque += s[3] != 255;
+		}
+	}
+	const double n = double(sw) * sh;
+	std::printf("frame %llu: %s %dx%d vs full %dx%d: mean_diff %.3f over8 %.3f%% not_opaque %lld\n", (unsigned long long)frame,
+		what, sw, sh, fw, fh, sum / (n * 3), 100.0 * over8 / n, not_opaque);
+}
+
 static bool WritePNG(const std::string& path, const std::vector<uint8_t>& rgba, int w, int h)
 {
 	std::vector<uint8_t> raw;
@@ -247,6 +283,7 @@ int main(int argc, char** argv)
 	FILE* thumbs = nullptr;
 	bool nopng = false;
 	int present_w = 0, present_h = 0;
+	int scaled_w = 0, scaled_h = 0;
 	std::vector<VramReq> vram;
 	std::vector<TexReq> texs;
 	std::string defrost, save_vram;
@@ -284,6 +321,7 @@ int main(int argc, char** argv)
 		else if (a == "--targets") targets = true;
 		else if (a == "--nopng") nopng = true;
 		else if (a == "--aspect" && i + 1 < argc) { const std::string v = argv[++i]; cfg.aspect = v == "16:9" ? KzgsAspect::Ratio16_9 : v == "stretch" ? KzgsAspect::Stretch : KzgsAspect::Ratio4_3; }
+		else if (a == "--scaled" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &scaled_w, &scaled_h);
 		else if (a == "--present" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &present_w, &present_h);
 		else if (a == "--thumbs" && i + 1 < argc) thumbs = std::fopen(argv[++i], "wb");
 		else if (a == "--dump-rt") dump_rt = true;
@@ -473,7 +511,24 @@ int main(int argc, char** argv)
 					char pn[64];
 					std::snprintf(pn, sizeof(pn), "present_%04llu.png", (unsigned long long)frame);
 					WritePNG((out / pn).string(), pp, pw, ph);
+					if (ok)
+						CompareScaled("present", frame, px, w, h, pp, pw, ph);
 				}
+			}
+			if (scaled_w > 0 && scaled_h > 0 && ok)
+			{
+				std::vector<uint8_t> sp;
+				int sw = 0, sh = 0;
+				if (kzgsReadbackScaled(sp, sw, sh, scaled_w, scaled_h))
+				{
+					CompareScaled("scaled", frame, px, w, h, sp, sw, sh);
+					char sn[64];
+					std::snprintf(sn, sizeof(sn), "scaled_%04llu.png", (unsigned long long)frame);
+					if (!nopng)
+						WritePNG((out / sn).string(), sp, sw, sh);
+				}
+				else
+					std::printf("frame %llu: scaled readback FAILED\n", (unsigned long long)frame);
 			}
 			if (thumbs && ok)
 			{
