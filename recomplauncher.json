@@ -1,0 +1,58 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Kessen II",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Kessen II disc for the PlayStation 2, USA (SLUS-20275), as a disc image (.iso).",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "iso9660": "SLUS_202.75" }
+    }
+  ],
+  "start": {
+    "program": ["kessen2.exe"],
+    "args": ["--no-launcher", "--iso", "{input:game}"]
+  },
+  "prepare": {
+    "program": ["kessen2.exe"],
+    "args": ["--prepare", "--iso", "{input:game}"],
+    "label": "AI movies",
+    "options": [
+      {
+        "id": "ai_movies",
+        "label": "AI-upscaled movies",
+        "note": "Downloads Real-ESRGAN (45 MB) and upscales the game's 85 movies on your graphics card: about 2 hours and 6 GB of disk.",
+        "args": ["--make-ai-movies"],
+        "default": false
+      }
+    ]
+  },
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{install}/kessen2.ini" }] }
+  ],
+  "folders": {
+    "logs": [{ "path": "{install}/logs" }],
+    "screenshots": [{ "path": "{install}/Screenshots" }]
+  },
+  "settings": [
+    {
+      "id": "movies", "label": "Movies", "group": "Display",
+      "help": "4:3 shows the story movies whole with black bars. Zoom fills the screen's width; the movies' own letterbox bars are cut.",
+      "choices": [
+        { "label": "4:3 with black bars", "set": { "movies": "4:3" } },
+        { "label": "Zoom to fill", "set": { "movies": "zoom" } }
+      ],
+      "defaults": { "movies": "4:3" }
+    },
+    {
+      "id": "ai_movies", "label": "AI-upscaled movies", "group": "Display",
+      "help": "Shows the movies upscaled on this PC (made by the AI movies build step). Off shows the originals.",
+      "choices": [
+        { "label": "Off", "set": { "ai_movies": "off" } },
+        { "label": "On", "set": { "ai_movies": "on" } }
+      ],
+      "defaults": { "ai_movies": "off" }
+    }
+  ]
+}

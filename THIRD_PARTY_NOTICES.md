@@ -88,6 +88,16 @@ following on upstream e5636981.
   (drakolordx7, MIT): the hook's shape (register accesses, DMA channels 4/7, advance and next-event
   calls, queued IRQ and DMA-end requests), rewritten for our runtime base.
 
+## FFmpeg (movie decoding, AI movie step)
+The runtime's LGPL FFmpeg build (System233/ffmpeg-msvc-prebuilt n7.1-241205, `lgpl-amd64-shared`) ships as DLLs, and
+its `ffmpeg.exe` sits next to `kessen2.exe` for the opt-in AI movie step (`--make-ai-movies`), run as a separate
+program. LGPL-2.1-or-later; source at https://ffmpeg.org.
+
+## Real-ESRGAN ncnn Vulkan (downloaded on request, not shipped)
+The AI movie step downloads `realesrgan-ncnn-vulkan-20220424-windows.zip` (Real-ESRGAN v0.2.5.0, Xintao Wang et
+al., https://github.com/xinntao/Real-ESRGAN; program MIT, ncnn BSD-3-Clause), refused unless its SHA-256 matches.
+The step itself follows our own Crimson Skies PC (`src/common/ai_movies.cpp`).
+
 ## Studied, not copied
 - **PCSX2** (https://github.com/PCSX2/pcsx2, GPL-3.0+): used as the reference for correct behaviour.
   Game database notes on the Kessen II COP2 patch.

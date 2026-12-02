@@ -71,6 +71,8 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     hook `ps2x/iop/iop_host_spu2.h`). All three vendored from
     KillzoneRecomp (GPL-3.0+); PCSX2 source from `tools/fetch-pcsx2.sh`, its Windows dependency
     bundle from `tools/fetch-pcsx2-deps.sh` (neither committed).
+  - `ai_movies.cpp` / `ai_movies_play.cpp`: player options `movies = 4:3|zoom` and `ai_movies` (`--make-ai-movies`
+    makes `moviesi\<start LBN>.mp4` with Real-ESRGAN; in game a grid match swaps frames). Never commit `movies/`.
   - `kessen2_overrides.cpp`: game-specific hooks, keyed by address.
   - `probes.cpp` and `screenshots.cpp`: diagnostics.
 - `tools/`: content check, hooks and build scripts. `sh tools/run-pipeline.sh [--from STEP]` goes from

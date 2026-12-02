@@ -40,7 +40,8 @@ namespace kessen2
         // Guest EE cycles a recompiled loop iteration costs (the runtime's default is 32). 4 (8 before) removes the game's
         // allocator hitches (team meeting 23c, 2026-11-30); 32 = the old timing. Advanced: no launcher row.
         int eeLoopCycles = 4;
-        bool movies43 = true;                     // movies at 4:3 with black bars (false: stretched)
+        std::string movies = "4:3";               // pre-rendered movies: 4:3 (black bars) or zoom (fill the width, top and bottom cut)
+        bool aiMovies = false;                    // draw the AI-upscaled copies (movies\ai, made by --make-ai-movies)
         bool fpsCounter = true;                   // F1 switches it in game
         bool diagnostics = false;                 // per-frame timing lines in the log (PS2X_PERF_LOG), for dip hunting
         bool fps60 = false;                       // experimental: run at 60 fps (the game's own rate is 30)

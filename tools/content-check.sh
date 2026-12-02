@@ -22,10 +22,11 @@ check_file() {
     name=$1; f=$2
     case "/$name" in
         */game/*|*/generated/*|*/work/*) report "$name" "path is inside a game/generated/work folder"; return ;;
+        */movies/ai/*|*/movies/work/*) report "$name" "AI-upscaled movie made from the game (movies/ai, movies/work)"; return ;;
     esac
     lower=$(printf '%s' "$name" | tr 'A-Z' 'a-z')
     case "$lower" in
-        *.iso|*.bin|*.cue|*.img|*.mdf|*.chd|*.cso|*.nrg|*.elf|*.irx|*.erx|*.bns|*.cns|*.ans|*.pss|*.mcd|*.mc2|*.ps2|*.vag|*.adx|*.tm2)
+        *.iso|*.bin|*.cue|*.img|*.mdf|*.chd|*.cso|*.nrg|*.elf|*.irx|*.erx|*.bns|*.cns|*.ans|*.pss|*.m2v|*.mp4|*.mcd|*.mc2|*.ps2|*.vag|*.adx|*.tm2)
             report "$name" "game-data file type"; return ;;
         *slus_*|*sles_*|*slpm_*|*scus_*|*scps_*|*linkdata*)
             report "$name" "file named like game data"; return ;;

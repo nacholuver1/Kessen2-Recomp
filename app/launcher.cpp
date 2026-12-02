@@ -6,6 +6,7 @@
 // change; keyboard, mouse or controller. The look follows Kessen II's own screens (dark lacquer, gold serif titles
 // with a soft glow, parchment tones, the ringed astrolabe of the battle title cards), all drawn: no game art.
 #include "launcher.h"
+#include "ai_movies.h"
 
 #include "settings.h"
 #include "win_platform.h"
@@ -170,7 +171,7 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx };
-        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kFps, kFps60, kDiag, kVolume, kKeyboard, kController,
+        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kFps60, kDiag, kVolume, kKeyboard, kController,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gBack, kGfxRows };
 
@@ -284,6 +285,7 @@ namespace kessen2
             case kGraphics: return "Graphics";
             case kVolume: return "Volume";
             case kMovies: return "Movies";
+            case kAiMovies: return "AI Upscaled Movies";
             case kFps: return "FPS Counter";
             case kFps60: return "60 FPS (experimental)";
             case kDiag: return "Diagnostics";
@@ -316,7 +318,13 @@ namespace kessen2
                 return "Desktop  (" + std::to_string(w) + " x " + std::to_string(h) + ")";
             }
             case kVolume: return std::to_string(s.volume) + "%";
-            case kMovies: return s.movies43 ? "4:3 with black bars" : "Stretched";
+            case kMovies: return s.movies == "zoom" ? "Zoom to fill" : "4:3 with black bars";
+            case kAiMovies:
+                if (aiMoviesJobRunning())
+                    return "Making " + std::to_string(int(aiMoviesJobProgress() * 100.0)) + "%";
+                if (!aiMoviesMade())
+                    return "Not made";
+                return s.aiMovies ? "On" : "Off";
             case kFps: return s.fpsCounter ? "On" : "Off";
             case kFps60: return s.fps60 ? "On" : "Off";
             case kDiag: return s.diagnostics ? "On" : "Off";
@@ -341,7 +349,15 @@ namespace kessen2
                                                             : "Borderless always uses the desktop resolution.";
             case kGraphics: return "Internal resolution, renderer, anti-aliasing and texture filtering.";
             case kVolume: return "The game's sound and music.";
-            case kMovies: return "Show the story movies at their own 4:3 shape, or stretched to the screen.";
+            case kMovies: return "4:3 shows the story movies whole with black bars; Zoom fills the screen's width (the movies' own letterbox bars are cut).";
+            case kAiMovies:
+                if (aiMoviesJobRunning())
+                    { static std::string m; m = aiMoviesJobMessage() + ". Enter stops (made movies are kept)."; return m.c_str(); }
+                if (aiMoviesJobFailed() && !aiMoviesJobMessage().empty())
+                { static std::string m; m = aiMoviesJobMessage(); return m.c_str(); }
+                if (!aiMoviesMade())
+                    return "Enter makes them on this PC: downloads Real-ESRGAN (45 MB), then about 2 hours on the graphics card and 6 GB of disk.";
+                return "Sharper movies, upscaled on this PC with Real-ESRGAN. Off shows the originals.";
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
             case kFps60: return "The game runs at 30 fps. On: 60 fps where the PC can keep up; animation and cutscenes are corrected, but some scenes may look off.";
             case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";
@@ -393,7 +409,22 @@ namespace kessen2
             }
             case kVolume: s.volume = std::clamp(s.volume + 10 * dir, 0, 100); break;
             case kGraphics: if (enter || dir > 0) { st.page = kGfx; st.sel = 0; } return 0;
-            case kMovies: s.movies43 = !s.movies43; break;
+            case kMovies: s.movies = s.movies == "zoom" ? "4:3" : "zoom"; break;
+            case kAiMovies:
+                if (aiMoviesJobRunning())
+                {
+                    if (enter)
+                        aiMoviesJobStop();
+                    return 0;
+                }
+                if (!aiMoviesMade())
+                {
+                    if (enter)
+                        aiMoviesJobStart();
+                    return 0;
+                }
+                s.aiMovies = !s.aiMovies;
+                break;
             case kFps: s.fpsCounter = !s.fpsCounter; break;
             case kFps60: s.fps60 = !s.fps60; break;
             case kDiag: s.diagnostics = !s.diagnostics; break;
@@ -597,6 +628,18 @@ namespace kessen2
                 }
             }
 
+            // The AI movie step finished: its movies are shown from now on.
+            {
+                static bool s_jobWasRunning = false;
+                const bool running = aiMoviesJobRunning();
+                if (s_jobWasRunning && !running && !aiMoviesJobFailed() && aiMoviesMade())
+                {
+                    s.aiMovies = true;
+                    saveSettings(s);
+                }
+                s_jobWasRunning = running;
+            }
+
             // ---- draw ----
             BeginDrawing();
             ClearBackground(kInk);
@@ -700,6 +743,7 @@ namespace kessen2
             EndDrawing();
         }
 
+        aiMoviesJobStop(); // the step needs the graphics card the game is about to use
         unloadFonts();
         CloseWindow();
         return result > 0;

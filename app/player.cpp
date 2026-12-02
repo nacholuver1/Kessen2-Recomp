@@ -6,6 +6,7 @@
 #include "input_record.h"
 #include "kessen2_overrides.h"
 #include "settings.h"
+#include "ai_movies.h"
 #include "win_platform.h"
 
 #include "ps2_runtime.h"
@@ -22,6 +23,7 @@
 #include <vector>
 
 void ps2SetDisplayAspect(float aspect);                          // fork, ps2_runtime.cpp
+void ps2SetDisplayCrop(float visibleHeight);                     // fork, ps2_runtime.cpp
 uint64_t ps2MpegPictureCount();                                  // fork, Kernel/Stubs/MPEG.cpp
 extern void (*g_ps2xPadActDirect)(int port, const uint8_t *act); // fork, Kernel/Stubs/Pad.cpp
 
@@ -170,6 +172,7 @@ namespace kessen2
         uint64_t g_lastPictures = 0;
         uint64_t g_frameNo = 0, g_lastMovieFrame = 0;
         bool g_sawMovie = false;
+        float g_shownCrop = 1.0f;
 
         // ---- bindings (game thread) ----
         constexpr uint16_t kMask[kPadButtonInputs] = {0x0010, 0x0040, 0x0080, 0x0020, 0x4000, 0x2000, 0x8000, 0x1000,
@@ -256,12 +259,22 @@ namespace kessen2
             g_sawMovie = true;
         }
         const bool movie = g_sawMovie && g_frameNo - g_lastMovieFrame < 20;
-        const float shown = (movie && activeSettings().movies43) ? 4.0f / 3.0f : g_aspect;
-        if (shown != g_shownAspect)
+        // 4:3: the movie at its frame's own shape, black bars at the sides. Zoom: the 4:3 frame fills the screen's
+        // width and its top and bottom are cut (the game's movies are 640x352 letterboxed in 640x448, so at 16:9 only
+        // the letterbox bars go).
+        float shown = g_aspect, crop = 1.0f;
+        if (movie && activeSettings().movies == "zoom" && g_aspect > 4.0f / 3.0f)
+            crop = (4.0f / 3.0f) / g_aspect;
+        else if (movie)
+            shown = 4.0f / 3.0f;
+        if (shown != g_shownAspect || crop != g_shownCrop)
         {
             g_shownAspect = shown;
+            g_shownCrop = crop;
             ps2SetDisplayAspect(shown); // from the next presented frame
+            ps2SetDisplayCrop(crop);
         }
+        aiMoviesDraw(movie);
 
         if ((IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) && IsKeyPressed(KEY_ENTER))
             toggleDisplay();
@@ -302,6 +315,7 @@ namespace kessen2
 
     void playerShutdown()
     {
+        aiMoviesShutdown();
         if (g_rumbleOn.load())
             winRumble(0, 0.0f, 0.0f);
     }

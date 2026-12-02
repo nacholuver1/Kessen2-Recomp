@@ -7,6 +7,8 @@ Look up a symptom here first, then in `D:\Tools\ai-home\recomp-references\kb\sym
 
 | Symptom (player words) | Usual cause, file, function | First cheap check |
 |---|---|---|
+| Thin red/brown line under a story movie (upscaled) **[fixed]** | The GS samples one row past the 640x352 movie texture at its bottom edge; masked black (`app/ai_movies_play.cpp` `moviesDrawEdgeMask`, fork `ps2MpegPictureHeight`) | F12 screenshot (game frame) shows the line at frame row ~400 |
+| AI movies flicker between sharp and soft **[fixed]** | Single-pixel grid compare rejected the smoothed AI frame in dark, noisy scenes (~30% fallbacks); cell means, limit 24, sticky 40 (`app/ai_movies_play.cpp`) | `[ai-movies] ... ended: N of M` line and its "over the limit" count |
 | Black screen at boot, one core busy | A status poll: an unnamed libcdvd function such as `sceCdDiskReady` retrying a SIF RPC bind, or a spin on INTC/GS_CSR. *(lead)* | Sample the hot guest PC and check whether it is library code that wasn't routed to HLE. The SCE database does not match 0x114C80 (CDVDFSV bind loop) in our ELF, so bind it by hand. |
 | Recompiler reports hundreds of "unhandled instructions" whose raw words are ASCII | Ghidra switch-case labels (`caseD_*`) inside a data table; fixed by the skip list in `tools/py/make_recomp_config.py` **[fixed]** | Decode the raw words as text, then dump the bytes at that address. |
 | Odd behaviour in movies, CD or memory card after a fresh analysis | The analyzer's `[patches]` NOP "self-modifying code" stores that are really stores to data; `make_recomp_config.py` removes them **[fixed]** | Check that `instructions = []` in the generated config. |

@@ -886,3 +886,25 @@ overlay, every one already a row of ours (0 starts of its own, and none inside a
 symbols it only splits at `jal` targets, so it sees far fewer functions than Ghidra plus our rules.
 Result: no new boundary leads; the gaps that crashed us (pointer-only and cross-overlay targets)
 are invisible to it as well.
+
+## Movies: aspect and AI upscaling (2026-12-01)
+- **On the disc:** 85 MPEG-2 program streams inside LINKDATA.ANS and LINKDATA.CNS (no PSS files). Each opens with a
+  pack + system header at a sector start; packs are 16 KB apart. 84 are 640x352 at 30 fps (16:9-ish, letterboxed by the
+  game in its 640x448 frame), the KOEI logo is 640x448. The game's `sceCdStStart` LBN is exactly a stream's first
+  sector (7 of 7 checked in logs), so a movie is named by its start LBN. FFmpeg's PS demuxer reads them fine.
+- **Survey** (Sonnet subagent, web only): no public recomp, decomp or emulator swaps in upscaled movies at run time
+  (community mods re-encode files; PCSX2 texture replacement skips FMV); Crimson Skies PC (our own) is the reference.
+  PS2Recomp movie PRs worth knowing: #344 (interlaced FRAME/FIELD presentation), #178 (host-fed CD-stream ES), #175
+  (GetPicture pacing), #414 (IsEnd at PSS program end), #345/#324 (IPU core). Real-ESRGAN v0.2.5.0's Windows zip has
+  no GitHub digest: we pin our own SHA-256 (same as Crimson Skies).
+- **Movie aspect:** `movies = 4:3` (default, pillarbox) or `zoom` (fork `ps2SetDisplayCrop`: the 4:3 frame fills the
+  width, top and bottom cut; at 16:9 that removes just the letterbox bars). `stretch` is gone and reads as 4:3.
+- **AI movies:** `--make-ai-movies` (`app/ai_movies.cpp`) scans the ISO for the streams, decodes with the ffmpeg.exe
+  of the LGPL FFmpeg package the runtime already ships, upscales `realesr-animevideov3` x2 in 300-frame chunks,
+  encodes `h264_mf` 8M into `movies\ai\<lbn>.mp4` (temp + rename; `done.txt` only when all succeed). In game
+  (`app/ai_movies_play.cpp`) the MP4 is decoded ahead on a thread; the fork's `ps2MpegLastPicture` (picture number
+  from PTS) picks candidates and a 48x27 brightness grid against the presented frame (`ps2PresentedFrame`) confirms
+  the match, else the original stays. Sound and timing stay the game's.
+- **Made and tested 2026-12-01:** all 85 movies, 216,842 frames, 5.5 GB, 2 h 23 min on the user's PC (18:02-20:25).
+  Play test (user approved): opening movie 5,574 of 5,575 presented frames upscaled, logo 176 of 180, zoom and 4:3
+  both fine. Fast motion (the opening's horse charge) looks softer, from the MPEG source and the model; accepted.

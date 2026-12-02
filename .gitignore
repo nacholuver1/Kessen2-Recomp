@@ -17,6 +17,10 @@ SLPM_*
 *.CNS
 *.pss
 *.PSS
+# AI-upscaled movies made from the player's disc (app/ai_movies.cpp) and the tools that make them
+movies/
+*.mp4
+tools/realesrgan/
 *.mcd
 *.ps2
 

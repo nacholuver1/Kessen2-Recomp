@@ -37,6 +37,7 @@
 #include "launcher.h"
 #include "player.h"
 #include "settings.h"
+#include "ai_movies.h"
 #include "win_platform.h"
 #include "overlay_manager.h"
 #include "ee_sampler.h"
@@ -79,7 +80,8 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, fpsCounter, rumble, cardBackup;
+        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup;
+        bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
         int eeLoopCycles = 0;              // 0: not given
         int shotEvery = 10;
@@ -127,7 +129,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -137,7 +139,9 @@ namespace
                 if (a == "--display")
                     ok = (s == "borderless" || s == "fullscreen" || s == "windowed") && (opt.display = s, true);
                 else if (a == "--movies")
-                    ok = (s == "4:3" || s == "stretch") && (opt.movies = s, true);
+                    ok = (s == "4:3" || s == "zoom") && (opt.movies = s, true);
+                else if (a == "--ai-movies")
+                    ok = onOff(opt.aiMovies);
                 else if (a == "--fps-counter")
                     ok = onOff(opt.fpsCounter);
                 else if (a == "--rumble")
@@ -155,6 +159,14 @@ namespace
                     std::cerr << "[kessen2] bad value for " << a << ": " << s << std::endl;
                     return false;
                 }
+            }
+            else if (a == "--make-ai-movies")
+            {
+                opt.makeAiMovies = true;
+            }
+            else if (a == "--prepare")
+            {
+                opt.prepare = true; // RecompLauncher's build step: only the AI movies, when --make-ai-movies asks
             }
             else if (a == "--no-host-catchup")
             {
@@ -276,7 +288,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|stretch] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -371,6 +383,21 @@ int main(int argc, char *argv[])
         return 2;
     }
     std::error_code ec;
+    if (opt.prepare && !opt.makeAiMovies)
+    {
+        std::cout << "progress 1 Nothing to build" << std::endl;
+        return 0;
+    }
+    if (opt.makeAiMovies)
+    {
+        if (!std::filesystem::is_regular_file(opt.iso, ec))
+        {
+            std::cout << "The disc image was not found: " << opt.iso.string() << std::endl;
+            return 2;
+        }
+        return kessen2::aiMoviesMake(opt.iso);
+    }
+    kessen2::aiMoviesSetIso(opt.iso);
     if (!std::filesystem::is_regular_file(opt.iso, ec) || !std::filesystem::is_regular_file(opt.elf, ec))
     {
         std::cerr << "[kessen2] need the disc image (" << opt.iso.string() << ") and the boot ELF ("
@@ -421,7 +448,9 @@ int main(int argc, char *argv[])
         if (opt.eeLoopCycles > 0)
             s.eeLoopCycles = opt.eeLoopCycles;
         if (!opt.movies.empty())
-            s.movies43 = opt.movies == "4:3";
+            s.movies = opt.movies;
+        if (!opt.aiMovies.empty())
+            s.aiMovies = opt.aiMovies == "on";
         if (!opt.fpsCounter.empty())
             s.fpsCounter = opt.fpsCounter == "on";
         if (!opt.rumble.empty())
@@ -466,7 +495,7 @@ int main(int argc, char *argv[])
         kessen2::playerConfigure(opt.aspect);
         std::cout << "[kessen2] player mode: ee_loop_cycles " << (std::getenv("PS2X_LOOP_CYCLES") ? std::getenv("PS2X_LOOP_CYCLES") : "?")
                   << ", aspect " << s.aspect << ", display " << int(s.display) << ", internal resolution "
-                  << s.upscale << "x, movies " << (s.movies43 ? "4:3" : "stretch") << ", rumble " << (s.rumble ? "on" : "off")
+                  << s.upscale << "x, movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off")
                   << std::endl;
         if (s.cardBackup)
             kessen2::backupMemoryCard(std::filesystem::absolute(opt.elf).parent_path() / "mc0");

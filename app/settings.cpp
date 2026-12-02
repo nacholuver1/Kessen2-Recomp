@@ -239,8 +239,9 @@ namespace kessen2
             else if (k == "ee_loop_cycles" && !v.empty() && v.size() <= 2 && v.find_first_not_of("0123456789") == std::string::npos &&
                      (n = std::atoi(v.c_str())) >= 1 && n <= 64)
                 s.eeLoopCycles = n;
-            else if (k == "movies" && (v == "4:3" || v == "stretch"))
-                s.movies43 = (v != "stretch");
+            else if (k == "movies" && (v == "4:3" || v == "zoom" || v == "stretch"))
+                s.movies = v == "zoom" ? "zoom" : "4:3"; // stretch is gone (players dislike stretched video): 4:3
+            else if (k == "ai_movies" && parseBool(v, b)) s.aiMovies = b;
             else if (k == "fps_counter" && parseBool(v, b)) s.fpsCounter = b;
             else if (k == "fps60" && parseBool(v, b)) s.fps60 = b;
             else if (k == "diagnostics" && parseBool(v, b)) s.diagnostics = b;
@@ -280,7 +281,8 @@ namespace kessen2
           << "anisotropic_filtering = " << s.anisotropy << "   # 0, 2, 4, 8, 16\n"
           << "edge_aa = " << (s.edgeAA ? "on" : "off") << "              # PS2 edge anti-aliasing (AA1)\n"
           << "volume = " << s.volume << "              # 0 to 100\n"
-          << "movies = " << (s.movies43 ? "4:3" : "stretch") << "              # 4:3 (black bars) or stretch\n"
+          << "movies = " << s.movies << "              # 4:3 (black bars) or zoom (fills the width, top and bottom cut)\n"
+          << "ai_movies = " << (s.aiMovies ? "on" : "off") << "          # AI-upscaled movies (made in the launcher or with --make-ai-movies)\n"
           << "fps_counter = " << (s.fpsCounter ? "on" : "off") << "          # F1 in game\n"
           << "fps60 = " << (s.fps60 ? "on" : "off") << "              # experimental: 60 fps instead of the game's 30\n"
           << "diagnostics = " << (s.diagnostics ? "on" : "off") << "      # frame timing lines in logs\\kessen2.log (for finding dips)\n"

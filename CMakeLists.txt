@@ -28,7 +28,8 @@ endif()
 add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp app/input_record.cpp app/selftest.cpp
     app/hle_audit.cpp app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
     app/perf_split.cpp
-    app/ee_sampler.cpp app/settings.cpp app/player.cpp app/launcher.cpp app/win_platform.cpp app/frame_stats.cpp app/early_env.cpp)
+    app/ee_sampler.cpp app/settings.cpp app/player.cpp app/launcher.cpp app/win_platform.cpp app/frame_stats.cpp app/early_env.cpp
+    app/ai_movies.cpp app/ai_movies_play.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)
@@ -93,6 +94,14 @@ target_link_libraries(kessen2 PRIVATE kzspu2 ps2_iop)
 
 # FFmpeg runtime DLLs (movie playback) next to the exe, the same way the toolkit stages its runner.
 ps2x_stage_ffmpeg_runtime_dlls(kessen2)
+# The AI movie step (app/ai_movies.cpp) runs the same LGPL FFmpeg package's ffmpeg.exe; the player decodes the
+# upscaled copies with its libraries.
+target_link_libraries(kessen2 PRIVATE ffmpeg)
+if(WIN32 AND PS2X_FFMPEG_BIN_DIR)
+    add_custom_command(TARGET kessen2 POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PS2X_FFMPEG_BIN_DIR}/ffmpeg.exe" "$<TARGET_FILE_DIR:kessen2>"
+        VERBATIM)
+endif()
 
 # Swappable code overlays: one recompiled set per overlay (tools/py/make_overlay_sets.py), each in
 # generated/ovl/NNN with its own headers of the same names, so each set is its own library with its
