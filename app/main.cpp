@@ -26,7 +26,7 @@
 // Player options (a normal start; ignored by test runs with --seconds, --replay, --input or --selftest): they
 // override kessen2.ini for one run. --launcher / --no-launcher, --display borderless|fullscreen|windowed,
 // --resolution desktop|WIDTHxHEIGHT, --internal-res 1-6, --movies 4:3|stretch, --fps-counter on|off, --rumble on|off,
-// --card-backup on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
+// --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
@@ -80,7 +80,7 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup;
+        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly;
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
         int eeLoopCycles = 0;              // 0: not given
@@ -129,7 +129,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -144,6 +144,8 @@ namespace
                     ok = onOff(opt.aiMovies);
                 else if (a == "--fps-counter")
                     ok = onOff(opt.fpsCounter);
+                else if (a == "--present-new-only")
+                    ok = onOff(opt.presentNewOnly);
                 else if (a == "--rumble")
                     ok = onOff(opt.rumble);
                 else if (a == "--card-backup")
@@ -288,7 +290,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -457,6 +459,8 @@ int main(int argc, char *argv[])
             s.rumble = opt.rumble == "on";
         if (!opt.cardBackup.empty())
             s.cardBackup = opt.cardBackup == "on";
+        if (!opt.presentNewOnly.empty())
+            s.presentNewOnly = opt.presentNewOnly == "on";
         kessen2::activeSettings() = s;
         // --aspect with a number (1.85) wins; otherwise the setting's aspect ("auto": the screen's shape).
         if (opt.aspect <= 0.0f || kessen2::validAspect(opt.aspectText))
@@ -483,6 +487,8 @@ int main(int argc, char *argv[])
             setDefault("PS2X_FORCE30_OVERLAYS", "5");
             setDefault("PS2X_FORCE30_GLOBALS", "1");
         }
+        if (s.presentNewOnly)
+            setDefault("PS2X_PRESENT_NEW_ONLY", "1");
         setDefault("K2_GS_RENDERER", s.renderer);
         setDefault("K2_GS_AA", s.antiAliasing);
         setDefault("K2_GS_FILTER", s.textureFilter);

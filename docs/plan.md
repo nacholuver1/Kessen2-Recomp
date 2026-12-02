@@ -1224,3 +1224,15 @@ insert near 3% of samples.
   `Kessen II 30fps.lnk` (start in D:\Kessen II).
 - Check next: log line `[vu1] worker thread: mode 1` and `worker stream` sends > 0 in the big battle; then the volley.
 - Result (16:46 run, exe 16:35): worker mode 1; game_fps median 29.8 (max 30.0), 2,394 frames: 95% under 25 ms, 99% under 33.3 ms; the few over 40 ms are scene loads. User: rock solid at 30, volley screenshots taken.
+
+### Lossless Scaling mode (2026-12-02)
+- Player setting `present_new_only` (launcher "Lossless Scaling Mode", `--present-new-only on|off`, recomplauncher.json),
+  off by default; test switch PS2X_PRESENT_NEW_ONLY=1. The host window loop (fork `ps2_runtime.cpp`) presents only a
+  changed picture (refresh after 100 ms) instead of on its own 60 timer, so a frame generator gets about 30 distinct
+  frames. DLSS FG / FSR 3 are not options (no motion vectors); Smooth Motion needs a D3D/Vulkan presenter (ours is
+  raylib OpenGL). Lossless Scaling needs borderless or windowed.
+- Log (Diagnostics on): `[present] new_fps=... same_skipped_fps=... over_42ms=...` every 5 s.
+- User's play with it: "seemed pretty tight". Replays of that 4-min session, on vs off
+  (`work/present-ab.sh work/sessions/dev-20261202-1621 255`): in step for 3 min 20 s, game fps within about 1 fps,
+  60 VBlank/s, 0 underruns, same readback time; after that the battle drifted, not comparable.
+- Open: window hotkeys with the mode on not yet confirmed by the user; CPU/GPU load not measured.

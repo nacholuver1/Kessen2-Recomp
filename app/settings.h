@@ -44,6 +44,7 @@ namespace kessen2
         bool aiMovies = false;                    // draw the AI-upscaled copies (movies\ai, made by --make-ai-movies)
         bool fpsCounter = true;                   // F1 switches it in game
         bool diagnostics = false;                 // per-frame timing lines in the log (PS2X_PERF_LOG), for dip hunting
+        bool presentNewOnly = false;              // present only new pictures, for frame generators (Lossless Scaling)
         bool fps60 = false;                       // experimental: run at 60 fps (the game's own rate is 30)
         bool rumble = true;
         bool cardBackup = true;                   // copy the memory card to backups\ at each start (last 5 kept)

@@ -170,7 +170,8 @@ namespace kessen2
 
         // ---- movies ----
         uint64_t g_lastPictures = 0;
-        uint64_t g_frameNo = 0, g_lastMovieFrame = 0;
+        uint64_t g_frameNo = 0;
+        double g_lastMovieTime = 0.0;
         bool g_sawMovie = false;
         float g_shownCrop = 1.0f;
 
@@ -255,10 +256,10 @@ namespace kessen2
         if (pictures != g_lastPictures)
         {
             g_lastPictures = pictures;
-            g_lastMovieFrame = g_frameNo;
+            g_lastMovieTime = GetTime();
             g_sawMovie = true;
         }
-        const bool movie = g_sawMovie && g_frameNo - g_lastMovieFrame < 20;
+        const bool movie = g_sawMovie && GetTime() - g_lastMovieTime < 0.34;
         // 4:3: the movie at its frame's own shape, black bars at the sides. Zoom: the 4:3 frame fills the screen's
         // width and its top and bottom are cut (the game's movies are 640x352 letterboxed in 640x448, so at 16:9 only
         // the letterbox bars go).

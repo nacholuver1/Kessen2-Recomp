@@ -171,7 +171,7 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx };
-        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kFps60, kDiag, kVolume, kKeyboard, kController,
+        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kFps60, kFrameGen, kDiag, kVolume, kKeyboard, kController,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gBack, kGfxRows };
 
@@ -289,6 +289,7 @@ namespace kessen2
             case kFps: return "FPS Counter";
             case kFps60: return "60 FPS (experimental)";
             case kDiag: return "Diagnostics";
+            case kFrameGen: return "Lossless Scaling Mode";
             case kKeyboard: return "Keyboard Bindings";
             case kController: return "Controller Bindings";
             case kRumble: return "Rumble";
@@ -328,6 +329,7 @@ namespace kessen2
             case kFps: return s.fpsCounter ? "On" : "Off";
             case kFps60: return s.fps60 ? "On" : "Off";
             case kDiag: return s.diagnostics ? "On" : "Off";
+            case kFrameGen: return s.presentNewOnly ? "On" : "Off";
             case kRumble: return s.rumble ? "On" : "Off";
             case kCardBackup: return s.cardBackup ? "On" : "Off";
             case kLauncherRow: return s.launcher ? "On" : "Off";
@@ -361,6 +363,7 @@ namespace kessen2
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
             case kFps60: return "The game runs at 30 fps. On: 60 fps where the PC can keep up; animation and cutscenes are corrected, but some scenes may look off.";
             case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";
+            case kFrameGen: return "For frame generation with Lossless Scaling (a separate app): each new picture is shown once. Needs Borderless or Windowed, not Fullscreen.";
             case kKeyboard: return "Choose the keys for each PS2 button and the left stick.";
             case kController: return "Choose the controller button for each PS2 button.";
             case kRumble: return "Controller vibration (Xbox-style controllers).";
@@ -428,6 +431,7 @@ namespace kessen2
             case kFps: s.fpsCounter = !s.fpsCounter; break;
             case kFps60: s.fps60 = !s.fps60; break;
             case kDiag: s.diagnostics = !s.diagnostics; break;
+            case kFrameGen: s.presentNewOnly = !s.presentNewOnly; break;
             case kRumble: s.rumble = !s.rumble; break;
             case kCardBackup: s.cardBackup = !s.cardBackup; break;
             case kLauncherRow: s.launcher = !s.launcher; break;

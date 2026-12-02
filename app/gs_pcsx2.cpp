@@ -35,6 +35,9 @@
 #include <sstream>
 #include <vector>
 
+// Defined in the fork's ps2_runtime.cpp (declared here: runtime headers are an ABI).
+void ps2SetPresentSeqSource(uint64_t (*source)());
+
 namespace kessen2
 {
     namespace
@@ -240,6 +243,7 @@ namespace kessen2
         }
         g_runtime = &runtime;
         snapshotPrivRegs();
+        ps2SetPresentSeqSource([]() -> uint64_t { return g_presentedSeq.load(std::memory_order_acquire); });
 
         // Settings from PCSX2's defaults: its game database entry for this game (SLUS-20275) has
         // no gsHWFixes, so half-pixel offset and native scaling stay off (kzgs's own defaults are
