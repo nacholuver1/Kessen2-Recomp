@@ -908,3 +908,15 @@ are invisible to it as well.
 - **Made and tested 2026-12-01:** all 85 movies, 216,842 frames, 5.5 GB, 2 h 23 min on the user's PC (18:02-20:25).
   Play test (user approved): opening movie 5,574 of 5,575 presented frames upscaled, logo 176 of 180, zoom and 4:3
   both fine. Fast motion (the opening's horse charge) looks softer, from the MPEG source and the model; accepted.
+
+## Upscaling seams on the title screen (2026-12-01)
+- Symptom: above 1x, the title screen showed a grey bottom row (3x) and seams between background tiles (2x/4x/6x).
+- Method: one 30 s run recorded a GS trace (`K2_GS_TRACE`, kzgs_replay's KZ_GS_TRACE format: `{1 GIF | 2 vsync, path |
+  field, size}` + data); `kzgs_replay` (built with `-DKZGS_BUILD_TOOLS=ON`) replayed it offline per setting in about 2 s each,
+  and `work/seams/metric.py` measured the bottom row and 1-pixel column/row outliers.
+- Result at 3x: off, HPO 1/2/3/5, native scaling 1/2, Align Sprite, Merge Sprite: unchanged (bottom row 192, columns 767/1535).
+  HPO 4 (Native): bottom row fixed, columns reduced. Round Sprite Half or Full: both fixed at 2x, 3x, 4x and 6x, and the
+  frames differ from the default only at sprite edges. Chosen: Round Sprite Half (`KzgsConfig::roundSprite`, added to our kzgs
+  copy; `K2_GS_ROUND_SPRITE` overrides). `KZGS_GS_OPTS` now also takes `UserHacks_RoundSprite` and `UserHacks_TCOffsetX/Y`.
+- The line under "PRESS START BUTTON" is present at native 1x too: game art, not upscaling.
+- Not yet checked: whether `ai_movies_play.cpp` `moviesDrawEdgeMask` (one row past a 640x352 movie texture) is still needed.

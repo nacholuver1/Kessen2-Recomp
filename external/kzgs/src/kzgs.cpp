@@ -271,6 +271,7 @@ namespace
 			std::clamp(cfg.halfPixelOffset, 0, static_cast<int>(GSHalfPixelOffset::MaxCount) - 1));
 		o.UserHacks_NativeScaling = static_cast<GSNativeScaling>(
 			std::clamp(cfg.nativeScaling, 0, static_cast<int>(GSNativeScaling::MaxCount) - 1));
+		o.UserHacks_RoundSprite = static_cast<s8>(std::clamp(cfg.roundSprite, 0, 2));
 		o.DisableVertexShaderExpand = !cfg.vertexShaderExpand;
 		o.PCRTCAntiBlur = cfg.pcrtcAntiBlur;
 		o.InterlaceMode = static_cast<GSInterlaceMode>(std::clamp(cfg.interlaceMode, 0, static_cast<int>(GSInterlaceMode::Count) - 1));
@@ -304,6 +305,11 @@ namespace
 				KZGS_OPT(UserHacks_MergePPSprite) KZGS_OPT(UserHacks_DrawBuffering) KZGS_OPT(UserHacks_CPUFBConversion) KZGS_OPT(PCRTCAntiBlur)
 				KZGS_OPT(DisableInterlaceOffset) KZGS_OPT(SkipDuplicateFrames) KZGS_OPT(UserHacks_ReadTCOnClose)
 #undef KZGS_OPT
+				// Integer upscaling hacks (Kessen II PC): round sprite and texture offsets, the PCSX2 fixes for sprite seams.
+				const int iv = std::atoi(item.c_str() + eq + 1);
+				if (name == "UserHacks_RoundSprite") o.UserHacks_RoundSprite = static_cast<s8>(std::clamp(iv, 0, 2));
+				if (name == "UserHacks_TCOffsetX") o.UserHacks_TCOffsetX = iv;
+				if (name == "UserHacks_TCOffsetY") o.UserHacks_TCOffsetY = iv;
 			}
 		}
 

@@ -77,7 +77,7 @@ if(NOT EXISTS "${KZGS_DEPS_DIR}/include/zstd.h")
     message(FATAL_ERROR "PCSX2 dependency bundle not found in ${KZGS_DEPS_DIR}: run `sh tools/fetch-pcsx2-deps.sh`.")
 endif()
 set(KZGS_BUILD_TEST OFF CACHE BOOL "" FORCE)
-set(KZGS_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(KZGS_BUILD_TOOLS OFF CACHE BOOL "Build kzgs_replay, the GS trace debugger (records: K2_GS_TRACE)")
 add_subdirectory(external/kzgs)
 # raylib before kzgs: kzgs pulls in winmm.lib, whose PlaySound import would otherwise win over
 # raylib's own PlaySound and clash with it at link time.

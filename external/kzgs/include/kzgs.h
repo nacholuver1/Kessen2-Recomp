@@ -79,6 +79,7 @@ struct KzgsConfig
 	// Killzone GameIndex gsHWFixes (SCUS-97402 / SCES-52004 / SCES-52893).
 	int halfPixelOffset = 4;                           // GSHalfPixelOffset: 0 Off .. 4 Native, 5 Native+TexOffset
 	int nativeScaling = 2;                             // GSNativeScaling: 0 Off, 1 Normal, 2 Aggressive, ...
+	int roundSprite = 0;                               // UserHacks_RoundSprite: 0 Off, 1 Half, 2 Full (sprite seams when upscaled)
 
 	std::string adapter;                               // DXGI/Vulkan adapter name; empty = default GPU
 	bool useWarp = false;                              // D3D11/D3D12: force the WARP software adapter

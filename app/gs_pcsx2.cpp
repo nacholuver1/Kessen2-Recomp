@@ -28,6 +28,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <mutex>
@@ -108,10 +109,28 @@ namespace kessen2
             put64(0x1080, r.siglblid);
         }
 
+        // K2_GS_TRACE=<file> (debugging): records every GIF packet and VBlank in kzgs_replay's KZ_GS_TRACE format
+        // ({type 1 GIF | 2 vsync, path | field, size} + data), so renderer settings can be compared offline.
+        std::mutex g_traceMutex;
+        FILE *g_trace = nullptr;
+
+        void traceRecord(uint32_t type, uint32_t arg, const void *data, uint32_t size)
+        {
+            std::lock_guard<std::mutex> lock(g_traceMutex);
+            if (!g_trace)
+                return;
+            const uint32_t hdr[3] = {type, arg, size};
+            std::fwrite(hdr, sizeof(hdr), 1, g_trace);
+            if (size)
+                std::fwrite(data, size, 1, g_trace);
+        }
+
         void onGifPacket(void *, int path, const uint8_t *data, uint32_t sizeBytes)
         {
             if (path < 1 || path > 3 || sizeBytes < 16u)
                 return;
+            if (g_trace)
+                traceRecord(1u, static_cast<uint32_t>(path), data, sizeBytes & ~15u);
             g_pathPackets[path].fetch_add(1u, std::memory_order_relaxed);
             g_pathQwords[path].fetch_add(sizeBytes / 16u, std::memory_order_relaxed);
             if (g_perfLogFn())
@@ -132,6 +151,8 @@ namespace kessen2
         {
             g_vsyncs.fetch_add(1u, std::memory_order_relaxed);
             snapshotPrivRegs();
+            if (g_trace)
+                traceRecord(2u, static_cast<uint32_t>(field), g_privRegs, sizeof(g_privRegs));
             // Most VBlanks while the game waits show the frame already presented: no new packets and
             // the same display registers. Presenting it again would cost a full GS vsync.
             const bool newPackets = g_packetsSinceVsync.load(std::memory_order_relaxed) != 0u;
@@ -230,12 +251,29 @@ namespace kessen2
         config.upscale = 1;
         config.halfPixelOffset = 0;
         config.nativeScaling = 0;
+        // Round Sprite (Half): at internal resolutions above 1x the title screen's background tiles left seams
+        // (a grey bottom row at 3x, tile-edge columns at 2x/4x/6x). A kzgs_replay A/B of a title-screen trace removed
+        // them all with Half or Full and changed nothing but sprite edges; half-pixel offset 1-3/5 and native scaling
+        // did nothing, Native (4) only part. K2_GS_ROUND_SPRITE 0|1|2 overrides it.
+        config.roundSprite = 1;
         config.vertexShaderExpand = false;
         config.selfContainedGifPackets = true;
         config.vsync = false;          // surfaceless: the raylib window paces presentation
         config.maxQueuedFrames = 2;
         if (const char *v = std::getenv("K2_GS_UPSCALE"))
             config.upscale = std::max(1, std::min(8, std::atoi(v)));
+        // Test switches for upscaling seams: K2_GS_HPO 0..5 (GSHalfPixelOffset), K2_GS_NATIVE 0..2 (GSNativeScaling).
+        if (const char *v = std::getenv("K2_GS_HPO"))
+            config.halfPixelOffset = std::max(0, std::min(5, std::atoi(v)));
+        if (const char *v = std::getenv("K2_GS_NATIVE"))
+            config.nativeScaling = std::max(0, std::min(2, std::atoi(v)));
+        if (const char *v = std::getenv("K2_GS_ROUND_SPRITE"))
+            config.roundSprite = std::max(0, std::min(2, std::atoi(v)));
+        if (const char *v = std::getenv("K2_GS_TRACE"))
+        {
+            g_trace = std::fopen(v, "wb");
+            std::cout << "[gs] trace " << (g_trace ? "recording to " : "could not open ") << v << std::endl;
+        }
         // Player settings (main.cpp sets these from kessen2.ini): K2_GS_FILTER ps2|forced|forced_sprites|nearest,
         // K2_GS_ANISO 0|2|4|8|16, K2_GS_AA off|fxaa|smaa, K2_GS_EDGEAA 0|1.
         if (const char *v = std::getenv("K2_GS_FILTER"))
@@ -313,6 +351,10 @@ namespace kessen2
         ps2SetHostGs(PS2HostGs{});
         kzgsClose();
         g_open = false;
+        std::lock_guard<std::mutex> lock(g_traceMutex);
+        if (g_trace)
+            std::fclose(g_trace);
+        g_trace = nullptr;
     }
 
     void gsPerfCounters(uint64_t packets[4], uint64_t hostNs[4])

@@ -8,6 +8,8 @@ Copied unmodified except:
 - CMakeLists.txt: the C sources of kzgs_3rdparty moved to a target of their own (kzgs_3rdparty_c), because the
   Visual Studio generator applied the C++-only forced include (the ImGui rename header) to them as well;
 - CMakeLists.txt: OneCore.lib replaced by mincore.lib + version.lib. OneCore is an umbrella library that also exports
-  user32 (CloseWindow), which clashed with raylib's CloseWindow in the game's link.
+  user32 (CloseWindow), which clashed with raylib's CloseWindow in the game's link;
+- include/kzgs.h, src/kzgs.cpp (2026-12-01): KzgsConfig::roundSprite (PCSX2 UserHacks_RoundSprite), and KZGS_GS_OPTS also
+  takes the integer hacks UserHacks_RoundSprite, UserHacks_TCOffsetX and UserHacks_TCOffsetY.
 It compiles PCSX2 source from external/pcsx2 (PCSX2 commit 646df006a4688063e56c0826e7ea4b8bb0c112c4, GPL-3.0+), which is
 fetched, not committed, and needs PCSX2's Windows dependency bundle (tools/fetch-pcsx2-deps.sh, never committed).
