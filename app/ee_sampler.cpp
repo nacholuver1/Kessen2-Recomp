@@ -10,7 +10,10 @@
 // report ranks functions by self samples (leaf) and inclusive samples (anywhere on the stack).
 // Options: PS2X_EE_SAMPLE_FROM=<VBlank> (start, default 9000: the Ru Nan battle in runan-play4.rec),
 // PS2X_EE_SAMPLE_SECONDS=<s> (default 120), PS2X_EE_SAMPLE_US=<period in microseconds> (default 1000).
+// PS2X_EE_SAMPLE_RAW=1 also writes <report>.raw: "N id name" lines, then "S frame ms guestPc ids(leaf first)" per
+// sample. frame is the number on that frame's [perf:slow] line (needs PS2X_PERF_LOG), 0 between frames.
 #include "ee_sampler.h"
+#include "frame_stats.h"
 
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
@@ -49,6 +52,8 @@ namespace kessen2
             uint64_t frames[kMaxFrames];
             uint32_t depth;
             uint32_t guestPc;
+            uint32_t frame;
+            uint32_t ms; // since sampling started
         };
 
         std::thread g_thread;
@@ -140,6 +145,35 @@ namespace kessen2
             return "?jit-or-unknown";
         }
 
+        // Every sample with its frame number, names interned, for splitting slow frames from ordinary ones offline.
+        template <typename NameOf>
+        void writeRaw(NameOf &nameOf)
+        {
+            FILE *f = std::fopen((g_out + ".raw").c_str(), "w");
+            if (!f)
+                return;
+            std::unordered_map<std::string, size_t> ids;
+            std::vector<size_t> line;
+            for (size_t i = 0; i < g_count; ++i)
+            {
+                const Sample &s = g_samples[i];
+                line.clear();
+                for (uint32_t d = 0; d < s.depth; ++d)
+                {
+                    const std::string &n = nameOf(s.frames[d]);
+                    const auto it = ids.emplace(n, ids.size());
+                    if (it.second)
+                        std::fprintf(f, "N %zu %s\n", it.first->second, n.c_str());
+                    line.push_back(it.first->second);
+                }
+                std::fprintf(f, "S %u %u %08X ", s.frame, s.ms, s.guestPc);
+                for (size_t d = 0; d < line.size(); ++d)
+                    std::fprintf(f, d ? ",%zu" : "%zu", line[d]);
+                std::fputc('\n', f);
+            }
+            std::fclose(f);
+        }
+
         void writeReport()
         {
             FILE *f = std::fopen(g_out.c_str(), "w");
@@ -182,6 +216,8 @@ namespace kessen2
                 std::snprintf(pc, sizeof(pc), "0x%08X", s.guestPc);
                 ++guest[pc];
             }
+            if (std::getenv("PS2X_EE_SAMPLE_RAW"))
+                writeRaw(nameOf);
             SymCleanup(process);
 
             auto top = [&](const char *title, const std::map<std::string, uint64_t> &m, size_t n)
@@ -246,6 +282,8 @@ namespace kessen2
                 if (GetThreadContext(thread, &ctx))
                 {
                     s.depth = walk(ctx, s.frames);
+                    s.frame = static_cast<uint32_t>(frameStatsCurrentFrame()); // two atomic loads: safe while suspended
+                    s.ms = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(c0 - t0).count());
                     ++g_count;
                 }
                 ResumeThread(thread);

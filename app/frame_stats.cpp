@@ -228,6 +228,11 @@ namespace kessen2
             g_watcher.join();
     }
 
+    uint64_t frameStatsCurrentFrame()
+    {
+        return g_frameStartNs.load(std::memory_order_acquire) != 0 ? g_frameNo.load(std::memory_order_acquire) : 0;
+    }
+
     void frameStatsRelease()
     {
         if (!g_onFn())
