@@ -2,7 +2,8 @@
 
 Status 2026-12-03, afternoon: **fixes C, A, D and E are committed** (local, not pushed) after the user's play test:
 fork `kessen2-next` 54150f8 (C), f569b06 (A), 525207b (D), 7827dc9 (E), 8c0a7a2 (tests); 562/562 tests on the
-committed source. **Fix B is still held** (see "Next: fix B" at the end). **Measured** means from a run;
+committed source. **Fix B committed the same afternoon** (fork d7a04c1) on the user's word, before their play test
+(see "D+E+B" and "Fix B committed" at the end). **Measured** means from a run;
 **estimate** means my inference from measured sample shares. Sections below are in order of time.
 
 ## Baseline
@@ -379,3 +380,31 @@ really well", a new scene, no slowdown seen during an avalanche.
 - State: `work/freeze-fix/apply.sh` and `orig/`, `fixed/`, `fixed-de/` predate these commits: `apply.sh` would
   overwrite committed fixes with old copies, so don't run it; build a B variant from `fix-b.patch` instead. The
   29 lines of K2_FRAME_TIMING window timers in `ps2_runtime.cpp` stay uncommitted.
+
+## D+E+B: first two replays (2026-12-03 15:23-15:31, approved by the user)
+- Build `work/variants/acdeb/` (committed sources, uncommitted timers, `fix-b.patch`; `work/freeze-fix/build-acdeb.sh`).
+  Unit tests 562/562 with B applied. Self-test not run. Not committed; the play copy is still D+E (f505f7c8).
+- Runs `work/freeze-fix/runs/20261203-1523/01-acdeb` and `20261203-1527/01-acdeb`. The batch meant to hold both stopped
+  after run 1 (copying the test exe: "Device or resource busy"), so run 2 was started on its own.
+- Both valid: scene order matches (`efikki` loaded), 60 VBlank/s, 0 underruns, 0 re-anchors, mine explosion, crater,
+  smoke and "Mines" banner on screen.
+
+| hitch | D+E (1 run) | D+E+B run 1 / run 2 | change |
+|---|---|---|---|
+| mine | 712 ms | 638 / 625 | -10% / -12% |
+| second longest | 426 | 373 / 365 | -13% / -14% |
+| 227 ms one | 227 | 195 / 186 | -14% / -18% |
+| duel | 171 | 138 / 139 | -19% |
+
+- Smaller hitches -13 to -27%. Ordinary battle: game thread busy 42.4% -> 43.1 / 43.0%, CPU 5.17 -> 4.67 / 4.77 ms per
+  VBlank.
+- Meets the agreed first gate (mine saves 8% or more, neither run diverges). Two runs do not clear the divergence
+  seen with B alone. Next, if the user agrees: 4 more replays, then a play test before any commit.
+
+## Fix B committed (2026-12-03, user: "Commit B with D and E and i'll test by hand")
+- Fork d7a04c1 (`EeScheduler.cpp` only; one comment corrected for fix E, no code difference from the tested build).
+  The 4 further replays were not run. The divergence of the B-only build stays unexplained: if a recorded or played
+  command is ignored, or a battle takes an odd turn, suspect this commit first (`git revert d7a04c1`).
+- Play copy: `work/variants/acdeb/` (exe 96ad1970..., see SHA256SUMS). Memory card before the play test:
+  `work/variants/acdeb/card-before-playtest/`. Back to D+E: copy `work/variants/acde/kessen2.exe` and `.pdb` into
+  `out/kessen2/Release/`. Awaiting the play test.
