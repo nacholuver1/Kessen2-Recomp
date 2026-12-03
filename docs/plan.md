@@ -1236,3 +1236,38 @@ insert near 3% of samples.
   (`work/present-ab.sh work/sessions/dev-20261202-1621 255`): in step for 3 min 20 s, game fps within about 1 fps,
   60 VBlank/s, 0 underruns, same readback time; after that the battle drifted, not comparable.
 - Open: window hotkeys with the mode on not yet confirmed by the user; CPU/GPU load not measured.
+
+## Land-mine freeze: where we stopped (2026-12-02, evening; resume 2026-12-03)
+- Investigation done; plan written and reviewed by Codex: `docs/freeze-fix-plan.md` (fixes C, A, B). Counter results
+  in `docs/testing-notes.md`.
+- Nothing implemented. Waiting for the user's OK. Question left open: implement the three fixes as separate builds
+  and run their tests, without launching the game yet? Replays (~40 min) need a separate OK.
+- OpenRouter was skipped for the plan review at the user's request.
+- Uncommitted: `docs/testing-notes.md`, `docs/freeze-fix-plan.md`, this file; fork `ps2_runtime.cpp` has 29 lines of
+  earlier timers (keep them out of the fix commits). Restored build verified; no counter code left in it.
+- Tools kept in `work/`: `count-run.sh`, `counters_patch.py`, `k2c_report.py`, `counters-backup/`, `count-run/20261202-1926`.
+
+## Land-mine freeze: fixes built, not validated (2026-12-03)
+- Implemented: C, A, B of `docs/freeze-fix-plan.md`, as three separate patches; variants base/c/a/b/abc in
+  `work/variants/`. Details, coverage limits and state left behind: that file's "Implemented 2026-12-03".
+- Unit-tested: toolkit tests 562/562 (548 + 14 new) on unchanged code, each fix alone and all three. Codex: no issues
+  after 3 rounds.
+- Not validated: the game was not launched. No `--selftest`, no replays, no timing; the freeze gain is still the estimate.
+- Left: `out/kessen2/Release` is the original exe; fork runtime sources have only the earlier timers; the new tests are
+  uncommitted in the fork's `ps2xTest`. Nothing committed or pushed.
+- Next (ask first): `--selftest` per variant, write the replay script, then the ~40 min replay batch.
+
+## Land-mine freeze: replays done (2026-12-03, 04:23)
+- Freeze frame: abc -52.6% (1314 -> 623 ms), c -29.5%, b -18.1% (one counted run), a -4.3%. Self-test checks pass.
+- Open before accepting: 2 more a runs and more b runs (one b run diverged), a screenshot of the mine's effect, then the
+  user's play test; commits only after that. Details: `docs/freeze-fix-plan.md`. Ask before any run.
+- Noticed, separate: `--selftest` ends with exit code 127 on the 2026-12-02 exe too, though its checks pass.
+
+## Land-mine freeze: second batch done (2026-12-03, 05:15)
+- c (-29%) and a (-3.7%) meet the plan's rule; b and so abc (-52%) are held: a B-only run diverged again.
+- Nothing committed. Next options (ask first for anything that launches): build a+c and measure it; investigate B;
+  the user's play test before any commit. Details: `docs/freeze-fix-plan.md`, "Second batch".
+
+## Land-mine freeze: A+C build in the play copy (2026-12-03, 05:37)
+- The desktop shortcut now starts the A+C build (uncommitted, unmeasured as a game). Waiting for the user's play test;
+  B stays held. `docs/freeze-fix-plan.md`, last section.

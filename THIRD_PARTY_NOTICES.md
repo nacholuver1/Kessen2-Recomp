@@ -34,6 +34,10 @@ following on upstream e5636981.
   - PR #297, "Raise the DMA chain tag limit and warn when it is hit", by Peter J De Sousa: it no
     longer applies to main, so the same change was re-applied by hand (fork d3f001d).
 
+Our own change on `kessen2-next` borrows an idea from an open pull request: checking for queued DMAC
+completions before taking the lock, from ran-j/PS2Recomp **PR #343** by abilliontokens (its extra drains and
+header change are not taken).
+
 ## PCSX2 VU engine (microVU) through kzvu
 - **kzvu** (`external/kzvu`): PCSX2's VU1 execution as a static library, by drakolordx7, from
   https://github.com/drakolordx7/KillzoneRecomp (`ext/kzvu`, commit 23bcab57, 2026-11-16).

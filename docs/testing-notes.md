@@ -131,3 +131,55 @@ Session `dev-20261202-1819` (306 s), 6x, 16:9 borderless 2560x1440, lossless mod
 `auto` unless `K2_READBACK_SIZE=off|WxH`. `kzgs_replay --scaled 2560x1440` matches on D3D11, D3D12 and Vulkan (6x),
 and 1x on all three before the last two lifetime changes. Codex: no issues. This exe has not been run in game.
 Scripts that compare with older runs (`work/handheld.sh`) must now set `K2_READBACK_SIZE` (off or a fixed size).
+
+## 2026-12-02: battle-event freezes (traps, camera cut), from existing logs only
+Not the readback path. One game frame takes 0.3-1.4 s right after a trap/effect overlay loads (`[perf:slow]`).
+- `dev-20261202-1819`: efihasha 851 ms (frame 4539), efikki 316 (5676), efkiriko 1030 (6365), efzirai 1381 (7574).
+  game_ms = wall, no VU1 wait, CD, blocking or DMA; guest 60 VBlank/s, no underruns.
+- Same in sessions before the downscale (`dev-20261201-1123`, `-20261202-1621`) and in every replay of `1621`
+  (`work/handheld/`, `work/present-ab/`): replay frame 6384 (land mine, VBlank ~13490) 1321-1363 ms, GPU normal or
+  capped, GS delay, downscale off or on. Readback averages stay flat around the events (timer runs 1738, 1743, 1814).
+- Lead, not proven: the two `[stall]` guest PCs per freeze (first ~85 ms only) are mostly 0x66bxxx-0x66cxxx, a
+  quadtree (insert 0x66C380, free 0x66C300, query 0x66C040) filled from two nested lists by 0x66BDC0.
+- Open: where the whole freeze goes (host profile: `PS2X_EE_SAMPLE`, `PS2X_EE_SAMPLE_FROM=13491`,
+  `PS2X_EE_SAMPLE_SECONDS=1`, replay of `1621`); whether PCSX2 also hitches; the efkiriko window's 14.6 new
+  pictures/s is more than its freeze explains.
+
+## 2026-12-02 18:46: profile inside the land-mine freeze (`work/event-sample/20261202-1846`, exe 18:31)
+`sh work/event-sample.sh work/sessions/dev-20261202-1621 240 12000 1 efzirai` (trigger: first long frame after the
+effect overlay). Freeze 1421 ms from about VBlank 13414 (sampler on; 1323-1380 ms in earlier runs), sampled
+13426-13486: 651 samples, no idle. Self time (top 60 functions = 89.1%): guest memory helpers 28.7%
+(translateAddress, inRange, advance of Load/Store slow path), scheduler/timers/locks 26.2% (advanceEeTimers,
+consumeCompletedDmacCauses mutex, checkpoints), recompiled game code 23.8%, call dispatch 5.4%, heap/copies 4.4%.
+Tree insert 0x66C380 is only 8.6% inclusive: the earlier quadtree lead was overstated.
+Unproven: the slow-path accesses are scratchpad (macros call runtime->Load/Store only for special addresses).
+Two earlier attempts the same evening missed (script path; fixed VBlank after the freeze).
+
+## 2026-12-02 19:26: counters inside the land-mine freeze (temporary build, since removed)
+- Run `work/count-run/20261202-1926` (game.log, report.txt, functions.txt); patch `work/counters_patch.py`, script
+  `work/count-run.sh`, totals `work/k2c_report.py`. Instrumented exe and PDB: `work/counters-backup/instrumented`.
+  Originals restored, SHA-256 verified. Timing from this run is invalid (freeze 1601 ms).
+- Freeze window VBlanks 13670-13760 (76.5M of the frame's 81.7M cycles); no table overflow.
+- Slow path: 49.50M accesses, all scratchpad, all in 0x70003500-0x70003EFF; 117 functions, top 6 = 40%. Several use
+  only stack-pointer addressing, so the game's stack is in scratchpad there.
+- Store32 DMA drain: 8,242,640 calls (one mutex each), all empty, 0 causes.
+- processPendingEvents: 2,477,092 calls (two per scheduler loop pass), 100% found no deadline due; each takes 3 mutex
+  locks and processDueDeadlines reads the host clock. 180 events fired.
+- Checkpoints: 10,735,804 (8,388,261 x 8 cycles, 2,347,543 x 4), advanceEeTimers once each, 0 timer IRQs; host
+  catch-up checks 18,668 (180 skips), IOP flushes 37,336, lock contention 0.
+- Per VBlank, freeze vs ordinary battle: slow accesses 550k/238k, drains 92k/41k, event checks 27.5k/29.7k,
+  checkpoints 119k/94k. So these costs are general; the freeze is one frame with far more guest work.
+
+## 2026-12-03 03:42: land-mine freeze, fix variants (`work/freeze-fix/runs/20261203-0342`)
+- Freeze frame wall_ms: base 1320/1308, c 926/926, a 1254/1261, b 1076 (run 4: 1071, diverged, not counted), abc 624/623.
+- All runs 60 VBlank/s in battle, 0 underruns. Table, ordinary-battle figures and open checks: `docs/freeze-fix-plan.md`.
+
+## 2026-12-03 04:31: land-mine freeze, second batch (`work/freeze-fix/runs/20261203-0431`)
+- Pooled medians: base 1306, c 928, a 1257, b 1076 (3 of 5 valid), abc 623 ms. All runs 60 VBlank/s, 0 underruns, mine
+  effect on screen. B-only run 4 diverged again (enemy cutscene over a timed button press). `docs/freeze-fix-plan.md`.
+
+## 2026-12-03 05:37: A+C build installed for the user's play test
+- `out/kessen2/Release/kessen2.exe` = A+C (8cc18e7a...), original in `work/variants/base/`. Not launched yet.
+
+## 2026-12-03 05:40: A+C, one replay (`work/freeze-fix/runs/20261203-0539`)
+- Valid, no crash, freeze 855 ms (base 1306), 59.9+ VBlank/s, 0 underruns, mine effect on screen. Card restored.
