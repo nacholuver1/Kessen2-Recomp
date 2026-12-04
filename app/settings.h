@@ -36,6 +36,7 @@ namespace kessen2
         std::string textureFilter = "ps2";        // ps2, forced, forced_sprites, nearest
         int anisotropy = 16;                     // 0, 2, 4, 8, 16
         bool edgeAA = true;                       // PS2 AA1 edge anti-aliasing
+        bool fineDepth = true;                    // 16x finer 3D depth: stops armour and clothing flicker
         int volume = 100;                         // 0..100
         // Guest EE cycles a recompiled loop iteration costs (the runtime's default is 32). 4 (8 before) removes the game's
         // allocator hitches (team meeting 23c, 2026-11-30); 32 = the old timing. Advanced: no launcher row.

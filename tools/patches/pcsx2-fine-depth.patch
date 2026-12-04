@@ -1,0 +1,154 @@
+diff --git a/pcsx2/GS/GSState.cpp b/pcsx2/GS/GSState.cpp
+index 9b048ee4f..cfb578931 100644
+--- a/pcsx2/GS/GSState.cpp
++++ b/pcsx2/GS/GSState.cpp
+@@ -1435,6 +1435,26 @@ void GSState::GIFPackedRegHandlerUV_Hack(const GIFPackedReg* RESTRICT r)
+ 	m_isPackedUV_HackFlag = true;
+ }
+ 
++bool KzFineDepth()
++{
++	static const bool on = []() {
++		const char* env = std::getenv("K2_GS_FINE_DEPTH");
++		return env && env[0] == '1';
++	}();
++	return on && GSIsHardwareRenderer();
++}
++
++u32 KzScaleZ(u32 z)
++{
++	return static_cast<u32>(std::min<u64>(static_cast<u64>(z) * 16, 0xFFFFFFFFu));
++}
++
++u32 KzMaxZ(u32 fmt)
++{
++	const u32 max_z = 0xFFFFFFFFu >> (fmt * 8);
++	return KzFineDepth() ? static_cast<u32>(std::min<u64>(static_cast<u64>(max_z) * 16 + 15, 0xFFFFFFFFu)) : max_z;
++}
++
+ template <u32 prim, u32 adc, bool auto_flush>
+ void GSState::GIFPackedRegHandlerXYZF2(const GIFPackedReg* RESTRICT r)
+ {
+@@ -1450,6 +1470,8 @@ void GSState::GIFPackedRegHandlerXYZF2(const GIFPackedReg* RESTRICT r)
+ 	zf = zf.srl32<4>() & GSVector4i::x00ffffff().upl32(GSVector4i::x000000ff());
+ 
+ 	m_v.m[1] = xy.upl32(zf);
++	if (KzFineDepth())
++		m_v.XYZ.Z = r->U32[2] & 0x0FFFFFFF; // Z with its fraction bits
+ 
+ 	VertexKick<prim, auto_flush>(skip);
+ }
+@@ -1467,6 +1489,8 @@ void GSState::GIFPackedRegHandlerXYZ2(const GIFPackedReg* RESTRICT r)
+ 	const GSVector4i xyz = xy.upl16(xy.srl<4>()).upl32(z);
+ 
+ 	m_v.m[1] = xyz.upl64(GSVector4i::loadl(&m_v.UV));
++	if (KzFineDepth())
++		m_v.XYZ.Z = KzScaleZ(m_v.XYZ.Z);
+ 
+ 	VertexKick<prim, auto_flush>(skip);
+ }
+@@ -1510,6 +1534,8 @@ void GSState::GIFPackedRegHandlerSTQRGBAXYZF2(const GIFPackedReg* RESTRICT r, u3
+ 		zf = zf.srl32<4>() & GSVector4i::x00ffffff().upl32(GSVector4i::x000000ff());
+ 
+ 		m_v.m[1] = xy.upl32(zf); // TODO: only store the last one
++		if (KzFineDepth())
++			m_v.XYZ.Z = r[2].U32[2] & 0x0FFFFFFF;
+ 
+ 		VertexKick<prim, auto_flush>(r[2].XYZF2.Skip());
+ 
+@@ -1543,6 +1569,8 @@ void GSState::GIFPackedRegHandlerSTQRGBAXYZ2(const GIFPackedReg* RESTRICT r, u32
+ 		const GSVector4i xyz = xy.upl16(xy.srl<4>()).upl32(z);
+ 
+ 		m_v.m[1] = xyz.upl64(GSVector4i::loadl(&m_v.UV)); // TODO: only store the last one
++		if (KzFineDepth())
++			m_v.XYZ.Z = KzScaleZ(m_v.XYZ.Z);
+ 
+ 		VertexKick<prim, auto_flush>(r[2].XYZ2.Skip());
+ 
+@@ -1640,6 +1668,8 @@ void GSState::GIFRegHandlerXYZF2(const GIFReg* RESTRICT r)
+ 	const GSVector4i uvf = GSVector4i::load((int)m_v.UV).upl32(xyzf.srl32<24>().srl<4>());
+ 
+ 	m_v.m[1] = xyz.upl64(uvf);
++	if (KzFineDepth())
++		m_v.XYZ.Z = KzScaleZ(m_v.XYZ.Z);
+ 
+ 	VertexKick<prim, auto_flush>(adc);
+ }
+@@ -1651,6 +1681,8 @@ void GSState::GIFRegHandlerXYZ2(const GIFReg* RESTRICT r)
+ 		CheckFlushes();
+ 
+ 	m_v.m[1] = GSVector4i::load(&r->XYZ, &m_v.UV);
++	if (KzFineDepth())
++		m_v.XYZ.Z = KzScaleZ(m_v.XYZ.Z);
+ 
+ 	VertexKick<prim, auto_flush>(adc);
+ }
+diff --git a/pcsx2/GS/GSState.h b/pcsx2/GS/GSState.h
+index 3e0b3548d..bb06137d4 100644
+--- a/pcsx2/GS/GSState.h
++++ b/pcsx2/GS/GSState.h
+@@ -16,6 +16,15 @@
+ 
+ class GSDumpBase;
+ 
++// Kessen II PC: finer depth (K2_GS_FINE_DEPTH=1, hardware renderers only). The game's depth values use only a small
++// part of its 16-bit Z buffer, so layers of armour a unit or so apart swap places from frame to frame. A packed XYZF2
++// vertex still carries the four fraction bits the GS drops; keeping them makes every depth value 16 times finer. All
++// other vertex depths and the format's upper limit are scaled by the same 16, so the order of surfaces is unchanged.
++// Not handled: 32-bit Z formats that share depth with alpha, and reading depth back (the game does neither).
++bool KzFineDepth();
++u32 KzScaleZ(u32 z);
++u32 KzMaxZ(u32 fmt);
++
+ class GSState : public GSAlignedClass<32>
+ {
+ public:
+diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+index 3a0e9e6..1b8d2fd 100644
+--- a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
++++ b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+@@ -2212,7 +2212,7 @@ bool GSRendererHW::IsRTWritten()
+ 
+ bool GSRendererHW::IsDepthAlwaysPassing()
+ {
+-	const u32 max_z = (0xFFFFFFFF >> (GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt * 8));
++	const u32 max_z = KzMaxZ(GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt);
+ 	const int check_index = m_vt.m_primclass == GS_SPRITE_CLASS ? 1 : 0;
+ 	// Depth is always pass/fail (no read) and write are discarded.
+ 	return (!m_cached_ctx.TEST.ZTE || m_cached_ctx.TEST.ZTST <= ZTST_ALWAYS) ||
+@@ -2250,7 +2250,7 @@ bool GSRendererHW::IsTBPFrameOrZ(u32 tbp, bool frame_only)
+ 	const u32 zm = m_cached_ctx.ZBUF.ZMSK || m_cached_ctx.TEST.ZTE == 0 ? 0xffffffff : 0;
+ 	const u32 fm_mask = GSLocalMemory::m_psm[m_cached_ctx.FRAME.PSM].fmsk;
+ 
+-	const u32 max_z = (0xFFFFFFFF >> (GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt * 8));
++	const u32 max_z = KzMaxZ(GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt);
+ 	const bool no_rt = (!m_cached_ctx.TEST.DATE && !IsRTWritten());
+ 	const bool no_ds = (
+ 	                       // Depth is always pass/fail (no read) and write are discarded.
+@@ -5684,7 +5684,7 @@ void GSRendererHW::EmulateZbuffer(const GSTextureCache::Target* ds)
+ 
+ 	// On the real GS we appear to do clamping on the max z value the format allows.
+ 	// Clamping is done after rasterization.
+-	const u32 max_z = 0xFFFFFFFF >> (GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt * 8);
++	const u32 max_z = KzMaxZ(GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt);
+ 	const bool large_z = static_cast<u32>(GSVector4i(m_vt.m_max.p).z) > max_z;
+ 
+ 	// No interpolation for flat Z so we can make some optimizations.
+@@ -10324,7 +10324,7 @@ bool GSRendererHW::TryTargetClear(GSTextureCache::Target* rt, GSTextureCache::Ta
+ 	{
+ 		if (ds && !preserve_depth && m_r.rintersect(ds->m_valid).eq(ds->m_valid))
+ 		{
+-			const u32 max_z = 0xFFFFFFFF >> (GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt * 8);
++			const u32 max_z = KzMaxZ(GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt);
+ 			const u32 z = std::min(max_z, m_vertex->buff[1].XYZ.Z);
+ 			const float d = static_cast<float>(z) * 0x1p-32f;
+ 			GL_INS("HW: TryTargetClear(): DS at %x <= %f", ds->m_TEX0.TBP0, d);
+@@ -10882,7 +10882,7 @@ u32 GSRendererHW::GetConstantDirectWriteMemClearColor() const
+ 
+ u32 GSRendererHW::GetConstantDirectWriteMemClearDepth() const
+ {
+-	const u32 max_z = (0xFFFFFFFF >> (GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt * 8));
++	const u32 max_z = KzMaxZ(GSLocalMemory::m_psm[m_cached_ctx.ZBUF.PSM].fmt);
+ 	return std::min(m_vertex->buff[1].XYZ.Z, max_z);
+ }
+ 

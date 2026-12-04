@@ -26,7 +26,7 @@
 // Player options (a normal start; ignored by test runs with --seconds, --replay, --input or --selftest): they
 // override kessen2.ini for one run. --launcher / --no-launcher, --display borderless|fullscreen|windowed,
 // --resolution desktop|WIDTHxHEIGHT, --internal-res 1-6, --movies 4:3|stretch, --fps-counter on|off, --rumble on|off,
-// --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
+// --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --fine-depth on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
@@ -80,7 +80,7 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly;
+        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth;
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
         int eeLoopCycles = 0;              // 0: not given
@@ -129,7 +129,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -146,6 +146,8 @@ namespace
                     ok = onOff(opt.fpsCounter);
                 else if (a == "--present-new-only")
                     ok = onOff(opt.presentNewOnly);
+                else if (a == "--fine-depth")
+                    ok = onOff(opt.fineDepth);
                 else if (a == "--rumble")
                     ok = onOff(opt.rumble);
                 else if (a == "--card-backup")
@@ -290,7 +292,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--fine-depth on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -461,6 +463,8 @@ int main(int argc, char *argv[])
             s.cardBackup = opt.cardBackup == "on";
         if (!opt.presentNewOnly.empty())
             s.presentNewOnly = opt.presentNewOnly == "on";
+        if (!opt.fineDepth.empty())
+            s.fineDepth = opt.fineDepth == "on";
         kessen2::activeSettings() = s;
         // --aspect with a number (1.85) wins; otherwise the setting's aspect ("auto": the screen's shape).
         if (opt.aspect <= 0.0f || kessen2::validAspect(opt.aspectText))
@@ -494,6 +498,7 @@ int main(int argc, char *argv[])
         setDefault("K2_GS_FILTER", s.textureFilter);
         setDefault("K2_GS_ANISO", std::to_string(s.anisotropy));
         setDefault("K2_GS_EDGEAA", s.edgeAA ? "1" : "0");
+        setDefault("K2_GS_FINE_DEPTH", s.fineDepth ? "1" : "0");
         // Loop cost (the fork reads PS2X_LOOP_CYCLES once, at its first checkpoint, after this).
         setDefault("PS2X_LOOP_CYCLES", std::to_string(s.eeLoopCycles));
         std::cout << "[kessen2] diagnostics setting " << (s.diagnostics ? "on" : "off") << ", PS2X_PERF_LOG "
@@ -501,7 +506,7 @@ int main(int argc, char *argv[])
         kessen2::playerConfigure(opt.aspect);
         std::cout << "[kessen2] player mode: ee_loop_cycles " << (std::getenv("PS2X_LOOP_CYCLES") ? std::getenv("PS2X_LOOP_CYCLES") : "?")
                   << ", aspect " << s.aspect << ", display " << int(s.display) << ", internal resolution "
-                  << s.upscale << "x, movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off")
+                  << s.upscale << "x, fine depth " << (s.fineDepth ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off")
                   << std::endl;
         if (s.cardBackup)
             kessen2::backupMemoryCard(std::filesystem::absolute(opt.elf).parent_path() / "mc0");

@@ -62,6 +62,15 @@
         { "label": "On", "set": { "present_new_only": "on" } }
       ],
       "defaults": { "present_new_only": "off" }
+    },
+    {
+      "id": "fine_depth", "label": "Fine depth", "group": "Display",
+      "help": "Stops armour and clothing flickering, a fault the PS2 game has itself. Off draws depth as the PS2 did.",
+      "choices": [
+        { "label": "On", "set": { "fine_depth": "on" } },
+        { "label": "Off", "set": { "fine_depth": "off" } }
+      ],
+      "defaults": { "fine_depth": "on" }
     }
   ]
 }

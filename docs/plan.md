@@ -1324,3 +1324,59 @@ User's answers (2026-12-04):
   identical; title-screen trace identical. Not checked: battle banners, other screens, speed.
 - Game built 17:09; previous exe in work/variants/before-textfix/. Committed locally, not pushed. Not reviewed by Codex.
 - Not covered: the vertical ticks right of battle name banners (same idea horizontally; not what the user asked about).
+
+### War council texture flicker (note 1): the game's own depth fighting, not a port bug (2026-12-04)
+- Emulator notes: no texture-flicker entry found for Kessen II. PCSX2 GameIndex SLUS-20275 has only the COP2 patch (no
+  GS fixes); a GitHub issue search for "Kessen" shows none; the knowledge base and docs/surveys have none (the nearest is an
+  FMV flicker note for Dynasty Warriors 3, PCSX2 #3805). The wiki page could not be re-read (bot check); the 2026-11-24
+  reading in docs/research.md lists black screens, magic-attack errors, CPU load and speed only.
+- User (2026-12-04): mostly clothing and armour, e.g. the throne hall council (Kessen2_2026-12-04_17-21-28.png). Still
+  flickers with K2_GS_ANISO=0, so 16x anisotropy is not the cause. 1x not yet checked.
+- Trace `work/council.trace` (1,818 vsyncs; throne hall dolly about vsync 1420-1806, then a cut to a close-up at 1807).
+  Replay scripts and `flicker-frames.png` in `work/council/`.
+- Seen offline: on the right-hand warrior, pieces of layered meshes break through each other (back of the vest, belt,
+  leg wraps): dark slivers and a notch that appear and vanish whole within one or two game frames.
+- Ruled out: texture filtering, upscaling and the hardware renderer. PCSX2's software renderer at 1x draws the same
+  breakups from the same stream, so they are in the geometry/depth the game sends.
+- Likely, not proven: depth fighting. The 3D pass uses a 16-bit Z buffer (Z16S, GEQUAL) but one frame's vertex Z spans
+  only 120-3044; at one leg pixel the front layers differ by about 1-4 units. A single-pixel winner track did not follow
+  the moving leg, so the flips are not yet matched to the notch frame by frame (`work/council/tris.py`, `winner.py`).
+- Not known: whether a PS2/PCSX2 shows the same. Our stream could differ if EE/VU0 code scales Z or places vertices
+  differently. A search of the generated code for calls to sceVu0ViewScreenMatrix (0x128100) found none, so the game
+  seems to build its projection itself; where it sets the depth scale is not located yet.
+- User (2026-12-04) confirmed from `flicker-frames.png` that this is the flicker; also on that warrior's breastplate,
+  and other characters in similar scenes.
+- PCSX2 comparison prepared (user said yes): new card `memcards/Kessen2-council.ps2` with the port's current save
+  (`Kessen2-save.ps2` left untouched), PCSX2.ini at 6x with uncompressed GS dumps (previous ini:
+  `PCSX2.ini.before-council`; `work/council/pcsx2_ini.py`). The user takes a Shift+F8 dump in the throne hall; compare
+  its vertex Z range with the port's (3D pass, ztst GEQUAL: median 690, p90 790, max 3044 at port vsync 1600).
+- Not fixed. Options: (a) compare the same scene in PCSX2; (b) if native, an opt-in enhancement that widens the game's
+  Z range (needs the projection's zmin/zmax located; check 2D and shadow draws that use fixed Z).
+
+#### PCSX2 comparison: same fault, same numbers (2026-12-04)
+- PCSX2 2.8.2, same save and hall, 6x: its screenshots show the same breakups (leg-wrap notch, vest slivers, belt edge).
+- Its GS dump (`snaps/...20261204173920.gs`, `work/council/dumpz.py`) against the port's recording: same Z16S buffer;
+  3D pass min/p10/median/p90/p99/max 119/241/687/793/1192/3304 vs 120/242/690/790/1184/3044 (camera position differs
+  slightly); second pass 601/645/989/1121/1157/1312 vs 601/646/987/1125/1163/1333; vertices per game frame equal for
+  that pass (48,063).
+- Conclusion: the depth values and the breakups are the original game's. No port fix needed; nothing changed in code.
+  This supersedes "Likely, not proven" and "Not known" above as far as port vs original goes. That finer depth would
+  remove the breakups is still unproven.
+- Possible enhancement (not started, user to decide): off-by-default finer depth by scaling the game's own projection Z
+  (location unknown; not sceVu0ViewScreenMatrix).
+- PCSX2.ini is still set to `Kessen2-council.ps2`, 6x, uncompressed dumps (previous: `PCSX2.ini.before-council`).
+
+#### Fix built, behind a switch: finer depth (2026-12-04; user: fix it and keep it)
+- Packed XYZF2 vertices (VU1, PATH1) still carry the four fraction bits of Z that the GS drops.
+  `tools/patches/pcsx2-fine-depth.patch`: with `K2_GS_FINE_DEPTH=1` the hardware renderer keeps them (every vertex Z
+  and the format's upper limit scaled by 16). The software renderer is unchanged. Not handled: 32-bit Z shared with
+  alpha, depth readback (this game uses neither: Z16S at page 0x8c, between the two frame buffers).
+- Offline (`work/council/cmp.py`, `allcmp.py`): leg wrap clean in all 36 hall frames (vsync 1570-1640) and belt and
+  vest in those checked; original shows breakups there. Whole council recording at 2x, every 12th vsync: 119 of 151
+  frames identical, the rest differ by at most 0.13% of pixels. Banner recording: all 149 identical.
+- Game built 17:49 with the switch off by default; previous exe in `work/variants/before-finedepth/`.
+- User's play test (2026-12-04, switch on): "WOW! looks great".
+- Now a saved setting, on by default: `fine_depth = on|off` in kessen2.ini, launcher Graphics row "Fine Depth",
+  `--fine-depth on|off`, recomplauncher.json; the app sets `K2_GS_FINE_DEPTH` from it. Game built 17:55.
+- Codex review of the patch and the app wiring: no issues.
+- Not checked: battles and effects, shadows, speed; the launcher row and the setting's off position in game.

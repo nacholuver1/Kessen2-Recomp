@@ -234,6 +234,7 @@ namespace kessen2
             else if (k == "anisotropic_filtering" && (v == "0" || v == "2" || v == "4" || v == "8" || v == "16"))
                 s.anisotropy = std::atoi(v.c_str());
             else if (k == "edge_aa" && parseBool(v, b)) s.edgeAA = b;
+            else if (k == "fine_depth" && parseBool(v, b)) s.fineDepth = b;
             else if (k == "volume" && !v.empty() && v.size() <= 3 && v.find_first_not_of("0123456789") == std::string::npos && (n = std::atoi(v.c_str())) <= 100)
                 s.volume = n;
             else if (k == "ee_loop_cycles" && !v.empty() && v.size() <= 2 && v.find_first_not_of("0123456789") == std::string::npos &&
@@ -281,6 +282,7 @@ namespace kessen2
           << "texture_filtering = " << s.textureFilter << "     # ps2, forced, forced_sprites, nearest\n"
           << "anisotropic_filtering = " << s.anisotropy << "   # 0, 2, 4, 8, 16\n"
           << "edge_aa = " << (s.edgeAA ? "on" : "off") << "              # PS2 edge anti-aliasing (AA1)\n"
+          << "fine_depth = " << (s.fineDepth ? "on" : "off") << "           # finer 3D depth: stops armour and clothing flicker (off = as the PS2)\n"
           << "volume = " << s.volume << "              # 0 to 100\n"
           << "movies = " << s.movies << "              # 4:3 (black bars) or zoom (fills the width, top and bottom cut)\n"
           << "ai_movies = " << (s.aiMovies ? "on" : "off") << "          # AI-upscaled movies (made in the launcher or with --make-ai-movies)\n"

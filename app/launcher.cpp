@@ -173,7 +173,7 @@ namespace kessen2
         enum Page { kMain, kKeys, kPad, kGfx };
         enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kFps60, kFrameGen, kDiag, kVolume, kKeyboard, kController,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
-        enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gBack, kGfxRows };
+        enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gFineDepth, gBack, kGfxRows };
 
         const char *const kRenderers[] = {"d3d11", "d3d12", "vulkan"};
         const char *const kAAs[] = {"off", "fxaa", "smaa"};
@@ -201,6 +201,7 @@ namespace kessen2
             case gFilter: return "Texture Filtering";
             case gAniso: return "Anisotropic Filtering";
             case gEdgeAA: return "Edge Anti-Aliasing";
+            case gFineDepth: return "Fine Depth";
             default: return "Back";
             }
         }
@@ -217,6 +218,7 @@ namespace kessen2
                        : s.textureFilter == "nearest" ? "Nearest" : "As the PS2 (default)";
             case gAniso: return s.anisotropy ? std::to_string(s.anisotropy) + "x" : "Off";
             case gEdgeAA: return s.edgeAA ? "On" : "Off";
+            case gFineDepth: return s.fineDepth ? "On" : "Off";
             default: return "";
             }
         }
@@ -233,6 +235,7 @@ namespace kessen2
             case gFilter: return "Smoothing of textures. As the PS2 is accurate; Forced smooths everything; Nearest is crisp.";
             case gAniso: return "Keeps the battlefield ground sharp at low viewing angles.";
             case gEdgeAA: return "The PS2's own edge smoothing (AA1), where the game asks for it.";
+            case gFineDepth: return "Stops armour and clothing flickering. Off draws depth as the PS2 did.";
             default: return "Back to the main page.";
             }
         }
@@ -248,6 +251,7 @@ namespace kessen2
             case gFilter: s.textureFilter = kFilters[cycle(indexIn(kFilters, s.textureFilter), 4)]; break;
             case gAniso: s.anisotropy = kAnisos[cycle(indexIn(kAnisos, s.anisotropy), 5)]; break;
             case gEdgeAA: s.edgeAA = !s.edgeAA; break;
+            case gFineDepth: s.fineDepth = !s.fineDepth; break;
             default: return;
             }
             saveSettings(s);
