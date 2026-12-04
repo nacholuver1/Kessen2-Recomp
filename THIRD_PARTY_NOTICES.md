@@ -64,7 +64,8 @@ header change are not taken).
 - **PCSX2** (GPL-3.0+): kzgs compiles PCSX2's `pcsx2/GS`, part of `common`, `Pcsx2Config.cpp` and the
   bundled 3rdparty code it needs (fmt, fast_float, imgui, xbyak, lzma, cpuinfo, D3D12MemoryAllocator,
   Vulkan headers and VMA, WIL, WinPixEventRuntime, simpleini; each under its own licence in
-  `external/pcsx2/3rdparty`), unmodified, from the same commit 646df006, fetched by
+  `external/pcsx2/3rdparty`), from the same commit 646df006 with our patches in `tools/patches/`
+  (text quads sampled half a texel higher when upscaling), fetched by
   `tools/fetch-pcsx2.sh`. It links against PCSX2's Windows dependency bundle
   (https://github.com/PCSX2/pcsx2-windows-dependencies, release `latest-windows-dependencies`, pinned
   by SHA-256 in `tools/fetch-pcsx2-deps.sh`, not committed): zstd (BSD), libpng (libpng licence),

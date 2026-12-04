@@ -1,0 +1,62 @@
+diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+index 9ef9fecfe..3a0e9e6d6 100644
+--- a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
++++ b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+@@ -34,6 +34,42 @@ GSRendererHW::GSRendererHW()
+ 	ResetStates();
+ }
+ 
++// Kessen II PC: the game's font is drawn as nearest-filtered 2D triangle quads whose V starts on a texel centre
++// (n + 0.5) at one texel per pixel. At 1x each pixel samples its own row; upscaled, the lower part of the last pixel
++// samples the row below the glyph (short dashes under text). True when every quad of the draw that spans texel rows
++// has that layout, so the caller can move V back by half a texel. K2_GS_TEXT_FIX=0 turns it off.
++static bool KzTexelCentreQuads(const GSVertex* v, const u16* index, u32 tail, int ofy)
++{
++	static const bool off = []() {
++		const char* env = std::getenv("K2_GS_TEXT_FIX");
++		return env && env[0] == '0';
++	}();
++	if (off)
++		return false;
++	u32 matched = 0;
++	for (u32 i = 0; i + 3 <= tail; i += 3)
++	{
++		const GSVertex* t[3] = {&v[index[i]], &v[index[i + 1]], &v[index[i + 2]]};
++		const GSVertex* top = t[0];
++		const GSVertex* bottom = t[0];
++		for (int k = 1; k < 3; k++)
++		{
++			if (t[k]->XYZ.Y < top->XYZ.Y)
++				top = t[k];
++			if (t[k]->XYZ.Y > bottom->XYZ.Y)
++				bottom = t[k];
++		}
++		if (top->V == bottom->V) // one texel row only (blank glyphs): either answer is right
++			continue;
++		const int height = static_cast<int>(bottom->XYZ.Y) - static_cast<int>(top->XYZ.Y);
++		const int rows = static_cast<int>(bottom->V) - static_cast<int>(top->V);
++		if (height != rows || (top->V & 15) != 8 || ((static_cast<int>(top->XYZ.Y) - ofy) & 15) != 0)
++			return false;
++		matched++;
++	}
++	return matched != 0;
++}
++
+ void GSRendererHW::SetTCOffset()
+ {
+ 	m_userhacks_tcoffset_x = std::max<s32>(GSConfig.UserHacks_TCOffsetX, 0) / -1000.0f;
+@@ -8302,8 +8338,12 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt,
+ 	}
+ 
+ 	// TC Offset Hack
+-	m_conf.ps.tcoffsethack = m_userhacks_tcoffset;
+-	const GSVector4 tc_oh_ts = GSVector4(1 / 16.0f, 1 / 16.0f, m_userhacks_tcoffset_x, m_userhacks_tcoffset_y) / WH.xyxy();
++	float tcoffset_y = m_userhacks_tcoffset_y;
++	if (GSConfig.UpscaleMultiplier > 1.0f && PRIM->FST && m_vt.m_primclass == GS_TRIANGLE_CLASS && !m_vt.IsLinear() &&
++		KzTexelCentreQuads(m_vertex->buff, m_index->buff, m_index->tail, m_context->XYOFFSET.OFY))
++		tcoffset_y = -0.5f;
++	m_conf.ps.tcoffsethack = m_userhacks_tcoffset_x < 0.0f || tcoffset_y < 0.0f;
++	const GSVector4 tc_oh_ts = GSVector4(1 / 16.0f, 1 / 16.0f, m_userhacks_tcoffset_x, tcoffset_y) / WH.xyxy();
+ 	m_conf.cb_ps.TCOffsetHack = GSVector2(tc_oh_ts.z, tc_oh_ts.w);
+ 	m_conf.cb_vs.texture_scale = GSVector2(tc_oh_ts.x, tc_oh_ts.y);
+ 

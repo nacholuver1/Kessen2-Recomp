@@ -1271,3 +1271,56 @@ insert near 3% of samples.
 ## Land-mine freeze: A+C build in the play copy (2026-12-03, 05:37)
 - The desktop shortcut now starts the A+C build (uncommitted, unmeasured as a game). Waiting for the user's play test;
   B stays held. `docs/freeze-fix-plan.md`, last section.
+
+## Backlog: user's notes (2026-12-04; nothing investigated in game yet)
+1. Texture flickering. The user suspects texture filtering. Where and when it happens is not recorded. First check: the
+   same spot with Texture filtering = PS2 / anisotropic off and at 1x internal resolution (K2_GS_FILTER, K2_GS_ANISO,
+   K2_GS_UPSCALE), to split filtering from upscaling from a fault present at native settings.
+2. Marks under text in menu banners at higher internal resolution. Likely lead (not verified): upscaling seams on 2D
+   sprites. Round Sprite is already Half (app/gs_pcsx2.cpp); half-pixel offset and native scaling did nothing for the
+   title-screen seams but are untried on banners. First check: 1x vs 6x, then a GS trace (K2_GS_TRACE) replayed in
+   kzgs_replay with Round Sprite / HPO / native scaling variants.
+3. Battle 5 (ocean battle?): A stops responding on one screen after choosing to set the boats on fire and entering the
+   planning menu. Needs: a save just before it, a recording (--record), PS2X_PAD_LOG=1; check whether the game still
+   draws and whether other buttons work. Then compare with PCSX2.
+4. 30 Hz simulation with 60 Hz rendering at original speed. Related: "60 fps PARKED" above. That attempt ran the game
+   loop at 60 with scaled timing; rendering extra frames between 30 Hz steps is a different design and not yet studied.
+   Start with a feasibility write-up, no code. Frame generation (Lossless Scaling mode) exists today.
+5. Redo the AI-upscaled movies so they keep the PS2 look (not sharpened or modern). Current recipe: realesr-animevideov3
+   x2, h264_mf 8M (app/ai_movies.cpp kRecipe; change the string with the recipe). First step: a few frames from several
+   movies as original / current / candidates (e.g. a blend of the model output with a plain Lanczos upscale) for the
+   user to pick from.
+
+User's answers (2026-12-04):
+- Note 3: the other buttons still work; the only case found so far.
+- Note 2: screenshots exist, in out/kessen2/Release/Screenshots. Kessen2_2026-12-01_16-08-42.png shows thin vertical
+  ticks just right of the name text on battle banners (Zhang Fei, Cao Ren, Li Li, the "Cao" label); crop in
+  work/banner-marks.jpg. Not yet confirmed that these are the marks meant. Guess: text sprites sampling one texel past
+  the string when upscaled.
+- Note 1: the flicker is usually seen in war room (council) meetings.
+- Note 5 (read from "4. the previous one"): the previous AI upscale was way too aggressive and inconsistent.
+- Note 2 correction: the user says the vertical ticks on the name banners are not the marks meant. Confirmed by the user 2026-12-04, they are these
+  : two small dark dashes below the text on button-prompt banners, under "Forward"
+  (Kessen2_2026-12-03_18-32-24.png) and under "Orders" (Kessen2_2026-12-01_20-57-56.png); crop in work/banner-marks.jpg.
+- F3 test by the user (2026-12-04): the dashes disappear at 1x, so upscaling causes them. Next: user compares variants
+  by environment variable for one run each: K2_GS_ROUND_SPRITE=2, K2_GS_NATIVE=2, K2_GS_HPO=2.
+- Test 1 (K2_GS_ROUND_SPRITE=2) did not fix it. 6x: Kessen2_2026-12-04_16-58-37.png has dashes under the first line of the
+  "Data loaded from memory card" box; 1x: ..16-58-48.png has none. That box (right after loading) is an easy repro.
+- Offline replay (2026-12-04): the user recorded work/banner.trace (264 MB, 1,796 vsyncs, ends on the "Data loaded" box);
+  kzgs_replay at 6x reproduces the dashes in about 2 s per run (`sh work/banner/ab.sh`, crops `work/banner/sheet.py`;
+  replay at vsync 1776; FXAA, aniso and edge AA not set in the replay). No change: Round Sprite 0/1/2, nearest filtering,
+  half-pixel offset 1/2/4/5, native scaling 1/2, AlignSpriteX, MergePPSprite, TCOffsetX, negative TCOffsetY.
+  Positive TCOffsetY thins them (50-250) and removes them at 500, but as a global offset it adds a dark line across the
+  screen below the text, so it is not a fix. Inference: the glyph sprites sample the row next to the glyph when
+  upscaled. Next: dump the frame's draws (--dump-draws), identify the text draws (texture, UVs), and apply the
+  correction to those only (kzgs, keyed on the draw), then check this trace plus the title-screen trace.
+
+### Banner dashes: fixed, confirmed by the user in play (2026-12-04)
+- Cause (draw dump): the font is drawn as nearest-filtered FST triangle quads, V = n + 0.5 at one texel per pixel; upscaled,
+  the bottom of the last pixel row samples the next row of the font texture. Round Sprite does not touch triangles.
+- Fix: tools/patches/pcsx2-text-rows.patch (applied by tools/fetch-pcsx2.sh): such draws sample V half a texel higher
+  when upscaling. K2_GS_TEXT_FIX=0 turns it off.
+- Checked offline (`work/banner/verify.py`): dash pixels 72 -> 0 at 6x; only the text and button icon change; 1x
+  identical; title-screen trace identical. Not checked: battle banners, other screens, speed.
+- Game built 17:09; previous exe in work/variants/before-textfix/. Committed locally, not pushed. Not reviewed by Codex.
+- Not covered: the vertical ticks right of battle name banners (same idea horizontally; not what the user asked about).

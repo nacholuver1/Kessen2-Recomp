@@ -11,12 +11,21 @@ FOLDERS="pcsx2 common bin/resources 3rdparty/fmt 3rdparty/fast_float 3rdparty/in
  3rdparty/lzma 3rdparty/cpuinfo 3rdparty/d3d12memalloc 3rdparty/vulkan 3rdparty/winwil 3rdparty/winpixeventruntime
  3rdparty/simpleini"
 have() { [ -f "$DIR/pcsx2/x86/microVU.cpp" ] && [ -f "$DIR/pcsx2/GS/GS.cpp" ] && [ -f "$DIR/3rdparty/xbyak/xbyak/xbyak.h" ]; }
+# Our changes to PCSX2 (tools/patches/pcsx2-*.patch): apply each once, and fail if one neither applies nor is applied.
+patch_pcsx2() {
+    for p in "$ROOT"/tools/patches/pcsx2-*.patch; do
+        git -C "$DIR" apply --reverse --check --ignore-whitespace "$p" 2>/dev/null && continue
+        git -C "$DIR" apply --ignore-whitespace "$p" || { echo "patch does not apply: $p"; exit 1; }
+        echo "applied $(basename "$p")"
+    done
+}
 
 if [ -d "$DIR/.git" ] && [ "$(git -C "$DIR" rev-parse HEAD 2>/dev/null)" = "$COMMIT" ]; then
     # An existing checkout at the pin: only widen the sparse set (never delete a working tree).
     # shellcheck disable=SC2086
     git -C "$DIR" sparse-checkout set $FOLDERS
     have || { echo "external/pcsx2 is at $COMMIT but files are missing"; exit 1; }
+    patch_pcsx2
     echo "external/pcsx2 is at $COMMIT"
     exit 0
 fi
@@ -28,4 +37,5 @@ git -C "$DIR" sparse-checkout set $FOLDERS
 git -C "$DIR" checkout -q "$COMMIT"
 [ "$(git -C "$DIR" rev-parse HEAD)" = "$COMMIT" ] || { echo "checkout of $COMMIT failed"; exit 1; }
 have || { echo "files missing after checkout"; exit 1; }
+patch_pcsx2
 echo "external/pcsx2 at $COMMIT"
