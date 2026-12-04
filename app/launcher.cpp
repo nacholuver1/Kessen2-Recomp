@@ -171,7 +171,7 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx };
-        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kFps60, kFrameGen, kDiag, kVolume, kKeyboard, kController,
+        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kFps60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gFineDepth, gBack, kGfxRows };
 
@@ -288,6 +288,7 @@ namespace kessen2
             case kResolution: return "Resolution";
             case kGraphics: return "Graphics";
             case kVolume: return "Volume";
+            case kSoundEngine: return "Sound Engine";
             case kMovies: return "Movies";
             case kAiMovies: return "AI Upscaled Movies";
             case kFps: return "FPS Counter";
@@ -323,6 +324,7 @@ namespace kessen2
                 return "Desktop  (" + std::to_string(w) + " x " + std::to_string(h) + ")";
             }
             case kVolume: return std::to_string(s.volume) + "%";
+            case kSoundEngine: return s.soundEngine == "pcsx2" ? "PCSX2" : "Standard";
             case kMovies: return s.movies == "zoom" ? "Zoom to fill" : "4:3 with black bars";
             case kAiMovies:
                 if (aiMoviesJobRunning())
@@ -355,6 +357,7 @@ namespace kessen2
                                                             : "Borderless always uses the desktop resolution.";
             case kGraphics: return "Internal resolution, renderer, anti-aliasing and texture filtering.";
             case kVolume: return "The game's sound and music.";
+            case kSoundEngine: return "PCSX2 has the PS2's reverb and noise effects. Standard lacks them: try it if sound misbehaves.";
             case kMovies: return "4:3 shows the story movies whole with black bars; Zoom fills the screen's width (the movies' own letterbox bars are cut).";
             case kAiMovies:
                 if (aiMoviesJobRunning())
@@ -415,6 +418,7 @@ namespace kessen2
                 break;
             }
             case kVolume: s.volume = std::clamp(s.volume + 10 * dir, 0, 100); break;
+            case kSoundEngine: s.soundEngine = s.soundEngine == "pcsx2" ? "standard" : "pcsx2"; break;
             case kGraphics: if (enter || dir > 0) { st.page = kGfx; st.sel = 0; } return 0;
             case kMovies: s.movies = s.movies == "zoom" ? "4:3" : "zoom"; break;
             case kAiMovies:

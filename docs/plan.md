@@ -1380,3 +1380,17 @@ User's answers (2026-12-04):
   `--fine-depth on|off`, recomplauncher.json; the app sets `K2_GS_FINE_DEPTH` from it. Game built 17:55.
 - Codex review of the patch and the app wiring: no issues.
 - Not checked: battles and effects, shadows, speed; the launcher row and the setting's off position in game.
+
+### Sound engine setting (2026-12-04; user: add it)
+- Survey `docs/ps2-unused-detail.md`: the toolkit SPU2 has no reverb or noise and resamples linearly. The user listened
+  with `--spu2 pcsx2`: "I think the sound is better".
+- New setting `sound_engine = standard | pcsx2` (default standard): kessen2.ini, launcher row "Sound Engine",
+  recomplauncher.json; `--spu2 toolkit|pcsx2` overrides it. Test runs are unchanged (toolkit).
+- Built 18:09; previous exe in `work/variants/before-soundsetting/`. Not launched since: launcher row and setting not
+  checked in the running game. Not reviewed, not committed.
+- Open before it could be the default: the dropped-audio bursts in the user's first run (2587, 6206, 154 frames; none
+  in the three toolkit-engine logs), a long battle, speed under load.
+- Later the same day: the user played with the setting on PCSX2 ("sounds great! make it the default"). Default is now
+  `sound_engine = pcsx2` (18:24 build); test runs and replays still use the toolkit engine unless `--spu2 pcsx2`.
+  That run (about 2.5 min by mixed samples, no errors logged) had Diagnostics off, so dropped audio and speed were not
+  measured. Still open: the dropped-audio bursts of the first run, a long battle, speed under load.

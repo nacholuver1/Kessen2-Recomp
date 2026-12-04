@@ -20,7 +20,8 @@
 //                  interp (the toolkit's interpreter; slow)
 // --gs RENDERER    GS renderer: cpu (the toolkit's CPU backend, default) or pcsx2 (PCSX2's hardware
 //                  GS through kzgs, Direct3D 11)
-// --spu2 ENGINE    SPU2 (sound processor): toolkit (default) or pcsx2 (PCSX2's SPU2 through kzspu2)
+// --spu2 ENGINE    SPU2 (sound processor): toolkit or pcsx2 (PCSX2's SPU2 through kzspu2). Default: toolkit in
+//                  test runs, the sound_engine setting in a normal start
 // --aspect A      display aspect: 4:3 (original), 16:9 or 21:9 (or a number such as 1.78); wider than
 //                  4:3 widens the 3D view (Hor+, as PCSX2's 16:9 patch) and the window
 // Player options (a normal start; ignored by test runs with --seconds, --replay, --input or --selftest): they
@@ -78,7 +79,7 @@ namespace
         std::string shotsDir;
         float aspect = 0.0f; // 0: not set, the original picture
         // Player options (command line overrides kessen2.ini for this run)
-        bool gsSet = false, replay = false;
+        bool gsSet = false, spu2Set = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
         std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth;
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
@@ -274,6 +275,7 @@ namespace
                         std::cerr << "[kessen2] --spu2 takes toolkit or pcsx2" << std::endl;
                         return false;
                     }
+                    opt.spu2Set = true;
                 }
                 else if (a == "--probe")
                 {
@@ -471,6 +473,8 @@ int main(int argc, char *argv[])
             opt.aspect = kessen2::effectiveAspect(s);
         if (!opt.gsSet)
             opt.gs = kessen2::GsRenderer::Pcsx2;
+        if (!opt.spu2Set && s.soundEngine == "pcsx2")
+            opt.spu2 = kessen2::Spu2Engine::Pcsx2;
         if (!std::getenv("PS2X_VU1_THREAD"))
             _putenv_s("PS2X_VU1_THREAD", "1");
         if (!std::getenv("K2_GS_UPSCALE"))

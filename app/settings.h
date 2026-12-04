@@ -38,6 +38,7 @@ namespace kessen2
         bool edgeAA = true;                       // PS2 AA1 edge anti-aliasing
         bool fineDepth = true;                    // 16x finer 3D depth: stops armour and clothing flicker
         int volume = 100;                         // 0..100
+        std::string soundEngine = "pcsx2";       // pcsx2 (PCSX2's SPU2: reverb and noise), standard (the toolkit's SPU2)
         // Guest EE cycles a recompiled loop iteration costs (the runtime's default is 32). 4 (8 before) removes the game's
         // allocator hitches (team meeting 23c, 2026-11-30); 32 = the old timing. Advanced: no launcher row.
         int eeLoopCycles = 4;

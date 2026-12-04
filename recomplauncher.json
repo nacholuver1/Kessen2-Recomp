@@ -71,6 +71,15 @@
         { "label": "Off", "set": { "fine_depth": "off" } }
       ],
       "defaults": { "fine_depth": "on" }
+    },
+    {
+      "id": "sound_engine", "label": "Sound engine", "group": "Audio",
+      "help": "PCSX2 has the PS2's reverb and noise effects. Standard lacks them: try it if sound misbehaves.",
+      "choices": [
+        { "label": "Standard", "set": { "sound_engine": "standard" } },
+        { "label": "PCSX2", "set": { "sound_engine": "pcsx2" } }
+      ],
+      "defaults": { "sound_engine": "pcsx2" }
     }
   ]
 }
