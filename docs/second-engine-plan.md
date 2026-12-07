@@ -120,3 +120,7 @@ inference is wrong, so the user's eye decides. Scripts: `work/stage5/spill.py`.
   But the **light route** (no volley), which has few tail frames (Y1: 9). The fix works; its gain in
   heavy scenes is unmeasured. The route has alternated by run order (X1 full, Y1 light, T1 full,
   T2 light).
+- T3: light route again (so the alternation is not reliable). Tail-only 15, shown 15, 60 VBlanks/s,
+  0 underruns. Size of the gain for the current method, from T1 (full route, before the fix): 166
+  frames reached the tail test and would now be shown, about 1% of ~15,400. The larger case is the
+  second engine with this check (X1 lost 591); not run yet.
