@@ -3971,3 +3971,18 @@ only (no blend: this recording has no VU1 input).
   than the usual 30 fps run by eye of the perf lines; (4) the user's eye on smoothness and picture faults. (3) is a rough
   check without a paired control. If (2) fails, the held counters name why.
 
+### First live run (P1, 2026-12-07 05:04, exe 04:52:44, af778c6; log `work/int-runP1.log`)
+- (1) pass: exit 0, `oncourse.py` PASS (full path), memory card restored. State hash differ 0.
+- (2) pass: in many 5 s battle stretches an in-between was shown on all 150 of 150 flips. Whole run: 8,061 of 14,975
+  flips (menus and loading have none).
+- (3) pass: guest VBlanks/s median 60.0, min 59.8, 0 audio underruns, 0 dropped; same as J1 and F2 (feature off, older
+  exe, not a paired control). Injection at most about 2 ms.
+- (4) user, watching about 5 minutes: "everything looks good", battle "smoother. maybe one or two really light
+  stutters but the emulator had that too i believe." (The emulator comparison is their recollection, not measured.)
+- Held: "no in-between" (late or none; includes menus) 6,324; "wrong frame" (late one found at the next frame) 432 and
+  "next frame already started" 104, clustered in some stretches (vsync about 21,600-24,000 and 28,200-29,400); 5
+  presents dropped by a busy GS. In those stretches the picture alternates between 60 and 30; whether that is the light
+  stutters is a guess (not matched in time).
+- Not shown: what reaches the monitor (the window loop is not locked to guest vsyncs), any other scene or route, a long
+  session, Codex review (limit resets Dec 23).
+
