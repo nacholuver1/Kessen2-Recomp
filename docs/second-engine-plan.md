@@ -76,3 +76,25 @@ here), the GS painting both pictures, and anything about the game integration it
   show them too.
 - Verdict: no clear gain, stage 4 not passed. The switch stays off.
 - Scripts: `work/stage5/e2cmp.py`, `work/stage5/e2win.py`.
+
+## Why X1's in-betweens were refused (2026-12-07, code and existing logs, no launches)
+
+**Correction:** they did not finish late. `[figseq]` of X1 has 9,202 shown, 1 too late, 0 stopped,
+591 `q`. The line above that says "held as late" means `q`.
+
+- `fig_present.cpp inject()` refuses a picture if **any** GS packet arrived since the last flip
+  (`g_livePackets`), meant to catch frame N+2 drawing into N's buffer.
+- V2's frame log: in heavy frames the live VU1 drawing of N+1 runs past that flip. Sends still
+  running after the flip vs `q`, per 600 VBlanks from 23,400 (V2): 3/3, 54/43, 88/82, 2/2, 20/7,
+  1/0, 1/1, 2/2, 25/6, 1/1, 190/0, 57/5, 0/0. Where the counts differ, V2 had no picture at all
+  (stopped or too late), so the check was never reached.
+- Inference (counts match, the packets themselves are not logged): the refused packets are the tail
+  of N+1, which goes into the other buffer. The check is stricter than needed.
+- The current method loses the same pictures (V2 168, S7 126), mostly in medium-heavy frames.
+- Open: X1 has more `q` than V2 in some windows; no frame log in X1, so a slower live drawing with
+  the second engine can't be ruled out.
+
+Proposed (not built): behind its own switch, refuse only if the next frame's set-up (a path 3
+FRAME_1 write to the displayed buffer) has been seen since the flip; the worker-idle check stays.
+Counters for both rules in one run say how many pictures differ. Risk: a wrong picture if the
+inference is wrong, so the user's eye decides. Scripts: `work/stage5/spill.py`.
