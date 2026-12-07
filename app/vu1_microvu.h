@@ -34,6 +34,9 @@ namespace kessen2
     // sync here, so a waiting replay may start. No-op otherwise.
     void vu1OnVsync(uint64_t pmode, uint64_t dispfb1, uint64_t dispfb2);
 
+    // K2_FIG_PRESENT: true when the VU1 worker has no live send queued or running.
+    bool vu1LiveIdle();
+
     // One line for the exit statistics.
     std::string vu1Stats();
 

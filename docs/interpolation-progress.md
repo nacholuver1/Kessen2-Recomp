@@ -1154,8 +1154,8 @@ Only `battle/battle.trace` is used below.
 
 **Source check (real stream).** `work/stage4/battle_tail.trace` = vsyncs 26200-26319 of `battle.trace` (the frames of
 stages 1-2), cut by `s6_window.py`: 336,096 PATH1 packets (VU1 XGKICK output), 22,046 PATH2 packets (58.7 MB of IMAGE
-data: textures re-sent every frame), 1,320 PATH3, no record of 1 MB or more, 1,849,372 vertex register writes (XYZ2/3, XYZF2/3; `work/stage4/reconcile_source.log`). Display **[2026-12-07: scene textures only; HUD textures stay resident. See "Data path".]**
-changes every 2 vsyncs in 12,931 of 13,047 gaps of the whole battle trace (the rest 3-14 vsyncs: slow frames).
+data: textures re-sent every frame), 1,320 PATH3, no record of 1 MB or more, 1,849,372 vertex register writes (XYZ2/3, XYZF2/3; `work/stage4/reconcile_source.log`). Display
+changes every 2 vsyncs in 12,931 of 13,047 gaps of the whole battle trace (the rest 3-14 vsyncs: slow frames). **[2026-12-07: scene textures only; HUD textures stay resident. See "Data path".]**
 
 **What the GS stream shows (verified on that window, 59 frames).**
 - Each frame's packets all arrive in the one vsync interval that ends with a display change; every packet's last tag
@@ -1627,7 +1627,7 @@ No game launch, no exe build, no commit. Tool and outputs in `work/stage4/t4/` (
 ### Stage 4 T5 (offline motion check; user's go 2026-12-06): rendering checks before the test
 Files in `work/stage4/t5/` (game data, local only). The identity log `work/figcap/live.log.bin` holds no path-3 packets
 and no FRAME_1 write at all (`survey.cpp`, `survey_all.log`, 692 frames, each one VIF1 send of 4.0-4.5 MB kicks plus about
-1.3 MB of path-2 data with 94-96 texture uploads, textures re-sent every frame). The per-frame set-up must be added. **[2026-12-07: scene textures only; HUD textures stay resident. See "Data path".]**
+1.3 MB of path-2 data with 74-102 texture uploads (mostly 92-96), textures re-sent every frame). The per-frame set-up must be added. **[2026-12-07: scene textures only; HUD textures stay resident. See "Data path".]**
 - **Preamble.** `preamble.bin` = the 22 path-3 packets of one frame of `battle_tail.trace`: FRAME_1/2 (FBP 0 or 0xD2, FBW
   10, PSMCT32), ZBUF_1/2 0x8C, XYOFFSET (1728, 1824), SCISSOR 640x448, PRMODECONT, COLCLAMP, DTHE, TEST, then a full-screen
   sprite with Z always (the clear), then TEST back to Z greater-equal.
@@ -2218,8 +2218,8 @@ Evidence:
      - Then GS memory after the in-between equals memory after N+1 everywhere but X and Z.
      - Z keeps the in-between's depth: R1 confirms that every trusted frame's set-up clears Z as well as colour before
        any Z test. [M] T5: the set-up sprite is drawn with Z always.
-     - [M] Textures are re-sent every frame: 94-96 uploads, about 1.3 MB. Hash and tracking cost are measured in R2. The **[2026-12-07: scene textures only; HUD textures stay resident. See "Data path".]**
-       hashes are taken on the submitting thread: the worker for DIRECT IMAGE, the game thread for PATH3.
+     - [M] Textures are re-sent every frame: 74-102 uploads (mostly 92-96), 1.1-1.3 MB. Hash and tracking cost are measured in R2. The
+       hashes are taken on the submitting thread: the worker for DIRECT IMAGE, the game thread for PATH3. **[2026-12-07: scene textures only; HUD textures stay resident. See "Data path".]**
    - Display circuits are untouched: the in-between writes no privileged register, and they are snapshotted by
      `kzgsVsyncTry` from our copy (`snapshotPrivRegs`) [C].
 
@@ -2284,8 +2284,8 @@ Evidence:
 2. The 13-frame unpaired detach pattern (19 parts in 12 of 622 in-betweens, never consecutive [M]). Read the labels in
    `detach.csv`. The candidate fix is Fable's per-figure rigid fallback, tested in T5 first.
 3. Matrix-only uploads: what reads them is not traced [M, prototype variant 2]. Offline perturbation test in T5.
-4. Which packets draw the HUD banner and button bar: covered by the record, proved by the t=0 identity. Knowing them **[2026-12-07: the draws are in the PATH1/PATH2 stream; their textures are resident.]**
-   still helps the hold rules.
+4. Which packets draw the HUD banner and button bar: covered by the record, proved by the t=0 identity. Knowing them
+   still helps the hold rules. **[2026-12-07: the draws are in the PATH1/PATH2 stream; their textures are resident.]**
 5. `envPush`/`envPop`: feasible by Fable's reading of PCSX2's GSState (step 7); the patch is to be written and
    checked by R3's t = 0 run, including frames whose N+2 starts with CLD = keep (counted).
 6. Scenes beyond the Chang Ban Po formation view: identity and motion were checked offline on one stretch only [M].
@@ -3924,10 +3924,12 @@ only (no blend: this recording has no VU1 input).
   4.9-6.1 for holding A). Sheet `work/stage5/pictest/inbetween-sheet.png`: looks correct to me; the user's eye is open.
 - **Corrected (twice; Opus audit 2026-12-07):** earlier text said each frame carries what it needs, then that uploads
   were identical two frames later. Image payloads were; destinations were not in center 385 (6 of 74 transfers moved in
-  M and P). A late frame re-sends its own scene textures, so per-frame uploads could not fail the identity. Resident (HUD)
-  textures are absent from these traces, so the HUD is invisible in both arms: nothing is shown about them.
-- **Found, and open:** a late draw lands in the buffer of its own parity, which by then holds N+1 waiting to be shown.
-  The runtime must give the in-between its own buffer (redirect FRAME in the set-up) or draw it before N+1's stream.
+  M and P). A late frame re-sends its own scene textures, so per-frame uploads could not fail the identity. Resident textures are
+  absent from these traces: the minimap draws, but the banner, strength bar and button hints do not, in either arm.
+  Nothing is shown about those.
+- **Open (inferred; the test used one buffer and could not show it):** drawn one game frame late, the in-between of N
+  would land in a buffer that has already received N+2. The live design therefore draws it at N's middle vsync ("Frame
+  timeline the design rests on"), after N's flip and before N+2's stream: no display delay.
 - Not covered: a blended picture in a HUD scene; scene or texture changes; effects not in these scenes; the upscaled
   image (the D3D11 2x run was compared after readback to 640x448 GS memory); PCRTC, widescreen, readback, present.
 
@@ -3942,11 +3944,30 @@ only (no blend: this recording has no VU1 input).
    another recording (`battle_tail.trace`), forced to one buffer; privileged registers are zeros; GS memory is empty plus
    8 warm-up frames. The runtime replay holds no PATH3 either: it must issue the set-up and clear itself.
 3. **Textures:** scene textures are re-sent each frame (one frame tested: cold GS equals 8 warm-up frames of this log,
-   neither holding HUD textures); HUD textures are
-   resident (inferred: some resident GS state is needed). One upload re-layout was crossed (center 385) and passed;
+   neither holding HUD textures); A w2 frame
+   rendered cold differs from the in-sequence render in 8.4% of pixels, so some resident GS state is needed (measured);
+   that it is HUD textures is inferred. One upload re-layout was crossed (center 385) and passed;
    resident-texture changes were never crossed, and w1/w2 were not checked for changes.
 4. **HUD:** the captured frame does contain the HUD draws: on GS memory borrowed from the full recording (w2 history) the
    banner, strength bar and button hints appear (`trace/hudstate.png`). The capture alone cannot reproduce it.
 5. **Presentation:** live = GS thread, two alternating buffers, PCRTC with real display registers, scaled readback to the
    window, droppable presents. Offline = one buffer, GS memory decoded at 640x448. An approximation of drawing, not of
-   presentation. Widescreen and aspect not exercised.
+   presentation. Widescreen and aspect not exercised. The window loop runs on its own 60 Hz host timer, not
+   locked to guest vsyncs, so a presented in-between can be replaced before the window reads it, or be held unevenly.
+
+## Live prototype (2026-12-07; experimental switch `K2_FIG_PRESENT=1`, off by default)
+- Code: `app/fig_present.cpp/.h`, `publishMid` in `vu1_microvu.cpp`, two hooks in `gs_pcsx2.cpp`. Needs
+  `PS2X_VU1_THREAD=1 K2_FIG_INTERP=replay-shadow K2_FIG_SHADOW_EVERY=1 K2_FIG_SHADOW_DELAY=1 K2_FIG_HELPER=1`.
+- Real frames are presented as before. One vsync after N's flip: N's saved set-up and clear plus the t = 0.5 replay's
+  packets are drawn into N's buffer and presented. No added delay (the approved 25 ms is not used). Skipped (the 30 fps
+  picture stays) when the in-between is late or for another frame, live work has started, or no set-up is saved.
+- First design (one frame late) was wrong: it would have shown N+2's buffer as N. Found by the Sonnet challenger before
+  any run.
+- Missing on purpose: no GS state push/pop, no texture tracking, no hold rules for cuts or bad pairs.
+- Expect possible picture faults (Opus review): N's textures/CLUT/registers are left in the GS for N+2; N's PATH3
+  packets are all drawn before the figures (an overlay sent later live would sit under them). Z: T5 saw the set-up clear it.
+- **First run, criteria fixed before it:** (1) no crash or hang and the route stays on course; (2) `[figpresent]` shows
+  in-betweens presented on at least half the flips in some 5 s battle stretch; (3) guest VBlanks/s and underruns no worse
+  than the usual 30 fps run by eye of the perf lines; (4) the user's eye on smoothness and picture faults. (3) is a rough
+  check without a paired control. If (2) fails, the held counters name why.
+

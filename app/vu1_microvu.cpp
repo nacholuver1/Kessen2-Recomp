@@ -15,6 +15,7 @@
 #include "fig_frame_group.h"
 #include "fig_helper.h"
 #include "fig_interp.h"
+#include "fig_present.h"
 #include "fig_replay.h"
 #include "fig_worker_sync.h"
 #include "timeline_log.h"
@@ -624,6 +625,24 @@ namespace kessen2
             ++g_dumped;
         }
 
+        // K2_FIG_PRESENT (experimental): hand the finished in-between's packets to the game thread (fig_present.h).
+        void publishMid()
+        {
+            auto mid = std::make_unique<figpresent::Mid>();
+            mid->frame = g_cand.frame;
+            mid->bytes.reserve(g_eng.kickBytes.size() + g_eng.directBytes.size());
+            mid->packets.reserve(g_eng.order.size());
+            for (const auto &e : g_eng.order)
+            {
+                const bool kick = e.first == 1;
+                const auto &where = kick ? g_eng.kicks[e.second] : g_eng.directs[e.second];
+                const uint8_t *src = (kick ? g_eng.kickBytes.data() : g_eng.directBytes.data()) + where.first;
+                mid->packets.push_back({static_cast<uint8_t>(kick ? 1 : 2), static_cast<uint32_t>(mid->bytes.size()), where.second});
+                mid->bytes.insert(mid->bytes.end(), src, src + where.second);
+            }
+            figpresent::publish(std::move(mid));
+        }
+
         // The replay (worker, REPLAY state, unlocked). Exit function: abort, restore, then WorkerSync acknowledges.
         bool replay(const std::atomic<bool> &stop)
         {
@@ -754,6 +773,8 @@ namespace kessen2
                         done = !stop.load(std::memory_order_acquire);
                 }
                 sendEndNs = figworker::WorkerSync<StreamJob>::nowNs();
+                if (done && g_nullSink && figpresent::on())
+                    publishMid();
                 if (!done && stop.load(std::memory_order_acquire))
                 {
                     const uint64_t asked = g_sync.stopAskedNs();
@@ -1459,7 +1480,7 @@ namespace kessen2
                             shadow::g_patchReplay = true;
                             shadow::g_helper->setControlT0(true); // before start()
                         }
-                        if (const char *n = std::getenv("K2_FIG_NULLSINK"); n && *n == '1')
+                        if (const char *n = std::getenv("K2_FIG_NULLSINK"); (n && *n == '1') || figpresent::on())
                         {
                             shadow::g_nullSink = true;
                             if (const char *w = std::getenv("K2_FIG_NULLSINK_WAIT_MS"); w && std::atoi(w) > 0)
@@ -1813,6 +1834,11 @@ namespace kessen2
                               << shadow::g_pMaxNs / 1000u << std::endl;
             }
         }
+    }
+
+    bool vu1LiveIdle()
+    {
+        return g_sync.fastIdle(0);
     }
 
     void vu1OnVsync(uint64_t pmode, uint64_t dispfb1, uint64_t dispfb2)

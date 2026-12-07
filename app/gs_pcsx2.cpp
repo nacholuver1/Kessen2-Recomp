@@ -18,6 +18,7 @@
 // The register layout, the NTSC SMODE1/SYNCV fallbacks and the skip-unchanged-frames rule follow
 // KillzoneRecomp's src/kz_gs.cpp (drakolordx7, MIT), written again for this runtime.
 #include "gs_pcsx2.h"
+#include "fig_present.h"
 #include "flip_counter.h"
 #include "timeline_log.h"
 #include "vu1_microvu.h"
@@ -187,6 +188,8 @@ namespace kessen2
                 return;
             if (g_trace)
                 tracePacketWithMark(path, data, sizeBytes);
+            if (figpresent::on()) // experimental in-between pictures (fig_present.h)
+                figpresent::onPacket(path, data, sizeBytes);
             if (flipcount::enabled()) // K2_FLIP_COUNT=1: at the trace's record point, before the transfer
                 flipcount::onPacket(path);
             g_pathPackets[path].fetch_add(1u, std::memory_order_relaxed);
@@ -203,6 +206,28 @@ namespace kessen2
             else
                 kzgsGifTransfer(path, data, sizeBytes / 16u);
             g_packetsSinceVsync.fetch_add(1u, std::memory_order_relaxed);
+        }
+
+        // K2_FIG_PRESENT (experimental): the presenter's way into the GS. Game thread only.
+        void figTransfer(int path, const uint8_t *data, uint32_t bytes)
+        {
+            kzgsGifTransfer(path, data, bytes / 16u);
+        }
+        bool figPresent(int field)
+        {
+            const bool ok = kzgsVsyncTry(field, true);
+            if (ok)
+            {
+                g_presentedOnce = true;
+                g_presented.fetch_add(1u, std::memory_order_relaxed);
+                g_presentedSeq.fetch_add(1u, std::memory_order_release);
+            }
+            return ok;
+        }
+
+        bool figRealPending()
+        {
+            return g_packetsSinceVsync.load(std::memory_order_relaxed) != 0u;
         }
 
         void onVsync(void *, uint64_t, int field)
@@ -235,6 +260,12 @@ namespace kessen2
             }
             if (g_trace)
                 traceVsyncWithMark(field);
+            if (figpresent::on())
+            {
+                const figpresent::Host host{&figTransfer, &figPresent, &vu1LiveIdle, &figRealPending};
+                if (figpresent::onVsync(host, g_privRegs, field))
+                    return; // the in-between was presented at this vsync
+            }
             // Most VBlanks while the game waits show the frame already presented: no new packets and
             // the same display registers. Presenting it again would cost a full GS vsync.
             const bool newPackets = g_packetsSinceVsync.load(std::memory_order_relaxed) != 0u;
