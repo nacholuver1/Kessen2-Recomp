@@ -1286,6 +1286,7 @@ insert near 3% of samples.
 4. 30 Hz simulation with 60 Hz rendering at original speed. Related: "60 fps PARKED" above. That attempt ran the game
    loop at 60 with scaled timing; rendering extra frames between 30 Hz steps is a different design and not yet studied.
    Start with a feasibility write-up, no code. Frame generation (Lossless Scaling mode) exists today.
+   Write-up done 2026-12-04: docs/interpolation-feasibility.md Offline council test done, the user judged the motion natural; open: one-object pose snap, battles.
 5. Redo the AI-upscaled movies so they keep the PS2 look (not sharpened or modern). Current recipe: realesr-animevideov3
    x2, h264_mf 8M (app/ai_movies.cpp kRecipe; change the string with the recipe). First step: a few frames from several
    movies as original / current / candidates (e.g. a blend of the model output with a plain Lanczos upscale) for the
@@ -1394,3 +1395,8 @@ User's answers (2026-12-04):
   `sound_engine = pcsx2` (18:24 build); test runs and replays still use the toolkit engine unless `--spu2 pcsx2`.
   That run (about 2.5 min by mixed samples, no errors logged) had Diagnostics off, so dropped audio and speed were not
   measured. Still open: the dropped-audio bursts of the first run, a long battle, speed under load.
+- Battle with Diagnostics on (2026-12-04 18:26-18:29, about 3 min, PCSX2 engine): 60 VBlank/s throughout (min 59.9),
+  battle at 30 game fps (one 5 s interval at 27.4), 0 audio underruns, no errors. Dropped audio 20,706 frames (0.43 s
+  in all), every burst in the first 3,609 VBlanks (boot, menus, loads); none in the roughly 115 s after, battle included.
+  The cause of the bursts is still unknown.
+  The user heard no skips or jumps ("all fine"): leave the bursts unless they become audible.

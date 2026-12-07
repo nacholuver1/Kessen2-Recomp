@@ -35,10 +35,13 @@ game's executable with PS2Recomp. The game files come from the player's own disc
   - creativeprofit22/kessen2 is an independent project on the same game. Its public notes may be read
     for leads; anything we use is credited in THIRD_PARTY_NOTICES. Write our own code, and send that
     project no PRs or issues.
-  - The free AI tools (Codex, Gemini) must never get game data, disassembly or generated code.
+  - The free AI tools (Codex, Gemini, Groq, OpenRouter) may get game images (screenshots, rendered frames, comparison
+    sheets; user, 2026-12-05) but never game data files, extracted assets, disassembly or generated code.
 - **Commits** that Claude contributed to carry a `Co-Authored-By: Claude` line.
 
 ## Layout
+- `docs/interpolation-progress.md`: **source of truth** for interpolated 60 fps pictures; read it first, update it after
+  every step.
 - `docs/research.md`: what we know about the game, its serials, PCSX2 notes and other projects.
 - `docs/agents/symptoms.md`: symptom → cause → first cheap check. Add a row for every bug solved.
 - `external/PS2Recomp`: our fork (nacholuver1/PS2Recomp), with the `upstream` remote pointing at
