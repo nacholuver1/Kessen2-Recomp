@@ -60,3 +60,18 @@ here), the GS painting both pictures, and anything about the game integration it
 - Not verified: never run in the game; the DLL engine's process-wide state and the worker's
   synchronization over a long run without its own candidates. Both belong to the stage 4 runs.
   A play copy would need `k2_engine2.dll` beside the exe.
+
+## Stage 4, first pair (2026-12-07, approved): X1 on, Y1 off, 520 s each
+
+- Stable: 60 VBlanks/s, 0 underruns, 0 re-anchors in both. X1: 15,567 jobs, 9,962 drawn, 151 output
+  checks ok, 0 bad, no watchdog trip, no fallback.
+- Not comparable after VBlank 26,100: X1 took the full route (with the volley), Y1 the light one.
+- Before the split (VBlank 0-25,800) shown in-betweens X1 55.6%, Y1 52.5%, S7 56.3% (older off run).
+  Held because the next frame had started drawing: X1 211, Y1 9, S7 94.
+- Heaviest stretch (29,700-30,300): X1 showed 164 of 449, V2 (older off run, failed the route check,
+  indicative only) 110 of 449. X1 computed almost all (1 without an in-between) but 283 were held as
+  late; V2 mostly had none. The offline 28 ms limit was the wrong deadline: the picture is due at the
+  middle VBlank.
+- X1 GS busy skips 8 (Y1 0, S7 6). `dropped` 3 and `real frame not presented` 7 in X1, 0 in Y1.
+- Verdict: no clear gain, stage 4 not passed. The switch stays off.
+- Scripts: `work/stage5/e2cmp.py`, `work/stage5/e2win.py`.
