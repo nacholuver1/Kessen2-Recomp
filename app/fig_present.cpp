@@ -130,10 +130,18 @@ namespace kessen2::figpresent
             g_missFrame = ~0ull;
         }
 
-        // One character per game frame, printed with the report: M shown, n none ready, s other frame's, b worker busy,
+        // One character per game frame, printed with the report: M shown, b worker busy,
         // q next frame already drawing, r real frame not presented, u no set-up, d present dropped, . not attempted.
+        // A miss (n or s) is replaced by that frame's reason: c w h x from the worker, L finished too late, ? no
+        // candidate. Written 5 flips later, so a late reason is in.
         std::string g_seq;
+        std::atomic<uint64_t> g_why[64]; // frame << 8 | reason
+        char g_out[64];                  // outcome by frame, game thread
         char g_outcome = '.';
+        void setWhy(uint64_t frame, char why)
+        {
+            g_why[frame % 64u].store(frame << 8 | static_cast<unsigned char>(why), std::memory_order_release);
+        }
 
         void report()
         {
@@ -225,8 +233,14 @@ namespace kessen2::figpresent
         return v;
     }
 
+    void note(uint64_t frame, char why)
+    {
+        setWhy(frame, why);
+    }
+
     void publish(std::unique_ptr<Mid> mid)
     {
+        setWhy(mid->frame, 'L');
         Ready &r = g_ready[mid->frame % 64u];
         r.ns.store(nowNs());
         r.frame.store(mid->frame, std::memory_order_release);
@@ -263,7 +277,18 @@ namespace kessen2::figpresent
         if (g_tracker.onVsync(pmode, fb1, fb2))
         {
             ++g_n.flips;
-            g_seq += g_outcome;
+            if (const uint64_t f = g_tracker.flips(); f >= 8u)
+            {
+                g_out[(f - 2u) % 64u] = g_outcome; // the frame the last middle vsync was for
+                const uint64_t old = f - 7u;
+                char c = g_out[old % 64u];
+                if (c == 'n' || c == 's')
+                {
+                    const uint64_t why = g_why[old % 64u].load(std::memory_order_acquire);
+                    c = (why >> 8) == old ? static_cast<char>(why & 0xFFu) : '?';
+                }
+                g_seq += c;
+            }
             g_outcome = '.';
             g_goodGaps = g_sinceFlip == 2u ? g_goodGaps + 1u : 0u;
             g_sinceFlip = 0;

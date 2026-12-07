@@ -674,6 +674,7 @@ namespace kessen2
             const uint64_t t0 = perfNow();
             std::unique_ptr<fighelper::Result> patchedResult; // R2-4: the claimed result, when it has a patch
             bool hr_claimedNoBlend = false;                   // null sink: claimed, but a cut or nothing written
+            bool claimedCut = false;
             if (g_helper && g_delay)
             {
                 // R2-3: claim the helper's patched copy for this candidate. None ready = late.
@@ -702,6 +703,7 @@ namespace kessen2
                     const uint64_t readyNs = hr->readyNs;
                     if (g_nullSink)
                     {
+                        claimedCut = hr->patch.cut;
                         hr_claimedNoBlend = hr->patch.cut || hr->written == 0u;
                         if (!hr->patch.cut && hr->written != 0u)
                             patchedResult = std::move(hr);
@@ -727,6 +729,8 @@ namespace kessen2
                 {
                     const bool noBlend = hr_claimedNoBlend;
                     ++(noBlend ? g_nNoBlend : g_nMiss);
+                    if (figpresent::on())
+                        figpresent::note(g_cand.frame, noBlend ? (claimedCut ? 'c' : 'w') : 'h');
                     closeCand(noBlend ? 5u : 6u);
                     return false;
                 }
@@ -787,6 +791,8 @@ namespace kessen2
                 sendEndNs = figworker::WorkerSync<StreamJob>::nowNs();
                 if (done && g_nullSink && figpresent::on())
                     publishMid();
+                if (!done && figpresent::on())
+                    figpresent::note(g_cand.frame, 'x');
                 if (!done && stop.load(std::memory_order_acquire))
                 {
                     const uint64_t asked = g_sync.stopAskedNs();

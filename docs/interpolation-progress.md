@@ -4034,3 +4034,10 @@ only (no blend: this recording has no VU1 input).
   Not built, not re-tuned: most misses are single frames, which a hold-at-30 rule can only remove by giving up many
   good ones. Open: why single frames miss (nothing to blend or replay late).
 
+### Why single frames miss: S4 (06:39, exe 06:39:13; `work/stage5/why.py`)
+- On course, median 60.0 VBlanks/s, 0 underruns. **The 365 single misses: 304 finished too late, 61 the next frame was
+  already drawing. None is a camera cut or "nothing to blend".** Runs of 2-3: mostly late too (79 of 95 frames).
+- Long runs (30+) are mostly "nothing to blend" (1,149 of 1,565 frames), which timing cannot change.
+- So alternation is a lateness problem. How many ms late is not measured; neither is which part of the chain to cut
+  (helper scan/pair/patch, then the replay).
+
