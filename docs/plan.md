@@ -46,7 +46,9 @@ hiccups were the logging. Performance drops from "investigate" to "measure once"
      `--selftest` mode calls both the host handler and the recompiled game copy with the same inputs
      (edge cases, random values) and compares registers and memory. Unbind or fix each mismatch;
      record what must stay HLE (kernel, SIF, GS, pad, CD).
-   - Memory-card writes: temp file, flush, rename; keep a backup of the previous file.
+   - Memory-card writes: temp file, flush, rename. Done 2026-12-07 (fork libmc; no previous-file copy in the card folder,
+     the game would list it; the start-up card backup covers that). Not yet tried with a real in-game save: the
+     `[mc:open]` / `[mc:delete]` log lines will show whether the game overwrites in place or deletes first.
    - Ignore writes to vf0 in the VU0 macro path (cheap, ISA-correct).
    - Split the two folded resident function starts (0x10CFCC, 0x603DE0) and the latent exit at
      0x10CF70, in the same regeneration as any audit unbinds.
