@@ -36,3 +36,12 @@
    game-thread wait no worse than off, more in-betweens in heavy scenes; then the user's eye.
 
 Review (Fable, 2026-12-07): recorder, DLL and test, two rounds, no blocking findings. Stage 1 run: not done yet.
+
+## Results
+**Stage 1 (run W1, 2026-12-07 08:59):** 60 consecutive volley candidates (sends 14722-14781, over 10 MB), full path;
+`work/stage5/int-runW1/sends.bin` (626 MB, game data, local).
+**Stage 2 (`work/stage5/e2/e2test.exe`, same day): PASS.** Both engines match the live kick hash 60/60; B equals A in
+kicks, DIRECT blocks and order 60/60. Medians alone A 10.09 / B 10.18 ms, side by side 9.73 / 9.90. Chain 59 of 59
+frames drawn: p50 20.96, p90 21.80, max 22.30 ms; 100% within 28 ms.
+Not shown by this: an otherwise busy PC (in game the live volley frame takes 24 ms and a replay 12 ms, against 10 ms
+here), the GS painting both pictures, and anything about the game integration itself.
