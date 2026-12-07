@@ -12,6 +12,12 @@
 // - VIF1 MSCAL/MSCALF/MSCNT call the two callbacks below instead of the interpreter.
 // - XGKICK packets go to the GIF arbiter as PATH1, as the interpreter's did.
 #include "vu1_microvu.h"
+#include "fig_frame_group.h"
+#include "fig_helper.h"
+#include "fig_interp.h"
+#include "fig_replay.h"
+#include "fig_worker_sync.h"
+#include "timeline_log.h"
 
 extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentProcessorNumber(void); // kernel32
 extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread, unsigned long long *cycles); // kernel32
@@ -27,6 +33,7 @@ extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -102,8 +109,101 @@ namespace kessen2
                                              .count());
         }
 
-        void onXgkick(void *user, const uint8_t *packet, uint32_t bytes, uint32_t /*startQw*/)
+        // K2_FIG_INTERP=replay-shadow (stage 5; worker only): while a replay runs, its kicks go to the replay engine,
+        // never to the GIF (design step 5: the arbiter, the CPU GS, kzgs and the guest never see them). While a sampled
+        // live send runs, its kicks are hashed for the replay's t=0 comparison. Both nullptr/false otherwise.
+        figreplay::Engine *g_kickDivert = nullptr;
+        bool g_kickHashOn = false;
+        uint64_t g_kickHash = 0, g_kickCount = 0;
+        uint64_t g_replayHash = 0, g_replayKickCount = 0; // the replay's kicks, hashed as they arrive (Fable r4-1)
+        bool g_hashThis = true;     // worker: the live captured send is one whose kicks are hashed
+        bool g_replayHashOn = true; // worker: the send being replayed is one whose kicks are hashed
+
+        // Shadow-mode content hash, 8 bytes per step (a byte-wise FNV over several MB of kicks per send took
+        // milliseconds on the worker, live and in the replay's exit path: run C, 2026-12-06). Not cryptographic.
+        uint64_t fnv(uint64_t h, const uint8_t *p, size_t n)
         {
+            while (n >= 8u)
+            {
+                uint64_t w;
+                std::memcpy(&w, p, 8);
+                h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+                h ^= h >> 29;
+                p += 8;
+                n -= 8u;
+            }
+            while (n-- != 0u)
+                h = (h ^ *p++) * 1099511628211ull;
+            return h;
+        }
+        constexpr uint64_t kFnvBasis = 1469598103934665603ull;
+
+        // K2_WAIT_SPLIT=1 (stage 5, diagnostic, off by default; needs PS2X_PERF_LOG for the exec/GS split): where the
+        // game thread's wait for the worker goes, with the feature on or off, so a shadow run and a feature-off run of
+        // the same build can be compared (review round 8). Definitions: work/stage5/review/wsplit_definitions.md.
+        namespace wsplit
+        {
+            bool g_on = false; // set in prepareVu1, before the worker starts
+            // Live sends by cell: [captured][position since the last replay: 0 none yet, 1, 2, 3, 4 = 4-7, 5 = 8+].
+            struct Cell
+            {
+                uint64_t jobs = 0, bytes = 0, programs = 0, kicks = 0, jobNs = 0, execNs = 0, gifNs = 0, captureNs = 0,
+                         hashBytes = 0, created = 0, codeBytes = 0, blockedNs = 0, blockedJobs = 0, snapNs = 0;
+            };
+            Cell g_cell[2][6];                       // worker only; read after the join
+            // Critical path (Fable r9-1): the worker's sends since it was last idle form a busy period; extra time in
+            // any of them delays the end of the period, so every send of a period that ends with a wait open is on that
+            // wait's critical path. g_bp holds the current period's sends by cell; when a send ends with a wait open they
+            // move to g_crit. A period ends at a gap > kGapNs between sends or at a replay (live work was idle).
+            Cell g_bp[2][6], g_crit[2][6];
+            constexpr uint64_t kGapNs = 50000;
+            uint64_t g_lastEndNs = 0, g_periods = 0, g_critBanks = 0, g_codeResets = 0;
+            void addCell(Cell &a, const Cell &d)
+            {
+                a.jobs += d.jobs; a.bytes += d.bytes; a.programs += d.programs; a.kicks += d.kicks; a.jobNs += d.jobNs;
+                a.execNs += d.execNs; a.gifNs += d.gifNs; a.captureNs += d.captureNs; a.hashBytes += d.hashBytes;
+                a.created += d.created; a.codeBytes += d.codeBytes; a.blockedNs += d.blockedNs;
+                a.blockedJobs += d.blockedJobs; a.snapNs += d.snapNs;
+            }
+            uint64_t g_liveKicks = 0;                 // worker: live kicks handed to the GIF (not diverted)
+            uint64_t g_lastSnapNs = 0;                // worker: takeSnap(g_pre) of the send being captured (shipping part)
+            uint64_t g_liveHashBytes = 0;             // worker: bytes the live kick hash read (captured sends)
+            uint32_t g_pos = 0;                       // worker: live sends since the last replay, this one included
+            bool g_posReset = false;                  // worker: a replay touched kzvu since the last live send
+            std::atomic<uint64_t> g_waitingSince{0};  // game thread: perfNow() at the start of a wait, 0 = none
+            std::atomic<uint64_t> g_overlapAcc{0};    // worker: blocked-overlap ns of every live send, summed
+            // Game thread, by the state at the wait's entry (under the sync lock): 0 = no replay active, 1 = active.
+            uint64_t g_waitN[2] = {}, g_waitNs[2] = {}, g_waitOverlapNs[2] = {}, g_waitCandidate[2] = {};
+            // Worker, replay side (replays that touched kzvu: the captured state was loaded or tried).
+            uint64_t g_replaysTouched = 0, g_replayKickBytes = 0, g_replayHashBytes = 0, g_replayCreated = 0,
+                     g_replayCodeBytes = 0, g_replayPreNs = 0, g_replaySendNs = 0, g_replayExitNs = 0;
+        }
+
+        void onXgkick(void *user, const uint8_t *packet, uint32_t bytes, uint32_t startQw)
+        {
+            if (g_kickDivert != nullptr)
+            {
+                figreplay::onKick(g_kickDivert, packet, bytes, startQw);
+                if (g_replayHashOn) // K2_FIG_SHADOW_HASH_EVERY: only every Nth captured send is hashed (live and replay)
+                {
+                    g_replayHash = fnv(g_replayHash, reinterpret_cast<const uint8_t *>(&bytes), sizeof bytes);
+                    g_replayHash = fnv(g_replayHash, packet, bytes);
+                    ++g_replayKickCount;
+                    if (wsplit::g_on)
+                        wsplit::g_replayHashBytes += bytes + sizeof bytes;
+                }
+                return;
+            }
+            if (g_kickHashOn)
+            {
+                g_kickHash = fnv(g_kickHash, reinterpret_cast<const uint8_t *>(&bytes), sizeof bytes);
+                g_kickHash = fnv(g_kickHash, packet, bytes);
+                ++g_kickCount;
+                if (wsplit::g_on)
+                    wsplit::g_liveHashBytes += bytes + sizeof bytes;
+            }
+            if (wsplit::g_on)
+                ++wsplit::g_liveKicks;
             if (g_perfLogFn())
             {
                 const uint64_t t0 = perfNow();
@@ -146,19 +246,18 @@ namespace kessen2
     {
         std::vector<uint8_t> bytes;
         uint32_t fbrst = 0;
+        uint64_t frame = 0; // K2_TIMELINE: the frame number when the send was queued
+        uint64_t pushNs = 0; // K2_FIG_SHADOW_FRAMELOG: perfNow() when the game thread queued it
+        uint64_t flipFrame = 0; // K2_FIG_SHADOW_DELAY: flips seen when the send was queued (its frame index)
     };
 
     std::thread g_worker;
     std::thread::id g_workerId;
-    std::mutex g_workerMutex;
-    std::condition_variable g_workerCv;
-    std::deque<std::function<void()>> g_workerCalls;
-    std::deque<StreamJob> g_streamJobs;
+    // Queues, mutex, condition variable, the worker's flags and the live-only idle atomic (stage 5: one class, shared
+    // with the R0 threaded test work/stage5/r0/test_worker.cpp). Replay disabled = the worker as before stage 5.
+    figworker::WorkerSync<StreamJob> g_sync;
     uint32_t g_streamFbrst = 0; // the worker's: FBRST of the send being processed
     std::atomic<uint64_t> g_streamSends{0}, g_streamBytes{0}, g_streamBackpressure{0};
-    bool g_workerBusy = false;
-    bool g_workerStop = false;
-    std::atomic<bool> g_workerIdle{true};
     std::atomic<bool> g_vpuStatDirty{false};
     std::atomic<uint32_t> g_vpuStatResult{0};
     // Wait counters by kind: 0 MSCAL/MSCNT, 1 MPG, 2 FLUSH, 3 DIRECT/PATH2, 4 VIF1 reg read, 5 VIF1 reg write,
@@ -167,6 +266,7 @@ namespace kessen2
     std::atomic<uint64_t> g_syncWaited[9] = {};
     std::atomic<uint64_t> g_syncWaitNs{0};
     std::atomic<uint64_t> g_syncWaitMaxNs{0}; // longest single wait since the last vu1SyncWaitMaxTake
+    std::atomic<uint64_t> g_syncDuringReplay{0}; // other-kind syncs that blocked and returned while a replay ran
     std::atomic<uint64_t> g_workerPrograms{0};
 
     void runProgramCore(uint32_t startPcOrContinue, uint32_t top, uint32_t itop, uint32_t fbrst, uint64_t generation);
@@ -175,75 +275,707 @@ namespace kessen2
     // 2026-12-01: are the game thread and the worker on SMT siblings during the slow frames?).
     std::atomic<uint32_t> g_workerCpuStart{~0u}, g_workerCpuEnd{~0u};
 
+    // ---- K2_FIG_INTERP=replay-shadow (stage 5 R2 preparation; off by default) ----------------------------------------
+    // Every K2_FIG_SHADOW_EVERY-th live send (default 8) is captured on the worker: the VU1 state before it (kzvu blob,
+    // data and micro memory, the fork's VIF1 registers), its bytes, its FBRST and the hash of the kicks it sent live.
+    // When the worker is idle it replays that send from the captured state (figreplay::Engine, kicks diverted, nothing
+    // sent anywhere), compares the kicks with the live ones (a t=0 identity per send) and restores the live state; the
+    // state hash after the restore must equal the one before the save. K2_FIG_SHADOW_STOP=<percent> injects stops at a
+    // random execution unit. Replays are stopped by new sends, kind-6 syncs, runOnWorker and the shutdown (WorkerSync).
+    // All of it runs on the worker; the counters are read at shutdown, after the join.
+    namespace shadow
+    {
+        bool g_on = false;      // set before the worker runs its first job
+        bool g_off = false;     // worker: turned off after a state-hash mismatch or a refused load
+        // K2_FIG_SHADOW_DELAY=1 (R2-2, off by default; forces every send captured): the replay of frame N's single send runs
+        // after frame N+1's send exists (the planned one-frame-delay timeline), from N's own snapshot kept in g_cand.
+        // Frames with more than one send, a gap, or a refused capture are held and counted (app/fig_frame_group.h).
+        bool g_delay = false;
+        std::atomic<uint64_t> g_flipIdx{0};   // flips seen by vu1OnVsync (GS/vsync thread writes)
+        figgroup::FlipTracker g_flipTracker;  // vsync thread only
+        figgroup::FrameGrouper g_grouper;     // worker only
+        struct Cand
+        {
+            figreplay::Snapshot pre;
+            fighelper::Buf bytes;
+            uint64_t seq = 0; // the helper's send number of this candidate
+            uint32_t fbrst = 0;
+            uint64_t liveHash = 0, liveKicks = 0;
+            bool hashed = false;
+            uint64_t frame = 0;
+        } g_cand;
+        bool g_candReady = false;      // worker: a candidate waits for its (delayed) replay
+        bool g_candThisSend = false;   // worker: the send now running published it (endSend notifies the sync class)
+        uint32_t g_every = 8, g_stopPercent = 0, g_hashEvery = 1; // K2_FIG_SHADOW_HASH_EVERY: hash every Nth captured send
+        uint64_t g_capIndex = 0;
+        // K2_FIG_SHADOW_FRAMELOG=<file> (diagnostic, off by default): one record per captured send (worker), one stamp per
+        // vsync and a per-1000-vsync wait histogram (game thread); written at shutdown after the join. Joined offline
+        // with the [flip] records by work/stage5/framefit.py (frames are found there, not here).
+        struct SendRec
+        {
+            uint64_t pushNs, liveStartNs, liveEndNs, replayStartNs, replayEndNs;
+            uint32_t bytes;
+            uint64_t seq; // the helper's send number (K2_FIG_HELPER), last field of the R line
+            uint8_t status; // 0 = not replayed (overwritten or worker busy), 1 = completed, 2 = stopped, 3 = refused
+            uint8_t hashed;
+        };
+        bool g_frameLog = false;
+        std::string g_frameLogPath;
+        std::vector<SendRec> g_sendRecs;
+        SendRec g_cur{}, g_candRec{};
+        bool g_curOpen = false; // g_cur is a captured send whose record is not pushed yet
+        bool g_candOpen = false; // g_candRec is the candidate's record, not pushed yet (delay mode)
+        std::vector<uint64_t> g_vsNs;          // game thread: perfNow() at vsync i (index 1-based)
+        struct WaitBlock
+        {
+            uint64_t calls = 0;
+            std::vector<uint32_t> ns; // blocked waits only (ns, clamped to 4 s)
+        };
+        std::vector<WaitBlock> g_waitBlocks;   // game thread, by (vsync count / 1000)
+        void closeCur(uint8_t status)
+        {
+            if (!g_frameLog || !g_curOpen)
+                return;
+            g_cur.status = status;
+            g_sendRecs.push_back(g_cur);
+            g_curOpen = false;
+        }
+        void closeCand(uint8_t status)
+        {
+            if (!g_frameLog || !g_candOpen)
+                return;
+            g_candRec.status = status;
+            g_sendRecs.push_back(g_candRec);
+            g_candOpen = false;
+        }
+        bool g_replayOn = true; // K2_FIG_SHADOW_REPLAY=0: capture and hash only, no candidate published, no replay
+        figreplay::Engine g_eng;
+        figreplay::Snapshot g_pre, g_live, g_check;
+        fighelper::Buf g_bytes;     // the capture buffer (shared with the helper, recycled through g_capPool)
+        // Worker is the only consumer. Heap-allocated and never deleted: buffers (the worker's candidates, results still in the
+        // helper's mailbox) hold deleters that point at the pool, and static destruction order must not free it first.
+        fighelper::BufPool *g_capPool = new fighelper::BufPool;
+        // K2_FIG_HELPER=1 (R2-3, needs K2_FIG_SHADOW_DELAY=1, off by default): the staged helper thread scans each captured
+        // send from the real micro memory it started with, pairs it with the previous one and patches a private copy of the
+        // previous send's bytes (app/fig_helper.h). The worker only submits and, at a replay, claims; it never waits.
+        fighelper::Helper *g_helper = nullptr; // never deleted (its pools outlive the buffers still referenced at exit)
+        uint64_t g_helperSeq = 0, g_capSeq = 0;
+        uint64_t g_hClaimed = 0, g_hLate = 0, g_hStale = 0, g_hMarginNsSum = 0, g_hMarginNsMin = ~0ull;
+        // K2_FIG_HELPER_REPLAY=1 (R2-4, needs K2_FIG_HELPER=1): on a captured send whose kicks are hashed (every Nth) and
+        // whose claimed result has a patch (not a camera cut), the worker replays the PATCHED bytes once more from the same
+        // captured state and checks: it completes, makes the same number of kicks and DIRECT blocks with the same sizes as
+        // the original replay, and the state restore afterwards is unchanged (the usual state-hash check). The patched
+        // picture itself is not looked at here; nothing is sent anywhere.
+        bool g_patchReplay = false;
+        struct PatchCtl { uint64_t runs = 0, done = 0, stopped = 0, countBad = 0, sizeBad = 0; } g_pCtl; // arm 0: t = 1 control
+        uint64_t g_pRuns = 0, g_pDone = 0, g_pStopped = 0, g_pKickCountBad = 0, g_pSizeBad = 0, g_pSkipCut = 0, g_pNs = 0, g_pMaxNs = 0;
+        uint32_t g_fbrst = 0;
+        uint64_t g_liveHash = 0, g_liveKicks = 0;
+        bool g_have = false;    // a captured send waits for its replay
+        uint64_t g_sendIndex = 0;
+        uint64_t g_rng = 0x9E3779B97F4A7C15ull;
+        struct Counters
+        {
+            uint64_t captured = 0, refusedImage = 0, refusedPath3 = 0, refusedRunning = 0, replays = 0, noCandidate = 0,
+                     liveRunning = 0, done = 0, stopped = 0, injected = 0, identityOk = 0, identityBad = 0, hashOk = 0,
+                     hashBad = 0, loadRefused = 0, replayNs = 0, replayMaxNs = 0, identitySkipped = 0,
+                     candPublished = 0, heldMulti = 0, heldGap = 0, heldRefused = 0, candLost = 0;
+            // Stop latency split (replays ended by a real stop, not an injected one): ask -> processSend returned, and
+            // the exit function (abort + restore incl. JIT re-validation, then the debug hash) for every replay.
+            uint64_t retN[3] = {}, retMaxNs[3] = {}; // before / in / after the send
+            uint64_t injectDrawn = 0;
+            uint64_t noticeN = 0, noticeSumNs = 0, noticeMaxNs = 0, restoreSumNs = 0, restoreMaxNs = 0, hashSumNs = 0,
+                     hashMaxNs = 0;
+        } g_n;
+        // VU cycles the replays ran (kzvu's cycle total is not in the save blob): subtracted from vu1Stats' vu_cycles.
+        std::atomic<uint64_t> g_replayCycles{0};
+        // Diverted kicks, reported on their own. kzvu's packet count is in the save blob, so the restore already takes
+        // them out of `xgkicks` (Fable r5-1).
+        std::atomic<uint64_t> g_replayKicksTotal{0};
+        uint64_t g_maxUnits = 0; // most execution units any completed replay needed (injected-stop range)
+
+        uint64_t stateHash(const figreplay::Snapshot &s)
+        {
+            uint64_t h = kFnvBasis;
+            h = fnv(h, s.mem.data(), s.mem.size());
+            h = fnv(h, s.code.data(), s.code.size());
+            h = fnv(h, s.vu1.data(), s.vu1.size());
+            const figreplay::Vif &v = s.vif;
+            const uint32_t w[] = {v.cycle, v.mode, v.mask, v.row[0], v.row[1], v.row[2], v.row[3], v.col[0], v.col[1],
+                                  v.col[2], v.col[3], v.ofst, v.base, v.tops, v.itops, v.dbf ? 1u : 0u, v.pendingImageQwc};
+            return fnv(h, reinterpret_cast<const uint8_t *>(w), sizeof w);
+        }
+
+        uint64_t nextRandom()
+        {
+            g_rng ^= g_rng << 13;
+            g_rng ^= g_rng >> 7;
+            g_rng ^= g_rng << 17;
+            return g_rng;
+        }
+
+        // Worker, delay mode: a send of frame `frame` arrives (captured or refused). Decides about the group that just
+        // closed; on Publish its single send (still in g_pre / g_bytes / g_live*) becomes the candidate by swapping into
+        // g_cand, and a candidate that never got its replay is counted as lost.
+        void delayStep(uint64_t frame, bool captured)
+        {
+            const figgroup::Decision d = g_grouper.onSend(frame, captured);
+            switch (d)
+            {
+            case figgroup::Decision::None:
+                return;
+            case figgroup::Decision::HeldMulti:
+                ++g_n.heldMulti;
+                closeCur(4u);
+                return;
+            case figgroup::Decision::HeldGap:
+                ++g_n.heldGap;
+                closeCur(4u);
+                return;
+            case figgroup::Decision::HeldRefused:
+                ++g_n.heldRefused;
+                closeCur(4u);
+                return;
+            case figgroup::Decision::Publish:
+                break;
+            }
+            if (!g_have)
+            {
+                ++g_n.heldRefused; // the closed group's send never finished live (was reachable before the delay-mode g_have fix, 2026-12-06)
+                closeCur(4u);
+                return;
+            }
+            if (g_candReady)
+            {
+                ++g_n.candLost; // the previous candidate was never replayed (the worker was never idle)
+                closeCand(0u);
+            }
+            std::swap(g_cand.pre, g_pre);
+            std::swap(g_cand.bytes, g_bytes);
+            g_cand.seq = g_capSeq;
+            g_cand.fbrst = g_fbrst;
+            g_cand.liveHash = g_liveHash;
+            g_cand.liveKicks = g_liveKicks;
+            g_cand.hashed = g_hashThis;
+            g_cand.frame = frame - 1u;
+            g_candRec = g_cur;
+            g_candOpen = g_curOpen;
+            g_curOpen = false;
+            g_have = false;
+            g_candReady = true;
+            ++g_n.candPublished;
+        }
+
+        // A refused send can close a publishable group; its candidate is announced here because endSend will not run.
+        void delayStepRefused(uint64_t frame)
+        {
+            delayStep(frame, false);
+            if (g_replayOn && g_candReady)
+                g_sync.publishCandidate();
+        }
+
+        // Worker, before processVIF1Data of a live send. True = this send is captured (its kicks are being hashed).
+        bool beginSend(const StreamJob &job)
+        {
+            if (!g_on || g_off || (g_sendIndex++ % g_every) != 0u)
+                return false;
+            ++g_helperSeq; // every send counts, refused ones too: a gap must be visible to the helper
+            // Refused captures count against their frame group (a hold) in delay mode.
+            PS2Memory &memory = g_runtime->memory();
+            // Refused, as the design's snapshot rule says: a pending DIRECT IMAGE remainder or masked PATH3 state (the
+            // replay does not model them), or a VU1 program still running.
+            if (memory.m_vif1PendingPath2ImageQwc != 0u)
+            {
+                ++g_n.refusedImage;
+                if (g_delay)
+                    delayStepRefused(job.flipFrame);
+                return false;
+            }
+            if (memory.m_path3Masked || !memory.m_path3MaskedFifo.empty())
+            {
+                ++g_n.refusedPath3;
+                if (g_delay)
+                    delayStepRefused(job.flipFrame);
+                return false;
+            }
+            if (kzvuRunning())
+            {
+                ++g_n.refusedRunning;
+                if (g_delay)
+                    delayStepRefused(job.flipFrame);
+                return false;
+            }
+            if (g_delay)
+                delayStep(job.flipFrame, true); // before g_hashThis / g_pre change: they still describe the previous send
+            closeCur(g_delay ? 4u : 0u); // an earlier captured send that never got its replay (delay mode: held)
+            g_hashThis = (g_capIndex++ % g_hashEvery) == 0u;
+            if (g_frameLog)
+            {
+                g_cur = SendRec{};
+                g_cur.pushNs = job.pushNs;
+                g_cur.liveStartNs = perfNow();
+                g_cur.bytes = static_cast<uint32_t>(job.bytes.size());
+                g_cur.hashed = g_hashThis ? 1u : 0u;
+                g_cur.seq = g_helperSeq;
+                g_curOpen = true;
+            }
+            const uint64_t wsS0 = wsplit::g_on ? perfNow() : 0u;
+            g_eng.takeSnap(g_pre);
+            const VIFRegisters &r = memory.vif1_regs;
+            figreplay::Vif &v = g_pre.vif;
+            v.cycle = r.cycle;
+            v.mode = r.mode;
+            v.mask = r.mask;
+            std::memcpy(v.row, r.row, sizeof v.row);
+            std::memcpy(v.col, r.col, sizeof v.col);
+            v.ofst = r.ofst;
+            v.base = r.base;
+            v.tops = r.tops;
+            v.itops = r.itops;
+            v.dbf = (r.stat & (1u << 7)) != 0u;
+            v.pendingImageQwc = 0;
+            if (wsplit::g_on)
+                wsplit::g_lastSnapNs = perfNow() - wsS0; // takeSnap + the VIF register copy (Codex r14-4)
+            g_bytes = g_capPool->acquire();
+            g_bytes->assign(job.bytes.begin(), job.bytes.end());
+            g_capSeq = g_helperSeq;
+            if (g_helper)
+            {
+                fighelper::Job *hj = g_helper->acquireJob();
+                hj->seq = g_helperSeq;
+                hj->bytes = g_bytes;
+                std::memcpy(hj->code.data(), kzvuCodeMem(), hj->code.size()); // micro memory at the start of this send
+                hj->submitNs = fighelper::nowNs();
+                g_helper->submit(hj);
+            }
+            g_fbrst = job.fbrst;
+            g_have = false; // until the send has run live
+            g_kickHash = kFnvBasis;
+            g_kickCount = 0;
+            g_kickHashOn = g_hashThis;
+            return true;
+        }
+
+        // Worker, after processVIF1Data of a captured send: the candidate is complete.
+        void endSend()
+        {
+            g_kickHashOn = false;
+            g_liveHash = g_kickHash;
+            g_liveKicks = g_kickCount;
+            g_have = true;
+            if (g_frameLog)
+                g_cur.liveEndNs = perfNow();
+            ++g_n.captured;
+            if (g_replayOn && (!g_delay || g_candReady))
+                g_sync.publishCandidate();
+        }
+
+        // The replay (worker, REPLAY state, unlocked). Exit function: abort, restore, then WorkerSync acknowledges.
+        bool replay(const std::atomic<bool> &stop)
+        {
+            ++g_n.replays;
+            if (!(g_delay ? g_candReady : g_have) || g_off)
+            {
+                ++g_n.noCandidate;
+                return false;
+            }
+            // Delay mode: g_have describes the NEWER captured send (the next candidate), not the one being replayed.
+            if (!g_delay)
+                g_have = false;
+            g_candReady = false;
+            // The candidate: this send's own snapshot, bytes and live kick hash (delay mode: frame N's, kept a frame).
+            figreplay::Snapshot &pre = g_delay ? g_cand.pre : g_pre;
+            const std::vector<uint8_t> &bytes = *(g_delay ? g_cand.bytes : g_bytes);
+            const uint32_t candFbrst = g_delay ? g_cand.fbrst : g_fbrst;
+            const uint64_t candHash = g_delay ? g_cand.liveHash : g_liveHash;
+            const uint64_t candKicks = g_delay ? g_cand.liveKicks : g_liveKicks;
+            g_replayHashOn = g_delay ? g_cand.hashed : g_hashThis;
+            SendRec &rr = g_delay ? g_candRec : g_cur;
+            const bool rrOpen = g_delay ? g_candOpen : g_curOpen;
+            if (kzvuRunning())
+            {
+                ++g_n.liveRunning; // a live program left running by its budget: never replay over it
+                closeCand(3u);     // delay mode: the consumed candidate's record (status refused)
+                return false;
+            }
+            const uint64_t t0 = perfNow();
+            std::unique_ptr<fighelper::Result> patchedResult; // R2-4: the claimed result, when it has a patch
+            if (g_helper && g_delay)
+            {
+                // R2-3: claim the helper's patched copy for this candidate. Never waits: none ready = late.
+                std::unique_ptr<fighelper::Result> hr = g_helper->take();
+                if (!hr)
+                    ++g_hLate;
+                else if (hr->seq < g_cand.seq)
+                    ++g_hLate; // the helper has not finished this candidate's pair yet (an older result was waiting)
+                else if (hr->seq != g_cand.seq || hr->source != g_cand.bytes || !hr->patched || hr->patched == hr->source)
+                    ++g_hStale;
+                else
+                {
+                    ++g_hClaimed;
+                    const uint64_t readyNs = hr->readyNs;
+                    if (g_patchReplay && g_replayHashOn)
+                    {
+                        if (hr->patch.cut || hr->written == 0u)
+                            ++g_pSkipCut;
+                        else
+                            patchedResult = std::move(hr);
+                    }
+                    const uint64_t now = fighelper::nowNs();
+                    const uint64_t margin = now > readyNs ? now - readyNs : 0u;
+                    g_hMarginNsSum += margin;
+                    g_hMarginNsMin = std::min(g_hMarginNsMin, margin);
+                }
+            }
+            if (g_frameLog && rrOpen)
+                rr.replayStartNs = t0;
+            const uint64_t cycles0 = kzvuCycles();
+            uint64_t wsCode0 = 0;
+            uint32_t wsCreated0 = 0;
+            if (wsplit::g_on)
+            {
+                wsplit::g_posReset = true;
+                ++wsplit::g_replaysTouched;
+                kzvuVu1CodeCounters(&wsCode0, &wsCreated0);
+            }
+            g_eng.takeSnap(g_live);
+            const uint64_t h0 = stateHash(g_live);
+            bool stopped = false;
+            uint64_t sendStartNs = 0, sendEndNs = 0; // around processSend (0: it did not run)
+            if (!g_eng.putSnap(pre))
+            {
+                ++g_n.loadRefused;
+                g_off = true;
+            }
+            else
+            {
+                g_eng.clearOutput();
+                g_eng.fbrst = candFbrst;
+                g_eng.stopRequest = &stop;
+                g_eng.stopAtUnit = 0;
+                const uint64_t units0 = g_eng.unitsRun;
+                if (g_stopPercent != 0u && nextRandom() % 100u < g_stopPercent)
+                {
+                    // Anywhere in a send: drawn over the most units a completed replay needed (Fable r4-4, r5-2).
+                    // Counted as injected only when the stop is taken (a draw past a short send's end is not).
+                    g_eng.stopAtUnit = units0 + 1u + nextRandom() % (g_maxUnits != 0u ? g_maxUnits : 400u);
+                    ++g_n.injectDrawn;
+                }
+                g_replayHash = kFnvBasis;
+                g_replayKickCount = 0;
+                sendStartNs = figworker::WorkerSync<StreamJob>::nowNs();
+                g_kickDivert = &g_eng;
+                const bool done = g_eng.processSend(bytes.data(), static_cast<uint32_t>(bytes.size()));
+                g_kickDivert = nullptr;
+                sendEndNs = figworker::WorkerSync<StreamJob>::nowNs();
+                if (!done && stop.load(std::memory_order_acquire))
+                {
+                    const uint64_t asked = g_sync.stopAskedNs();
+                    const uint64_t ns = sendEndNs > asked ? sendEndNs - asked : 0u;
+                    ++g_n.noticeN;
+                    g_n.noticeSumNs += ns;
+                    g_n.noticeMaxNs = std::max(g_n.noticeMaxNs, ns);
+                }
+                // Injected only when the injector ended it: a real stop seen by then counts as real (Codex r6-1).
+                if (!done && g_eng.stopAtUnit != 0u && g_eng.unitsRun >= g_eng.stopAtUnit &&
+                    !stop.load(std::memory_order_acquire))
+                    ++g_n.injected;
+                g_eng.stopRequest = nullptr;
+                g_eng.stopAtUnit = 0;
+                g_replayKicksTotal.fetch_add(g_eng.kicks.size(), std::memory_order_relaxed);
+                if (wsplit::g_on)
+                    wsplit::g_replayKickBytes += g_eng.kickBytes.size(); // copied by Engine::kick in this replay
+                stopped = !done;
+                if (done)
+                {
+                    ++g_n.done;
+                    g_maxUnits = std::max(g_maxUnits, g_eng.unitsRun - units0);
+                    // t=0 comparison: O(1), the replay's kicks were hashed as they arrived.
+                    if (!g_replayHashOn)
+                        ++g_n.identitySkipped; // not a sampled send: no kick hash was made
+                    else if (g_replayHash == candHash && g_replayKickCount == candKicks && g_eng.kicks.size() == candKicks)
+                        ++g_n.identityOk;
+                    else if (++g_n.identityBad <= 5u)
+                        std::cerr << "[figshadow] t=0 kick mismatch: replay " << g_eng.kicks.size() << " kicks, live "
+                                  << candKicks << std::endl;
+                    if (patchedResult)
+                    {
+                        // R2-4: replays of patched bytes from the same captured state. Arm 0 = the patch at t = 1 (control = the frame's own pose: it must
+                        // reproduce the original's kicks and DIRECT blocks in count and size, so a plumbing fault shows);
+                        // arm 1 = the patch at t = 0.5 (it must complete and restore; its kick count and sizes may legitimately
+                        // differ from the original because the blended matrices change clipping and culling: drift is reported).
+                        std::vector<uint32_t> kickSizes, directSizes;
+                        for (const auto &k : g_eng.kicks)
+                            kickSizes.push_back(k.second);
+                        for (const auto &d : g_eng.directs)
+                            directSizes.push_back(d.second);
+                        const bool savedHashOn = g_replayHashOn;
+                        g_replayHashOn = false; // the patched kicks are not hashed
+                        for (int arm = 0; arm < 2; ++arm)
+                        {
+                            const fighelper::Buf &buf = arm == 0 ? patchedResult->patched0 : patchedResult->patched;
+                            if (!buf || stop.load(std::memory_order_acquire))
+                                break; // a stop request: no more arms, go to the restore
+                            const uint64_t pt0 = perfNow();
+                            uint64_t &runs = arm == 0 ? g_pCtl.runs : g_pRuns;
+                            ++runs;
+                            if (g_eng.putSnap(pre))
+                            {
+                                g_eng.clearOutput();
+                                g_eng.fbrst = candFbrst;
+                                g_eng.stopRequest = &stop;
+                                g_eng.stopAtUnit = 0;
+                                g_kickDivert = &g_eng;
+                                const bool pdone = g_eng.processSend(buf->data(), static_cast<uint32_t>(buf->size()));
+                                g_kickDivert = nullptr;
+                                g_eng.stopRequest = nullptr;
+                                if (!pdone)
+                                {
+                                    ++(arm == 0 ? g_pCtl.stopped : g_pStopped);
+                                    break; // stopped: the other arm would only delay the restore
+                                }
+                                else
+                                {
+                                    ++(arm == 0 ? g_pCtl.done : g_pDone);
+                                    bool countBad = g_eng.kicks.size() != kickSizes.size() || g_eng.directs.size() != directSizes.size();
+                                    bool sizeBad = false;
+                                    if (!countBad)
+                                    {
+                                        for (size_t i = 0; i < kickSizes.size() && !sizeBad; ++i)
+                                            sizeBad = g_eng.kicks[i].second != kickSizes[i];
+                                        for (size_t i = 0; i < directSizes.size() && !sizeBad; ++i)
+                                            sizeBad = g_eng.directs[i].second != directSizes[i];
+                                    }
+                                    if (countBad)
+                                        ++(arm == 0 ? g_pCtl.countBad : g_pKickCountBad);
+                                    else if (sizeBad)
+                                        ++(arm == 0 ? g_pCtl.sizeBad : g_pSizeBad);
+                                }
+                            }
+                            else
+                            {
+                                ++g_n.loadRefused;
+                                g_off = true;
+                                break;
+                            }
+                            const uint64_t pns = perfNow() - pt0;
+                            g_pNs += pns;
+                            g_pMaxNs = std::max(g_pMaxNs, pns);
+                        }
+                        g_replayHashOn = savedHashOn;
+                    }
+                }
+                else
+                    ++g_n.stopped;
+            }
+            // Exit function: abort any program the stop left running and restore the live state; putSnap lets the JIT
+            // re-validate when micro memory differed, before the registers go back (design step 5, per-program setup).
+            const uint64_t tr0 = perfNow();
+            if (!g_eng.putSnap(g_live))
+            {
+                ++g_n.loadRefused;
+                g_off = true;
+            }
+            const uint64_t tr1 = perfNow();
+            g_n.restoreSumNs += tr1 - tr0;
+            g_n.restoreMaxNs = std::max(g_n.restoreMaxNs, tr1 - tr0);
+            g_eng.takeSnap(g_check);
+            if (stateHash(g_check) == h0)
+                ++g_n.hashOk;
+            else
+            {
+                ++g_n.hashBad;
+                g_off = true; // design: a state-hash mismatch turns the feature off for the session
+                std::cerr << "[figshadow] kzvu state hash differs after the restore: replay-shadow off" << std::endl;
+            }
+            const uint64_t th = perfNow() - tr1;
+            g_n.hashSumNs += th;
+            g_n.hashMaxNs = std::max(g_n.hashMaxNs, th);
+            g_replayCycles.fetch_add(kzvuCycles() - cycles0, std::memory_order_relaxed);
+            // Stop latency to this return, by the phase the stop arrived in (Codex r4-2, Fable r4-3, r5-3): before the
+            // send (live save, hash, load of the captured state), during it (seen between units or commands), or after
+            // it (restore, debug hash). A stop asked after this check and before the worker relocks is acknowledged
+            // but in no phase, so the phase counts can sum to less than the acknowledged stops.
+            // A replay whose captured state did not load ran no send: in no phase (Codex r6-2).
+            if (sendStartNs != 0u && stop.load(std::memory_order_acquire))
+            {
+                const uint64_t now = figworker::WorkerSync<StreamJob>::nowNs(), asked = g_sync.stopAskedNs();
+                const uint64_t rns = now > asked ? now - asked : 0u;
+                const int phase = asked < sendStartNs ? 0 : (asked < sendEndNs ? 1 : 2);
+                ++g_n.retN[phase];
+                g_n.retMaxNs[phase] = std::max(g_n.retMaxNs[phase], rns);
+            }
+            const uint64_t ns = perfNow() - t0;
+            if (wsplit::g_on)
+            {
+                uint64_t code1 = 0;
+                uint32_t created1 = 0;
+                kzvuVu1CodeCounters(&code1, &created1);
+                wsplit::g_replayCreated += created1 - wsCreated0;
+                wsplit::g_replayCodeBytes += code1 - wsCode0;
+                // pre = live save, its hash, load of the captured state; send = processSend; exit = the rest.
+                const uint64_t tS = sendStartNs != 0u ? sendStartNs : tr0, tE = sendEndNs != 0u ? sendEndNs : tr0;
+                const uint64_t tEnd = t0 + ns;
+                wsplit::g_replayPreNs += tS > t0 ? tS - t0 : 0u;
+                wsplit::g_replaySendNs += tE > tS ? tE - tS : 0u;
+                wsplit::g_replayExitNs += tEnd > tE ? tEnd - tE : 0u;
+            }
+            g_n.replayNs += ns;
+            g_n.replayMaxNs = std::max(g_n.replayMaxNs, ns);
+            if (g_frameLog && rrOpen)
+            {
+                rr.replayEndNs = t0 + ns;
+                if (g_delay)
+                    closeCand(sendStartNs == 0u ? 3u : (stopped ? 2u : 1u));
+                else
+                    closeCur(sendStartNs == 0u ? 3u : (stopped ? 2u : 1u));
+            }
+            return stopped;
+        }
+    }
+
+    // One live job (worker, unlocked): the send through the fork's VIF1, with the perf and timeline logging.
+    void runStreamJob(StreamJob &job)
+    {
+        g_streamFbrst = job.fbrst;
+        const uint32_t jobBytes = static_cast<uint32_t>(job.bytes.size());
+        const uint64_t tlKick0 = g_xgkickNs.load(std::memory_order_relaxed);
+        if (tlog::on())
+            tlog::add('S', 0, jobBytes, job.frame, 0);
+        const uint64_t t0 = g_perfLogFn() ? perfNow() : 0u;
+        const uint64_t kick0 = g_perfLogFn() ? g_xgkickNs.load(std::memory_order_relaxed) : 0u;
+        if (g_perfLogFn())
+        {
+            g_jobKickMaxNs = 0;
+            timelineAdd('S', t0, 0, 0, 0, 0);
+            g_workerCpuStart.store(GetCurrentProcessorNumber(), std::memory_order_relaxed);
+        }
+        // K2_FIG_INTERP=scan (off by default): stage 4 measurement of the figure parts in this send, with VU1
+        // micro memory as it is before the send (app/fig_interp.cpp). Reads only; the picture is unchanged.
+        if (figinterp::mode() == 1)
+            figinterp::onWorkerSend(job.bytes.data(), job.bytes.size(), kzvuCodeMem());
+        // K2_WAIT_SPLIT: the send's position since the last replay and its starting counters.
+        uint64_t wsT0 = 0, wsPerf0 = 0, wsKick0 = 0, wsProg0 = 0, wsKicks0 = 0, wsHash0 = 0, wsCode0 = 0, wsCapNs = 0;
+        uint32_t wsCreated0 = 0;
+        if (wsplit::g_on)
+        {
+            // A new busy period after a replay or an idle gap: the previous period's unbanked sends were not waited on.
+            const uint64_t tStart = perfNow();
+            if (wsplit::g_posReset || tStart - wsplit::g_lastEndNs > wsplit::kGapNs)
+            {
+                for (auto &row : wsplit::g_bp)
+                    for (auto &cell : row)
+                        cell = wsplit::Cell{};
+                ++wsplit::g_periods;
+            }
+            if (wsplit::g_posReset)
+            {
+                wsplit::g_pos = 1;
+                wsplit::g_posReset = false;
+            }
+            else if (wsplit::g_pos != 0u)
+                ++wsplit::g_pos;
+            kzvuVu1CodeCounters(&wsCode0, &wsCreated0);
+            wsPerf0 = g_perfNs.load(std::memory_order_relaxed);
+            wsKick0 = g_xgkickNs.load(std::memory_order_relaxed);
+            wsProg0 = g_workerPrograms.load(std::memory_order_relaxed);
+            wsKicks0 = wsplit::g_liveKicks;
+            wsHash0 = wsplit::g_liveHashBytes;
+            wsT0 = perfNow();
+        }
+        const bool captured = shadow::g_on && shadow::beginSend(job);
+        if (captured && wsplit::g_on)
+            wsCapNs = perfNow() - wsT0; // beginSend: snapshot and byte copy (refusal checks of uncaptured sends excluded)
+        g_runtime->memory().processVIF1Data(job.bytes.data(), static_cast<uint32_t>(job.bytes.size()));
+        if (captured)
+        {
+            const uint64_t tc = wsplit::g_on ? perfNow() : 0u;
+            shadow::endSend();
+            if (wsplit::g_on)
+                wsCapNs += perfNow() - tc;
+        }
+        if (wsplit::g_on)
+        {
+            const uint64_t t1 = perfNow();
+            uint64_t code1 = 0;
+            uint32_t created1 = 0;
+            kzvuVu1CodeCounters(&code1, &created1);
+            const uint32_t pos = wsplit::g_pos;
+            const int b = pos == 0u ? 0 : (pos <= 3u ? static_cast<int>(pos) : (pos <= 7u ? 4 : 5));
+            const int cap = captured ? 1 : 0;
+            const uint64_t perf = g_perfNs.load(std::memory_order_relaxed) - wsPerf0;
+            const uint64_t gif = g_xgkickNs.load(std::memory_order_relaxed) - wsKick0;
+            wsplit::Cell d;
+            d.jobs = 1;
+            d.bytes = jobBytes;
+            d.programs = g_workerPrograms.load(std::memory_order_relaxed) - wsProg0;
+            d.kicks = wsplit::g_liveKicks - wsKicks0;
+            d.jobNs = t1 - wsT0;
+            d.execNs = perf > gif ? perf - gif : 0u; // runProgram time includes the XGKICK hand-offs
+            d.gifNs = gif;
+            d.captureNs = wsCapNs;
+            d.snapNs = captured ? wsplit::g_lastSnapNs : 0u; // part of captureNs (Codex r11-1)
+            d.hashBytes = wsplit::g_liveHashBytes - wsHash0;
+            if (code1 >= wsCode0 && created1 >= wsCreated0)
+            {
+                d.created = created1 - wsCreated0;
+                d.codeBytes = code1 - wsCode0;
+            }
+            else
+                ++wsplit::g_codeResets; // the JIT cache was reset in this send (Fable r9-6)
+            // Blocked overlap: the part of this send during which the game thread was waiting. A wait (kinds other
+            // than 6) ends only once the worker is idle, after this point, so a wait still open here covers the send
+            // from max(its start, the send's start) to now.
+            const uint64_t ws = wsplit::g_waitingSince.load(std::memory_order_acquire);
+            const bool waitOpen = ws != 0u && ws < t1;
+            if (waitOpen)
+            {
+                d.blockedNs = t1 - std::max(ws, wsT0);
+                d.blockedJobs = 1;
+                wsplit::g_overlapAcc.fetch_add(d.blockedNs, std::memory_order_release);
+            }
+            wsplit::addCell(wsplit::g_cell[cap][b], d);
+            wsplit::addCell(wsplit::g_bp[cap][b], d);
+            if (waitOpen)
+            {
+                for (int i = 0; i < 2; ++i)
+                    for (int j = 0; j < 6; ++j)
+                    {
+                        wsplit::addCell(wsplit::g_crit[i][j], wsplit::g_bp[i][j]);
+                        wsplit::g_bp[i][j] = wsplit::Cell{};
+                    }
+                ++wsplit::g_critBanks;
+            }
+            wsplit::g_lastEndNs = t1;
+        }
+        if (g_perfLogFn())
+        {
+            const uint64_t t1 = perfNow();
+            g_workerStreamNs.fetch_add(t1 - t0, std::memory_order_relaxed);
+            timelineAdd('F', t1, g_xgkickNs.load(std::memory_order_relaxed) - kick0,
+                        static_cast<uint32_t>(g_jobKickMaxNs / 1000u), 0, 0);
+            g_workerCpuEnd.store(GetCurrentProcessorNumber(), std::memory_order_relaxed);
+        }
+        // Give the buffer back for the next send (2026-11-30 clash profile: regrowing ~4 MB per send was
+        // a third of the game thread's busy time).
+        if (tlog::on())
+            tlog::add('F', 0, jobBytes, job.frame, g_xgkickNs.load(std::memory_order_relaxed) - tlKick0);
+        ps2xRecycleChainBuffer(std::move(job.bytes));
+    }
+
     void workerMain()
     {
         kzvuBindVu1Thread();
-        std::unique_lock<std::mutex> lock(g_workerMutex);
-        for (;;)
-        {
-            g_workerCv.wait(lock, []
-                            { return !g_workerCalls.empty() || !g_streamJobs.empty() || g_workerStop; });
-            if (!g_workerCalls.empty())
-            {
-                std::function<void()> call = std::move(g_workerCalls.front());
-                g_workerCalls.pop_front();
-                g_workerBusy = true;
-                lock.unlock();
-                call();
-                lock.lock();
-                g_workerBusy = false;
-                g_workerCv.notify_all();
-                continue;
-            }
-            if (!g_streamJobs.empty())
-            {
-                StreamJob job = std::move(g_streamJobs.front());
-                g_streamJobs.pop_front();
-                g_workerBusy = true;
-                lock.unlock();
-                g_streamFbrst = job.fbrst;
-                const uint64_t t0 = g_perfLogFn() ? perfNow() : 0u;
-                const uint64_t kick0 = g_perfLogFn() ? g_xgkickNs.load(std::memory_order_relaxed) : 0u;
-                if (g_perfLogFn())
-                {
-                    g_jobKickMaxNs = 0;
-                    timelineAdd('S', t0, 0, 0, 0, 0);
-                    g_workerCpuStart.store(GetCurrentProcessorNumber(), std::memory_order_relaxed);
-                }
-                g_runtime->memory().processVIF1Data(job.bytes.data(), static_cast<uint32_t>(job.bytes.size()));
-                if (g_perfLogFn())
-                {
-                    const uint64_t t1 = perfNow();
-                    g_workerStreamNs.fetch_add(t1 - t0, std::memory_order_relaxed);
-                    timelineAdd('F', t1, g_xgkickNs.load(std::memory_order_relaxed) - kick0,
-                                static_cast<uint32_t>(g_jobKickMaxNs / 1000u), 0, 0);
-                    g_workerCpuEnd.store(GetCurrentProcessorNumber(), std::memory_order_relaxed);
-                }
-                // Give the buffer back for the next send (2026-11-30 clash profile: regrowing ~4 MB per send was
-                // a third of the game thread's busy time).
-                ps2xRecycleChainBuffer(std::move(job.bytes));
-                lock.lock();
-                g_workerBusy = false;
-                if (g_workerCalls.empty() && g_streamJobs.empty())
-                    g_workerIdle.store(true, std::memory_order_release);
-                g_workerCv.notify_all();
-                continue;
-            }
-            if (g_workerStop)
-                break;
-        }
+        g_sync.workerLoop([](StreamJob &job)
+                          { runStreamJob(job); },
+                          [](const std::atomic<bool> &stop)
+                          { return shadow::replay(stop); });
     }
 
     // Runs `call` on the worker and waits for it (init and config: kzvu's VU1 functions belong to the worker).
     void runOnWorker(std::function<void()> call)
     {
-        std::unique_lock<std::mutex> lock(g_workerMutex);
-        g_workerIdle.store(false, std::memory_order_release);
-        g_workerCalls.push_back(std::move(call));
-        g_workerCv.notify_all();
-        g_workerCv.wait(lock, []
-                        { return g_workerCalls.empty() && g_streamJobs.empty() && !g_workerBusy; });
-        g_workerIdle.store(true, std::memory_order_release);
+        g_sync.runOnWorker(std::move(call));
     }
 
     void applyVpuStat()
@@ -254,7 +986,8 @@ namespace kessen2
             context->vu0_vpu_stat = (context->vu0_vpu_stat & ~0x0600u) | (g_vpuStatResult.load() & 0x0600u);
     }
 
-    // The fork's ps2xVu1Sync hook (game thread): wait until the worker is idle, then apply its results.
+    // The fork's ps2xVu1Sync hook (game thread): wait until the worker is idle, then apply its results. With
+    // replay-shadow on, a kind-6 sync (EE access to VU1 memory) also stops and waits out a replay (WorkerSync).
     void vu1Sync(int kind)
     {
         if (kind < 0 || kind > 8 || (kind == 8 && vu1ThreadMode() != 2))
@@ -262,32 +995,79 @@ namespace kessen2
         if (std::this_thread::get_id() == g_workerId)
             return; // a GIF packet the worker itself submitted
         g_syncCalls[kind].fetch_add(1, std::memory_order_relaxed);
-        if (!g_workerIdle.load(std::memory_order_acquire))
+        shadow::WaitBlock *frameBlock = nullptr; // K2_FIG_SHADOW_FRAMELOG: this call's 1000-vsync block (game thread)
+        if (shadow::g_frameLog)
         {
-            const auto t0 = std::chrono::steady_clock::now();
-            std::unique_lock<std::mutex> lock(g_workerMutex);
-            g_workerCv.wait(lock, []
-                            { return g_workerCalls.empty() && g_streamJobs.empty() && !g_workerBusy; });
-            g_workerIdle.store(true, std::memory_order_release);
-            lock.unlock();
-            g_syncWaited[kind].fetch_add(1, std::memory_order_relaxed);
-            const uint64_t waited = static_cast<uint64_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
-            g_syncWaitNs.fetch_add(waited, std::memory_order_relaxed);
-            static const bool perfLog = std::getenv("PS2X_PERF_LOG") != nullptr; // the maximum only for the perf log
-            if (perfLog)
+            const size_t bi = shadow::g_vsNs.size() / 1000u;
+            if (bi < shadow::g_waitBlocks.size())
             {
-                const R5900Context *context = g_runtime ? g_runtime->eeScheduler().currentContext() : nullptr;
-                const uint64_t tStart = static_cast<uint64_t>(
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
-                timelineAdd('W', tStart, waited, static_cast<uint32_t>(kind), context ? getRegU32(context, 31) : 0u,
-                            context ? context->pc : 0u);
-            }
-            uint64_t prev = g_syncWaitMaxNs.load(std::memory_order_relaxed);
-            while (perfLog && waited > prev && !g_syncWaitMaxNs.compare_exchange_weak(prev, waited, std::memory_order_relaxed))
-            {
+                frameBlock = &shadow::g_waitBlocks[bi];
+                ++frameBlock->calls;
             }
         }
+        const uint64_t tlT0 = tlog::on() ? tlog::now() : 0u;
+        bool tlWaits = !g_sync.fastIdle(kind);
+        if (tlWaits)
+        {
+            // K2_WAIT_SPLIT: read the overlap sum first; waitIdle then marks the wait open, under its mutex, only if it
+            // blocks (g_waitingSince, Codex r14-1), so a send ending before that adds nothing to this wait.
+            uint64_t wsAcc0 = 0, wsStart = 0;
+            if (wsplit::g_on)
+            {
+                wsAcc0 = wsplit::g_overlapAcc.load(std::memory_order_acquire);
+                wsStart = perfNow();
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            const figworker::WaitResult r = g_sync.waitIdle(kind);
+            if (frameBlock != nullptr && r.blocked)
+            {
+                const uint64_t w = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                             std::chrono::steady_clock::now() - t0)
+                                                             .count());
+                frameBlock->ns.push_back(static_cast<uint32_t>(std::min<uint64_t>(w, 4000000000ull)));
+            }
+            if (wsplit::g_on)
+            {
+                const uint64_t wsEnd = perfNow();
+                if (r.blocked)
+                {
+                    const int e = r.entryReplayActive ? 1 : 0;
+                    ++wsplit::g_waitN[e];
+                    wsplit::g_waitNs[e] += wsEnd - wsStart;
+                    wsplit::g_waitOverlapNs[e] += wsplit::g_overlapAcc.load(std::memory_order_acquire) - wsAcc0;
+                    if (r.entryCandidateReady)
+                        ++wsplit::g_waitCandidate[e];
+                }
+            }
+            if (r.replayWasActive)
+                g_syncDuringReplay.fetch_add(1, std::memory_order_relaxed);
+            // Kind 6 with replay on has no fast path: count it as a wait only if it blocked (otherwise as before).
+            if (kind == 6 && g_sync.replayEnabled() && !r.blocked)
+                tlWaits = false;
+            if (tlWaits)
+            {
+                g_syncWaited[kind].fetch_add(1, std::memory_order_relaxed);
+                const uint64_t waited = static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+                g_syncWaitNs.fetch_add(waited, std::memory_order_relaxed);
+                static const bool perfLog = std::getenv("PS2X_PERF_LOG") != nullptr; // the maximum only for the perf log
+                if (perfLog)
+                {
+                    const R5900Context *context = g_runtime ? g_runtime->eeScheduler().currentContext() : nullptr;
+                    const uint64_t tStart = static_cast<uint64_t>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
+                    timelineAdd('W', tStart, waited, static_cast<uint32_t>(kind), context ? getRegU32(context, 31) : 0u,
+                                context ? context->pc : 0u);
+                }
+                uint64_t prev = g_syncWaitMaxNs.load(std::memory_order_relaxed);
+                while (perfLog && waited > prev &&
+                       !g_syncWaitMaxNs.compare_exchange_weak(prev, waited, std::memory_order_relaxed))
+                {
+                }
+            }
+        }
+        if (tlog::on())
+            tlog::add('W', static_cast<uint32_t>(kind), tlWaits ? 1u : 0u, 0, tlWaits ? tlog::now() - tlT0 : 0u, tlT0);
         applyVpuStat();
     }
 
@@ -301,23 +1081,23 @@ namespace kessen2
         g_streamSends.fetch_add(1, std::memory_order_relaxed);
         g_streamBytes.fetch_add(bytes.size(), std::memory_order_relaxed);
         job.bytes = std::move(bytes);
-        {
-            std::unique_lock<std::mutex> lock(g_workerMutex);
-            if (g_streamJobs.size() >= 256u)
-            {
-                g_streamBackpressure.fetch_add(1, std::memory_order_relaxed);
-                g_workerCv.wait(lock, []
-                                { return g_streamJobs.size() < 64u; });
-            }
-            g_streamJobs.push_back(std::move(job));
+        job.frame = tlog::frame();
+        if (shadow::g_frameLog)
+            job.pushNs = perfNow();
+        if (shadow::g_delay)
+            job.flipFrame = shadow::g_flipIdx.load(std::memory_order_acquire);
+        const bool waited = g_sync.pushJob(std::move(job), [context](const StreamJob &queued, size_t queueSize)
+                                           {
+            if (tlog::on()) // under the worker mutex: queue order = log order (the timeline mutex is a leaf lock)
+                tlog::add('E', 0, static_cast<uint32_t>(queued.bytes.size()), queued.frame, queueSize);
             if (g_perfLogFn()) // E = queued (after any backpressure wait); the timeline mutex is a leaf lock
-                timelineAdd('E', perfNow(), 0, static_cast<uint32_t>(g_streamJobs.back().bytes.size() / 1024u),
+                timelineAdd('E', perfNow(), 0, static_cast<uint32_t>(queued.bytes.size() / 1024u),
                             context ? getRegU32(context, 31) : 0u, context ? context->pc : 0u);
-            if (g_perfLogFn() && g_streamJobs.size() > g_queueMax.load(std::memory_order_relaxed))
-                g_queueMax.store(g_streamJobs.size(), std::memory_order_relaxed); // writers hold g_workerMutex
-            g_workerIdle.store(false, std::memory_order_release);
-        }
-        g_workerCv.notify_all();
+            if (g_perfLogFn() && queueSize > g_queueMax.load(std::memory_order_relaxed))
+                g_queueMax.store(queueSize, std::memory_order_relaxed); // writers hold the worker mutex
+                                           });
+        if (waited)
+            g_streamBackpressure.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
 
@@ -548,6 +1328,90 @@ namespace kessen2
         // the real VU0 state and the game thread's first VU0 compile crashed (2026-11-30). The worker starts after init
         // and only runs programs.
         const bool initOk = kzvuInit(config, &error);
+        if (const char *v = std::getenv("K2_WAIT_SPLIT"); v && *v == '1' && initOk && vu1ThreadMode() != 0 &&
+                                                           engine == Vu1Engine::MicroVU)
+        {
+            wsplit::g_on = true;
+            g_sync.setWaitStamp(&wsplit::g_waitingSince); // before startWorker below
+            std::cout << "[waitsplit] on" << (g_perfLogFn() ? "" : " (PS2X_PERF_LOG off: no exec/GS split)") << std::endl;
+        }
+        // K2_FIG_INTERP=replay-shadow (stage 5): only with microVU on the worker thread (Fable r5-4); set before the
+        // worker starts and never changed afterwards.
+        if (figinterp::mode() == 2)
+        {
+            if (initOk && vu1ThreadMode() != 0 && engine == Vu1Engine::MicroVU)
+            {
+                shadow::g_on = true;
+                shadow::g_eng.mem = kzvuDataMem();
+                shadow::g_eng.code = kzvuCodeMem();
+                shadow::g_eng.kickTimer = false;
+                if (const char *v = std::getenv("K2_FIG_SHADOW_EVERY"); v && std::atoi(v) > 0)
+                    shadow::g_every = static_cast<uint32_t>(std::atoi(v));
+                if (const char *v = std::getenv("K2_FIG_SHADOW_STOP"); v && std::atoi(v) > 0)
+                    shadow::g_stopPercent = static_cast<uint32_t>(std::min(100, std::atoi(v)));
+                // Execution unit in VU cycles: the replay checks its stop between units (design step 5, cycle budget).
+                // 0 = one unit per program (the engine's default).
+                shadow::g_eng.unitCycles = 2048u;
+                if (const char *v = std::getenv("K2_FIG_SHADOW_UNIT"); v && *v)
+                    shadow::g_eng.unitCycles = std::atoi(v) > 0 ? static_cast<uint32_t>(std::atoi(v)) : (1u << 24);
+                if (const char *v = std::getenv("K2_FIG_SHADOW_REPLAY"); v && *v == '0')
+                    shadow::g_replayOn = false;
+                if (const char *v = std::getenv("K2_FIG_SHADOW_DELAY"); v && *v == '1')
+                {
+                    shadow::g_delay = true;
+                    shadow::g_every = 1u; // every send captured: the candidate is the single send of its frame
+                }
+                if (const char *v = std::getenv("K2_FIG_HELPER"); v && *v == '1')
+                {
+                    if (shadow::g_delay)
+                    {
+                        shadow::g_helper = new fighelper::Helper;
+                        if (const char *fl = std::getenv("K2_FIG_SHADOW_FRAMELOG"); fl && *fl) // g_frameLog is set further down
+                            shadow::g_helper->enableLog();
+                        if (const char *r = std::getenv("K2_FIG_HELPER_REPLAY"); r && *r == '1')
+                        {
+                            shadow::g_patchReplay = true;
+                            shadow::g_helper->setControlT0(true); // before start()
+                        }
+                        shadow::g_helper->start();
+                    }
+                    else
+                        std::cerr << "[fighelper] K2_FIG_HELPER=1 needs K2_FIG_SHADOW_DELAY=1: off" << std::endl;
+                }
+                if (const char *v = std::getenv("K2_FIG_SHADOW_HASH_EVERY"); v && std::atoi(v) > 0)
+                    shadow::g_hashEvery = static_cast<uint32_t>(std::atoi(v));
+                if (const char *v = std::getenv("K2_FIG_SHADOW_FRAMELOG"); v && *v)
+                {
+                    shadow::g_frameLogPath = v;
+                    shadow::g_sendRecs.reserve(100000);
+                    shadow::g_vsNs.reserve(60000);
+                    shadow::g_waitBlocks.resize(60);
+                    shadow::g_frameLog = true; // before the worker starts
+                }
+                g_sync.setReplayEnabled(true);
+                std::cout << "[figshadow] replay-shadow on: every " << shadow::g_every << "th send "
+                          << (shadow::g_replayOn ? "replayed" : "captured (K2_FIG_SHADOW_REPLAY=0: no replay)")
+                          << ", kick hash every " << shadow::g_hashEvery << "th captured send"
+                          << (shadow::g_delay ? ", DELAYED candidate (frame N replayed after N+1's send exists)" : "")
+                          << (shadow::g_frameLog ? ", frame log " + shadow::g_frameLogPath : std::string())
+                          << ", injected stops " << shadow::g_stopPercent << "%, unit " << shadow::g_eng.unitCycles
+                          << " cycles" << std::endl;
+            }
+            else
+                std::cerr << "[figshadow] K2_FIG_INTERP=replay-shadow needs VU1 = microVU on the worker thread "
+                             "(PS2X_VU1_THREAD=1): off" << std::endl;
+        }
+        // K2_FIG_SHADOW_FRAMELOG without replay-shadow: the wait histogram and vsync stamps only (the feature-off baseline
+        // for the shadow's wait comparison); no send records. Set before the worker starts.
+        if (!shadow::g_frameLog && initOk && vu1ThreadMode() != 0 && engine == Vu1Engine::MicroVU)
+            if (const char *v = std::getenv("K2_FIG_SHADOW_FRAMELOG"); v && *v)
+            {
+                shadow::g_frameLogPath = v;
+                shadow::g_vsNs.reserve(60000);
+                shadow::g_waitBlocks.resize(60);
+                shadow::g_frameLog = true;
+                std::cout << "[figshadow] frame log " << v << " (feature off: waits and vsync stamps only)" << std::endl;
+            }
         if (initOk && vu1ThreadMode() != 0 && engine == Vu1Engine::MicroVU)
             startWorker();
         if (!initOk)
@@ -626,12 +1490,95 @@ namespace kessen2
         ps2xSetVif1StreamHook(nullptr);
         vu1Sync(0);
         ps2xSetVu1SyncHook(nullptr);
-        {
-            std::lock_guard<std::mutex> lock(g_workerMutex);
-            g_workerStop = true;
-        }
-        g_workerCv.notify_all();
+        KzvuVu1CodeStats wsMemo{};
+        if (wsplit::g_on)
+            runOnWorker([&wsMemo]
+                        { kzvuVu1CodeStats(&wsMemo); });
+        g_sync.requestShutdown(); // a running replay stops and restores first, then the worker leaves its loop
         g_worker.join();
+        if (shadow::g_helper)
+            shadow::g_helper->stop(); // after the worker: nothing submits any more
+        if (wsplit::g_on)
+        {
+            // Hash speed on this PC, for live/replay hash time = bytes x ns/byte (no clock read per kick: review r8).
+            // Chunks of the run's mean live kick size (captured sends), as onXgkick hashes them: size word + packet.
+            // Median and maximum of 9 passes over a 64 MB buffer (larger than the caches); the script uses the median
+            // and reports the maximum as the upper estimate (Codex r9-5).
+            uint64_t capHash = 0, capKicks = 0;
+            for (int b = 0; b < 6; ++b)
+            {
+                capHash += wsplit::g_cell[1][b].hashBytes;
+                capKicks += wsplit::g_cell[1][b].kicks;
+            }
+            // hash_bytes counts the size word too: the packet part is the mean minus 4 (Codex r10-1).
+            const size_t chunk = std::max<size_t>(16u, capKicks ? static_cast<size_t>(capHash / capKicks) - 4u : 4096u);
+            std::vector<uint8_t> buf(64u << 20);
+            for (size_t i = 0; i < buf.size(); ++i)
+                buf[i] = static_cast<uint8_t>(i * 131u);
+            std::vector<uint64_t> passes;
+            uint64_t sink = 0;
+            for (int i = 0; i < 9; ++i)
+            {
+                const uint64_t a = perfNow();
+                uint64_t h = kFnvBasis;
+                for (size_t off = 0; off + chunk <= buf.size(); off += chunk)
+                {
+                    const uint32_t sz = static_cast<uint32_t>(chunk);
+                    h = fnv(h, reinterpret_cast<const uint8_t *>(&sz), sizeof sz);
+                    h = fnv(h, buf.data() + off, chunk);
+                }
+                sink ^= h;
+                passes.push_back(perfNow() - a);
+            }
+            std::sort(passes.begin(), passes.end());
+            const uint64_t hashed = (buf.size() / chunk) * (chunk + 4u);
+            std::cerr << "[waitsplit] fnv chunk " << chunk << " ps/byte median " << passes[4] * 1000u / hashed << " max "
+                      << passes.back() * 1000u / hashed << " (check " << (sink & 0xFu) << ")" << std::endl;
+            for (int cap = 0; cap < 2; ++cap)
+                for (int b = 0; b < 6; ++b)
+                {
+                    const wsplit::Cell &c = wsplit::g_cell[cap][b];
+                    if (c.jobs == 0u)
+                        continue;
+                    static const char *kPos[6] = {"none", "1", "2", "3", "4-7", "8+"};
+                    std::cerr << "[waitsplit] cell captured " << cap << " pos " << kPos[b] << ": jobs " << c.jobs
+                              << " bytes " << c.bytes << " programs " << c.programs << " kicks " << c.kicks << " job_ns "
+                              << c.jobNs << " exec_ns " << c.execNs << " gif_ns " << c.gifNs << " capture_ns "
+                              << c.captureNs << " hash_bytes " << c.hashBytes << " created " << c.created
+                              << " code_bytes " << c.codeBytes << " blocked_ns " << c.blockedNs << " blocked_jobs "
+                              << c.blockedJobs << " snap_ns " << c.snapNs << std::endl;
+                }
+            for (int cap = 0; cap < 2; ++cap)
+                for (int b = 0; b < 6; ++b)
+                {
+                    const wsplit::Cell &c = wsplit::g_crit[cap][b];
+                    if (c.jobs == 0u)
+                        continue;
+                    static const char *kPos[6] = {"none", "1", "2", "3", "4-7", "8+"};
+                    std::cerr << "[waitsplit] crit captured " << cap << " pos " << kPos[b] << ": jobs " << c.jobs
+                              << " bytes " << c.bytes << " programs " << c.programs << " kicks " << c.kicks << " job_ns "
+                              << c.jobNs << " exec_ns " << c.execNs << " gif_ns " << c.gifNs << " capture_ns "
+                              << c.captureNs << " hash_bytes " << c.hashBytes << " snap_ns " << c.snapNs << std::endl;
+                }
+            std::cerr << "[waitsplit] periods " << wsplit::g_periods << " crit_banks " << wsplit::g_critBanks
+                      << " code_resets " << wsplit::g_codeResets << std::endl;
+            for (int e = 0; e < 2; ++e)
+                std::cerr << "[waitsplit] waits entry_replay " << e << ": n " << wsplit::g_waitN[e] << " wait_ns "
+                          << wsplit::g_waitNs[e] << " overlap_ns " << wsplit::g_waitOverlapNs[e] << " candidate_ready "
+                          << wsplit::g_waitCandidate[e] << std::endl;
+            const figworker::SyncStats wsSt = g_sync.stats();
+            std::cerr << "[waitsplit] stops acknowledged " << wsSt.stopsAcked << " latency_sum_ns " << wsSt.stopLatencySumNs
+                      << std::endl;
+            std::cerr << "[waitsplit] replay side: touched " << wsplit::g_replaysTouched << " kick_bytes_copied "
+                      << wsplit::g_replayKickBytes << " hash_bytes " << wsplit::g_replayHashBytes << " created "
+                      << wsplit::g_replayCreated << " code_bytes " << wsplit::g_replayCodeBytes << " pre_ns "
+                      << wsplit::g_replayPreNs << " send_ns " << wsplit::g_replaySendNs << " exit_ns "
+                      << wsplit::g_replayExitNs << std::endl;
+            std::cerr << "[waitsplit] jit memo: switches " << wsMemo.memoSwitches << " hits " << wsMemo.memoHits
+                      << " stale " << wsMemo.memoStale << " new " << wsMemo.memoNew << " restored " << wsMemo.memoRestored
+                      << " cycles " << wsMemo.memoCycles << "; programs created " << wsMemo.programsCreated
+                      << " cache bytes " << wsMemo.cacheBytes << std::endl;
+        }
         std::cerr << "[vu1] worker stream: sends " << g_streamSends.load() << ", MB " << g_streamBytes.load() / 1000000ull
                   << ", backpressure waits " << g_streamBackpressure.load() << std::endl;
         static const char *kKinds[9] = {"shutdown", "mpg", "flush", "direct", "reg_read", "reg_write", "vu1_mem", "path3",
@@ -641,6 +1588,129 @@ namespace kessen2
         for (int k = 0; k < 9; ++k)
             std::cerr << " " << kKinds[k] << "=" << g_syncWaited[k].load() << "/" << g_syncCalls[k].load();
         std::cerr << std::endl;
+        if (shadow::g_frameLog)
+        {
+            shadow::closeCur(0u);
+            shadow::closeCand(0u);
+            if (FILE *f = std::fopen(shadow::g_frameLogPath.c_str(), "w"))
+            {
+                std::fprintf(f, "# K2_FIG_SHADOW_FRAMELOG: V i ns | R push liveStart liveEnd replayStart replayEnd bytes status hashed | B block calls blocked p50 p99 max (ns)\n");
+                for (size_t i = 0; i < shadow::g_vsNs.size(); ++i)
+                    std::fprintf(f, "V %zu %llu\n", i + 1u, static_cast<unsigned long long>(shadow::g_vsNs[i]));
+                for (const shadow::SendRec &r : shadow::g_sendRecs)
+                    std::fprintf(f, "R %llu %llu %llu %llu %llu %u %u %u %llu\n", static_cast<unsigned long long>(r.pushNs),
+                                 static_cast<unsigned long long>(r.liveStartNs), static_cast<unsigned long long>(r.liveEndNs),
+                                 static_cast<unsigned long long>(r.replayStartNs), static_cast<unsigned long long>(r.replayEndNs),
+                                 r.bytes, r.status, r.hashed, static_cast<unsigned long long>(r.seq));
+                if (shadow::g_helper)
+                    for (const fighelper::ResultRec &h : shadow::g_helper->log())
+                        std::fprintf(f, "H %llu %llu %llu %.3f %.3f %.3f %u\n", static_cast<unsigned long long>(h.seq),
+                                     static_cast<unsigned long long>(h.submitNs), static_cast<unsigned long long>(h.readyNs),
+                                     h.scanMs, h.pairMs, h.patchMs, h.cut);
+                std::vector<uint32_t> all;
+                uint64_t allCalls = 0;
+                for (size_t b = 0; b < shadow::g_waitBlocks.size(); ++b)
+                {
+                    shadow::WaitBlock &wb = shadow::g_waitBlocks[b];
+                    if (wb.calls == 0u)
+                        continue;
+                    all.insert(all.end(), wb.ns.begin(), wb.ns.end());
+                    allCalls += wb.calls;
+                    std::sort(wb.ns.begin(), wb.ns.end());
+                    // Percentiles over all sync calls: calls that did not block count as 0 ns.
+                    const uint64_t zeros = wb.calls - std::min<uint64_t>(wb.calls, wb.ns.size());
+                    auto pct = [&](double q) -> uint64_t
+                    {
+                        const uint64_t rank = static_cast<uint64_t>(q * static_cast<double>(wb.calls - 1u));
+                        return rank < zeros ? 0u : wb.ns[std::min<size_t>(wb.ns.size() - 1u, rank - zeros)];
+                    };
+                    std::fprintf(f, "B %zu %llu %zu %llu %llu %llu\n", b, static_cast<unsigned long long>(wb.calls),
+                                 wb.ns.size(), static_cast<unsigned long long>(wb.ns.empty() ? 0u : pct(0.5)),
+                                 static_cast<unsigned long long>(wb.ns.empty() ? 0u : pct(0.99)),
+                                 static_cast<unsigned long long>(wb.ns.empty() ? 0u : wb.ns.back()));
+                }
+                std::sort(all.begin(), all.end());
+                if (allCalls != 0u)
+                {
+                    const uint64_t zeros = allCalls - std::min<uint64_t>(allCalls, all.size());
+                    auto pct = [&](double q) -> uint64_t
+                    {
+                        const uint64_t rank = static_cast<uint64_t>(q * static_cast<double>(allCalls - 1u));
+                        return rank < zeros || all.empty() ? 0u : all[std::min<size_t>(all.size() - 1u, rank - zeros)];
+                    };
+                    std::fprintf(f, "B all %llu %zu %llu %llu %llu\n", static_cast<unsigned long long>(allCalls), all.size(),
+                                 static_cast<unsigned long long>(pct(0.5)), static_cast<unsigned long long>(pct(0.99)),
+                                 static_cast<unsigned long long>(all.empty() ? 0u : all.back()));
+                    std::cerr << "[figshadow] sync calls " << allCalls << ", blocked " << all.size() << ", wait p50 ns "
+                              << pct(0.5) << " p99 ns " << pct(0.99) << " max ns " << (all.empty() ? 0u : all.back())
+                              << " (calls that did not block count as 0)" << std::endl;
+                }
+                std::fclose(f);
+            }
+            else
+                std::cerr << "[figshadow] cannot write the frame log " << shadow::g_frameLogPath << std::endl;
+        }
+        if (shadow::g_on)
+        {
+            const figworker::SyncStats st = g_sync.stats();
+            const shadow::Counters &n = shadow::g_n;
+            std::cerr << "[figshadow] captured " << n.captured << " (refused: image " << n.refusedImage << ", path3 "
+                      << n.refusedPath3 << ", running " << n.refusedRunning << "); replays " << st.replays << " (worker "
+                      << n.replays << ", no candidate " << n.noCandidate << ", live running " << n.liveRunning << "), done "
+                      << n.done << ", stopped " << n.stopped << " (injected " << n.injected << "); t=0 kicks equal "
+                      << n.identityOk << ", differ " << n.identityBad << ", not sampled " << n.identitySkipped << " (delay: candidates published " << n.candPublished << ", held multi-send " << n.heldMulti
+                      << ", gap " << n.heldGap << ", refused " << n.heldRefused << ", lost " << n.candLost << ")" << "; replay budget stops " << shadow::g_eng.budgetStops << "; state hash after restore equal " << n.hashOk
+                      << ", differ " << n.hashBad << "; loads refused " << n.loadRefused << "; JIT re-validations "
+                      << shadow::g_eng.codeRevalidations << "; replay ms total " << n.replayNs / 1000000ull << ", max us "
+                      << n.replayMaxNs / 1000u << "; stops acknowledged " << st.stopsAcked << ", stop latency max us "
+                      << st.stopLatencyMaxNs / 1000u << ", mean us "
+                      << (st.stopsAcked ? st.stopLatencySumNs / st.stopsAcked / 1000u : 0u) << " (to the replay's return: mean us "
+                      << (st.stopsAcked ? st.returnLatencySumNs / st.stopsAcked / 1000u : 0u) << ", max us "
+                      << st.returnLatencyMaxNs / 1000u << "), over 1 ms " << st.stopsOver1ms << "; to the return by phase: before the send n "
+                      << n.retN[0] << " max us " << n.retMaxNs[0] / 1000u << ", in it n " << n.retN[1] << " max us "
+                      << n.retMaxNs[1] / 1000u << ", after it n " << n.retN[2] << " max us " << n.retMaxNs[2] / 1000u
+                      << "; replay kicks " << shadow::g_replayKicksTotal.load() << ", injected stops drawn " << n.injectDrawn
+                      << "; other-kind syncs returned during a replay " << g_syncDuringReplay.load()
+                      << "; split: stop seen after ask n " << n.noticeN << " mean us "
+                      << (n.noticeN ? n.noticeSumNs / n.noticeN / 1000u : 0u) << " max us " << n.noticeMaxNs / 1000u
+                      << ", restore mean us " << (st.replays ? n.restoreSumNs / st.replays / 1000u : 0u) << " max us "
+                      << n.restoreMaxNs / 1000u << ", hash mean us " << (st.replays ? n.hashSumNs / st.replays / 1000u : 0u)
+                      << " max us " << n.hashMaxNs / 1000u << "; units run " << shadow::g_eng.unitsRun
+                      << (shadow::g_off ? "; TURNED OFF during the run" : "") << std::endl;
+            if (shadow::g_helper)
+            {
+                const fighelper::Counters c = shadow::g_helper->counters();
+                const double pk = c.published ? 1.0 / double(c.published) : 0.0;
+                std::cerr << "[fighelper] jobs " << c.jobs << ", displaced " << c.displaced << ", gaps " << c.gaps
+                          << ", pairs " << c.pairs << ", published " << c.published << ", dropped unclaimed "
+                          << c.resultsDropped << ", cuts " << c.cuts << ", scan truncated " << c.scanTruncated
+                          << ", patch copy missed " << c.precopyMissed << "; claimed " << shadow::g_hClaimed << ", late "
+                          << shadow::g_hLate << ", stale " << shadow::g_hStale << "; claimed margin ms mean "
+                          << (shadow::g_hClaimed ? double(shadow::g_hMarginNsSum) / double(shadow::g_hClaimed) / 1e6 : 0.0)
+                          << " min " << (shadow::g_hClaimed ? double(shadow::g_hMarginNsMin) / 1e6 : 0.0)
+                          << "; per pair ms (mean/max): scan " << c.scanMsSum / std::max<uint64_t>(1, c.jobs) << "/"
+                          << c.scanMsMax << ", pair " << c.pairMsSum * pk << "/" << c.pairMsMax << ", patch "
+                          << c.patchMsSum * pk << "/" << c.patchMsMax << ", job-to-result " << c.chainMsSum * pk << "/"
+                          << c.chainMsMax << std::endl;
+                if (shadow::g_patchReplay)
+                    std::cerr << "[fighelper] CONTROL t=1 replays " << shadow::g_pCtl.runs << " (done " << shadow::g_pCtl.done
+                              << ", stopped " << shadow::g_pCtl.stopped << ", COUNT differs " << shadow::g_pCtl.countBad
+                              << ", SIZE differs " << shadow::g_pCtl.sizeBad << "); t=0.5 replays " << shadow::g_pRuns << " (done " << shadow::g_pDone
+                              << ", stopped " << shadow::g_pStopped << ", count drift " << shadow::g_pKickCountBad
+                              << ", size drift " << shadow::g_pSizeBad << ", skipped: cut/no write " << shadow::g_pSkipCut
+                              << "); extra replay ms total " << shadow::g_pNs / 1000000ull << ", max us "
+                              << shadow::g_pMaxNs / 1000u << std::endl;
+            }
+        }
+    }
+
+    void vu1OnVsync(uint64_t pmode, uint64_t dispfb1, uint64_t dispfb2)
+    {
+        g_sync.onVsync(); // no-op unless replay-shadow is on
+        if (shadow::g_delay && shadow::g_flipTracker.onVsync(pmode, dispfb1, dispfb2))
+            shadow::g_flipIdx.store(shadow::g_flipTracker.flips(), std::memory_order_release);
+        if (shadow::g_frameLog && shadow::g_vsNs.size() < shadow::g_vsNs.capacity())
+            shadow::g_vsNs.push_back(perfNow());
     }
 
     void vu1PerfCounters(uint64_t &programs, uint64_t &hostNs)
@@ -657,7 +1727,7 @@ namespace kessen2
             o << "[vu1] toolkit interpreter";
             return o.str();
         }
-        o << "[vu1] programs=" << g_programs.load() << " vu_cycles=" << kzvuCycles()
+        o << "[vu1] programs=" << g_programs.load() << " vu_cycles=" << kzvuCycles() - shadow::g_replayCycles.load(std::memory_order_relaxed)
           << " xgkicks=" << kzvuXgkickCount() << " budget_stops=" << g_budgetStops.load()
           << " jit_cache_resets=" << kzvuCacheResets(1);
         return o.str();

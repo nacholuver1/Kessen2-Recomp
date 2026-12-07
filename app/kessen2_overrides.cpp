@@ -5,6 +5,7 @@
 #include "kessen2_overrides.h"
 #include "overlay_manager.h"
 #include "frame_stats.h"
+#include "timeline_log.h"
 
 #include "game_overrides.h"
 #include "ps2_runtime.h"
@@ -535,6 +536,7 @@ namespace
             if (busy != 0u)
             {
                 kessen2::frameStatsReady(); // the frame's work is done (first such poll after a release)
+                kessen2::tlog::ready(static_cast<uint32_t>(runtime->memory().gs().vsyncTick.load(std::memory_order_relaxed)));
                 lockWorkDone();
             }
             if (busy != 0u && g_idleSkip.load(std::memory_order_relaxed))
@@ -549,6 +551,7 @@ namespace
                 g_framesReleased.fetch_add(1, std::memory_order_relaxed);
                 kessen2::frameStatsRelease();
                 const uint64_t vsync = runtime->memory().gs().vsyncTick.load(std::memory_order_relaxed);
+                kessen2::tlog::release(static_cast<uint32_t>(vsync));
                 if (g_lastReleaseVsync != 0u && vsync - g_lastReleaseVsync >= 3u)
                     g_slowFrames.fetch_add(1, std::memory_order_relaxed);
                 if (g_lastReleaseVsync != 0u && vsync > g_lastReleaseVsync)

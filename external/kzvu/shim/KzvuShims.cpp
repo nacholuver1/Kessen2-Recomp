@@ -77,6 +77,16 @@ void hwIntcIrq(int n)
 	s_pending_irq |= 1u << n;
 }
 
+u32 kzvu::PendingInterrupts()
+{
+	return s_pending_irq;
+}
+
+void kzvu::SetPendingInterrupts(u32 bits)
+{
+	s_pending_irq = bits;
+}
+
 u32 kzvu::TakeInterrupts(u32 mask)
 {
 	const u32 r = s_pending_irq & mask;
@@ -163,6 +173,27 @@ void kzvu::GifReset()
 u64 kzvu::GifPacketCount()
 {
 	return s_gif_packets;
+}
+
+size_t kzvu::GifPending(const u8** bytes, u32* startQw)
+{
+	*bytes = s_gif_buf.data();
+	*startQw = s_gif_start_qw;
+	return s_gif_buf.size();
+}
+
+void kzvu::SetGifPacketCount(u64 n)
+{
+	s_gif_packets = n;
+}
+
+void kzvu::GifLoad(const u8* bytes, size_t size, u32 startQw)
+{
+	if (size == 0)
+		s_gif_buf.clear();
+	else
+		s_gif_buf.assign(bytes, bytes + size);
+	s_gif_start_qw = startQw;
 }
 
 static void GifAppend(const u8* p, u32 size)

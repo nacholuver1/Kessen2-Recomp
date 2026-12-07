@@ -30,6 +30,10 @@ namespace kessen2
     // runtime.run() returns, before shutdownGs().
     void shutdownVu1();
 
+    // Game thread, every vsync (GS hook): K2_FIG_INTERP=replay-shadow drops the guest's VU1 memory pointer of a kind-6
+    // sync here, so a waiting replay may start. No-op otherwise.
+    void vu1OnVsync(uint64_t pmode, uint64_t dispfb1, uint64_t dispfb2);
+
     // One line for the exit statistics.
     std::string vu1Stats();
 

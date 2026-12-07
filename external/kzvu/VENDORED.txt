@@ -3,3 +3,5 @@ Source: https://github.com/drakolordx7/KillzoneRecomp (ext/kzvu), commit 23bcab5
 Licence: GPL-3.0+ (see README.md "License" and LICENSE-GPL-3.0).
 Copied unmodified except: the test/ folder is left out (it is not needed to build the library).
 It compiles PCSX2 source from external/pcsx2 (PCSX2 commit 646df006a4688063e56c0826e7ea4b8bb0c112c4, GPL-3.0+), which is fetched, not committed.
+Kessen II changes: 2026-12-06 kzvuSaveVu1/kzvuLoadVu1/kzvuAbortProgram (include/kzvu.h, shim/unity/KzvuMicroVU.cpp,
+kzvu::GifPending/GifLoad/SetGifPacketCount/PendingInterrupts/SetPendingInterrupts in shim/KzvuShims.cpp and shim/include/kzvu_shim.h) for the stage-5 replay.

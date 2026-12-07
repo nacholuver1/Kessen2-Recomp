@@ -389,6 +389,81 @@ void kzvuVu1CodeChanged(uint32_t offset, uint32_t size)
 	M.cycles += __rdtsc() - tsc0;
 }
 
+// ---- save, restore and abort (Kessen II patch, 2026-12-06; kzvu.h) --------------------------------------------------------
+// Here because microVU1 (prog.lpState) is only visible in this translation unit. VURegs and microRegInfo are plain data
+// (PCSX2 VU.h, microVU_IR.h), so they are copied as bytes, padding included: the blob is process-local (same build, same
+// run), not a stable serialization; hashing it is meaningful only against another blob of the same object. VU0 is kzvu's per-thread VU0 (kzvu_prefix.h): on the VU1
+// thread it is the private copy whose VPU_STAT VU1 code reads and writes.
+namespace
+{
+	struct Vu1SaveHeader
+	{
+		u32 magic, regsSize, lpSize, vpuStat, gifStartQw, pendingIrq;
+		u64 gifBytes, gifPackets; // gifBytes: the partial packet, at most a few KB (one packet of 16 KB VU1 memory)
+	};
+	constexpr u32 kVu1SaveMagic = 0x3155564Bu; // "KVU1"
+}
+
+void kzvuSaveVu1(std::vector<uint8_t>& out)
+{
+	const u8* gif = nullptr;
+	u32 gifQw = 0;
+	const size_t gifBytes = kzvu::GifPending(&gif, &gifQw);
+	Vu1SaveHeader h;
+	h.magic = kVu1SaveMagic;
+	h.regsSize = sizeof(VURegs);
+	h.lpSize = sizeof(microRegInfo);
+	h.vpuStat = VU0.VI[REG_VPU_STAT].UL & 0xFF00u;
+	h.gifStartQw = gifQw;
+	h.gifBytes = static_cast<u64>(gifBytes);
+	h.pendingIrq = kzvu::PendingInterrupts(); // this (VU1) thread's: a D/T-bit stop in a replay must not stay pending
+	h.gifPackets = kzvu::GifPacketCount();
+	out.resize(sizeof(h) + sizeof(VURegs) + sizeof(microRegInfo) + gifBytes);
+	u8* p = out.data();
+	std::memcpy(p, &h, sizeof(h));
+	p += sizeof(h);
+	std::memcpy(p, static_cast<const void*>(&vuRegs[1]), sizeof(VURegs));
+	p += sizeof(VURegs);
+	std::memcpy(p, static_cast<const void*>(&microVU1.prog.lpState), sizeof(microRegInfo));
+	p += sizeof(microRegInfo);
+	if (gifBytes)
+		std::memcpy(p, gif, gifBytes);
+}
+
+bool kzvuLoadVu1(const std::vector<uint8_t>& in)
+{
+	Vu1SaveHeader h;
+	if (in.size() < sizeof(h))
+		return false;
+	std::memcpy(&h, in.data(), sizeof(h));
+	constexpr size_t kFixed = sizeof(Vu1SaveHeader) + sizeof(VURegs) + sizeof(microRegInfo);
+	if (h.magic != kVu1SaveMagic || h.regsSize != sizeof(VURegs) || h.lpSize != sizeof(microRegInfo) ||
+		in.size() < kFixed || static_cast<u64>(in.size() - kFixed) != h.gifBytes) // subtraction: no wrap (Codex review)
+		return false;
+	const u8* p = in.data() + sizeof(h);
+	u8* const mem = vuRegs[1].Mem;
+	u8* const micro = vuRegs[1].Micro;
+	std::memcpy(static_cast<void*>(&vuRegs[1]), p, sizeof(VURegs));
+	vuRegs[1].Mem = mem;
+	vuRegs[1].Micro = micro;
+	p += sizeof(VURegs);
+	std::memcpy(static_cast<void*>(&microVU1.prog.lpState), p, sizeof(microRegInfo));
+	p += sizeof(microRegInfo);
+	VU0.VI[REG_VPU_STAT].UL = (VU0.VI[REG_VPU_STAT].UL & ~0xFF00u) | (h.vpuStat & 0xFF00u);
+	kzvu::GifLoad(p, static_cast<size_t>(h.gifBytes), h.gifStartQw);
+	kzvu::SetGifPacketCount(h.gifPackets);
+	kzvu::SetPendingInterrupts(h.pendingIrq);
+	return true;
+}
+
+void kzvuAbortProgram()
+{
+	VU0.VI[REG_VPU_STAT].UL &= ~0xFF00u;
+	std::memset(static_cast<void*>(&microVU1.prog.lpState), 0, sizeof(microRegInfo));
+	kzvu::GifReset();
+	kzvu::SetPendingInterrupts(kzvu::PendingInterrupts() & ~(1u << INTC_VU1));
+}
+
 void kzvuVu1MemoStats(KzvuVu1CodeStats* out)
 {
 	out->memoSwitches = g_memo.switches;

@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // XGKICK: called once per complete GIF packet (all tags up to and including the one with EOP), synchronously from
 // inside kzvuExecute()/kzvuContinue(). `packet` is a contiguous copy of the bytes (a packet that wraps past the end of
@@ -156,6 +157,21 @@ void kzvuVu1MemoFlush();
 void kzvuVuCodeState(int vu, uint64_t* codeBytes, uint32_t* programs);
 void kzvuVuSetCacheEnd(int vu, uint8_t* end);
 bool kzvuVu1DiffCachedProgram(uint32_t startPcBytes, uint32_t which, KzvuVu1ProgDiff* out);
+// ---- save, restore and abort (Kessen II patch, 2026-12-06: interpolated pictures, stage 5) ------------------------------
+// For running VU1 programs speculatively and putting VU1 back afterwards. Call from the VU1 thread.
+// kzvuSaveVu1: the whole VU1 state that a program run can change, except data and micro memory (the caller saves those):
+// VU1's VURegs (registers, pipelined flags, cycle, interpreter pipeline fields), microVU1's resume state (prog.lpState),
+// the VU1 half of VPU_STAT (0xFF00), the partially collected XGKICK packet, the VU1 thread's pending interrupts
+// (kzvuTakeInterrupt) and the XGKICK packet count. `out` is an opaque blob (resized).
+void kzvuSaveVu1(std::vector<uint8_t>& out);
+// kzvuLoadVu1: puts a kzvuSaveVu1 blob back (VURegs' Mem/Micro pointers are kept). False (and nothing changed) if the
+// blob is not one of this build's.
+bool kzvuLoadVu1(const std::vector<uint8_t>& in);
+// kzvuAbortProgram: ends a program stopped mid-run (budget exit) without running it: clears VPU_STAT 0xFF00, microVU1's
+// resume state, the collected XGKICK bytes and a pending VU1 interrupt. Registers and memory are left as they are (restore them with
+// kzvuLoadVu1). Unlike kzvuReset it keeps the recompiler cache and every register.
+void kzvuAbortProgram();
+
 // Number of GIF packets delivered to the XGKICK callback since kzvuInit.
 uint64_t kzvuXgkickCount();
 

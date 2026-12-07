@@ -108,6 +108,12 @@ namespace kzvu
 	void SetHostFPCR(FPControlRegister fpcr); // MXCSR the XGKICK callback runs with (the host's, not the VU's)
 	void GifReset();                  // drop any partially collected packet
 	u64 GifPacketCount();             // packets delivered since start
+	// Kessen II patch (2026-12-06, stage-5 replay): the partially collected packet, for kzvuSaveVu1/kzvuLoadVu1.
+	size_t GifPending(const u8** bytes, u32* startQw); // bytes collected and not yet delivered (pointer valid until the next GIF call)
+	void GifLoad(const u8* bytes, size_t size, u32 startQw); // replaces the collected bytes
+	void SetGifPacketCount(u64 n);
+	u32 PendingInterrupts();          // this thread's hwIntcIrq bits not yet taken (read, not cleared)
+	void SetPendingInterrupts(u32 bits);
 
 	u8* CodeCacheBase();              // JIT code region (allocated by AllocCodeCache)
 	bool AllocCodeCache(u32 bytes, std::string* err);

@@ -18,6 +18,9 @@
 // The register layout, the NTSC SMODE1/SYNCV fallbacks and the skip-unchanged-frames rule follow
 // KillzoneRecomp's src/kz_gs.cpp (drakolordx7, MIT), written again for this runtime.
 #include "gs_pcsx2.h"
+#include "flip_counter.h"
+#include "timeline_log.h"
+#include "vu1_microvu.h"
 
 #include "kzgs.h"
 #include "ps2_runtime.h"
@@ -35,6 +38,7 @@
 #include <iostream>
 #include <mutex>
 #include <sstream>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -122,15 +126,59 @@ namespace kessen2
         std::mutex g_traceMutex;
         FILE *g_trace = nullptr;
 
-        void traceRecord(uint32_t type, uint32_t arg, const void *data, uint32_t size)
+        // K2_GS_TRACE_MARKS=1 (with K2_GS_TRACE; stage 4 timing check, docs/interpolation-progress.md "Stage 4 plan"):
+        // a type-3 record {PMODE, DISPFB1, DISPFB2} (3 x u64, arg 0) whenever one of them changed, written before the
+        // next record, so the trace says on which side of each packet the game moved the display. kzgs_replay stops at
+        // type 3: such traces are for the offline scripts (work/interp/battle/figs/s6_*.py), not for kzgs_replay.
+        // The registers are sampled only on the game thread, which is the thread that writes them (the HLE GS stubs):
+        // at its own packets (PATH2/3) and at every vsync. A change is therefore placed exactly against game-thread
+        // packets, and only bounded (by the next game-thread packet or vsync) against PATH1 packets from the VU1 worker.
+        // Without K2_GS_TRACE_MARKS the trace is as before: type 1 and 2 only, same bytes.
+        std::atomic<std::thread::id> g_gameThread{};
+
+        void traceMarkLocked() // g_traceMutex held, g_trace open
+        {
+            static const bool marks = []
+            {
+                const char *v = std::getenv("K2_GS_TRACE_MARKS");
+                return v && v[0] == '1';
+            }();
+            if (!marks || !g_runtime || std::this_thread::get_id() != g_gameThread.load(std::memory_order_relaxed))
+                return;
+            const GSRegisters &r = g_runtime->memory().gs();
+            const uint64_t now[3] = {r.pmode, r.dispfb1, r.dispfb2};
+            static uint64_t last[3] = {~0ull, ~0ull, ~0ull};
+            if (std::memcmp(now, last, sizeof(now)) == 0)
+                return;
+            std::memcpy(last, now, sizeof(now));
+            const uint32_t mh[3] = {3u, 0u, static_cast<uint32_t>(sizeof(now))};
+            std::fwrite(mh, sizeof(mh), 1, g_trace);
+            std::fwrite(now, sizeof(now), 1, g_trace);
+        }
+
+        // The mark and its record are written under one lock hold, so a record from the other thread cannot fall
+        // between them.
+        void traceVsyncWithMark(int field)
         {
             std::lock_guard<std::mutex> lock(g_traceMutex);
             if (!g_trace)
                 return;
-            const uint32_t hdr[3] = {type, arg, size};
+            traceMarkLocked();
+            const uint32_t hdr[3] = {2u, static_cast<uint32_t>(field), static_cast<uint32_t>(sizeof(g_privRegs))};
             std::fwrite(hdr, sizeof(hdr), 1, g_trace);
-            if (size)
-                std::fwrite(data, size, 1, g_trace);
+            std::fwrite(g_privRegs, sizeof(g_privRegs), 1, g_trace);
+        }
+
+        void tracePacketWithMark(int path, const uint8_t *data, uint32_t sizeBytes)
+        {
+            std::lock_guard<std::mutex> lock(g_traceMutex);
+            if (!g_trace)
+                return;
+            traceMarkLocked();
+            const uint32_t size = sizeBytes & ~15u;
+            const uint32_t hdr[3] = {1u, static_cast<uint32_t>(path), size};
+            std::fwrite(hdr, sizeof(hdr), 1, g_trace);
+            std::fwrite(data, size, 1, g_trace);
         }
 
         void onGifPacket(void *, int path, const uint8_t *data, uint32_t sizeBytes)
@@ -138,7 +186,9 @@ namespace kessen2
             if (path < 1 || path > 3 || sizeBytes < 16u)
                 return;
             if (g_trace)
-                traceRecord(1u, static_cast<uint32_t>(path), data, sizeBytes & ~15u);
+                tracePacketWithMark(path, data, sizeBytes);
+            if (flipcount::enabled()) // K2_FLIP_COUNT=1: at the trace's record point, before the transfer
+                flipcount::onPacket(path);
             g_pathPackets[path].fetch_add(1u, std::memory_order_relaxed);
             g_pathQwords[path].fetch_add(sizeBytes / 16u, std::memory_order_relaxed);
             if (g_perfLogFn())
@@ -158,9 +208,33 @@ namespace kessen2
         void onVsync(void *, uint64_t, int field)
         {
             g_vsyncs.fetch_add(1u, std::memory_order_relaxed);
+            g_gameThread.store(std::this_thread::get_id(), std::memory_order_relaxed); // the guest thread (trace marks)
             snapshotPrivRegs();
+            {
+                uint64_t vpm, vf1, vf2; // K2_FIG_INTERP=replay-shadow: the guest's kind-6 VU1 pointer ends here, and flips are counted
+                std::memcpy(&vpm, g_privRegs + 0x000, 8);
+                std::memcpy(&vf1, g_privRegs + 0x070, 8);
+                std::memcpy(&vf2, g_privRegs + 0x090, 8);
+                vu1OnVsync(vpm, vf1, vf2);
+            }
+            if (tlog::on()) // K2_TIMELINE: every vsync with the display registers (flips are found offline)
+            {
+                uint64_t pm, f1, f2;
+                std::memcpy(&pm, g_privRegs + 0x000, 8);
+                std::memcpy(&f1, g_privRegs + 0x070, 8);
+                std::memcpy(&f2, g_privRegs + 0x090, 8);
+                tlog::add('V', static_cast<uint32_t>(pm & 0xFFu), static_cast<uint32_t>(g_vsyncs.load(std::memory_order_relaxed)), f1, f2);
+            }
+            if (flipcount::enabled()) // before the early returns: every vsync is counted
+            {
+                uint64_t pm, f1, f2;
+                std::memcpy(&pm, g_privRegs + 0x000, 8);
+                std::memcpy(&f1, g_privRegs + 0x070, 8);
+                std::memcpy(&f2, g_privRegs + 0x090, 8);
+                flipcount::onVsync(pm, f1, f2);
+            }
             if (g_trace)
-                traceRecord(2u, static_cast<uint32_t>(field), g_privRegs, sizeof(g_privRegs));
+                traceVsyncWithMark(field);
             // Most VBlanks while the game waits show the frame already presented: no new packets and
             // the same display registers. Presenting it again would cost a full GS vsync.
             const bool newPackets = g_packetsSinceVsync.load(std::memory_order_relaxed) != 0u;
@@ -173,6 +247,8 @@ namespace kessen2
             if (!kzgsVsyncTry(field, regsChanged || !g_presentedOnce))
             {
                 g_skippedBusy.fetch_add(1u, std::memory_order_relaxed);
+                if (flipcount::enabled())
+                    flipcount::onPresentDropped();
                 return;
             }
             g_packetsSinceVsync.store(0u, std::memory_order_relaxed);
@@ -450,15 +526,21 @@ namespace kessen2
             o << "[gs] CPU backend";
             return o.str();
         }
-        o << "[gs] pcsx2 vsyncs=" << g_vsyncs.load() << " presented=" << g_presented.load()
-          << " skipped_busy=" << g_skippedBusy.load();
+        const uint64_t vsyncs = g_vsyncs.load(), skipped = g_skippedBusy.load();
+        uint64_t packets[4] = {};
         for (int p = 1; p <= 3; ++p)
-            o << " path" << p << "=" << g_pathPackets[p].load() << "/" << g_pathQwords[p].load() << "qw";
+            packets[p] = g_pathPackets[p].load();
+        o << "[gs] pcsx2 vsyncs=" << vsyncs << " presented=" << g_presented.load() << " skipped_busy=" << skipped;
+        for (int p = 1; p <= 3; ++p)
+            o << " path" << p << "=" << packets[p] << "/" << g_pathQwords[p].load() << "qw";
         {
             std::lock_guard<std::mutex> lock(g_frameMutex);
             o << " readbacks=" << g_readbacks << " readback_ms_avg="
               << (g_readbacks ? 1000.0 * g_readbackSeconds / static_cast<double>(g_readbacks) : 0.0);
         }
+        // K2_FLIP_COUNT=1: the counter's final line, with the hook totals read above (after the VU1 worker's join).
+        if (flipcount::enabled())
+            o << '\n' << flipcount::finish(vsyncs, packets, skipped);
         return o.str();
     }
 }
