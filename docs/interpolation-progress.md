@@ -4062,3 +4062,11 @@ that late values are positive.
   does not draw N's buffer); a newer in-between can replace one still wanted (shows as late with a value <= 0); "?" lumps
   held, lost and refused candidates. Codex: unavailable until Dec 23 (brief saved, `work/stage5/codex-present.md`).
 
+
+### Where the lateness comes from (offline, N0 frame log; `work/stage5/chain.py`)
+- **Correction:** S5's reading rule assumed a faster helper could recover late in-betweens. It cannot: in 9,070 replayed
+  frames the helper never held up the replay start (it runs beside the next frame's live VU1 work and ends first).
+- Chain from the next frame's push to replay end: live send mean 15.2 ms, then the replay 8.3 ms, total 23.5 (slowest
+  10%: 19.3 + 10.6 = 30.1). So a 1-3 ms gain has to come from the replay itself or from the order of work.
+- Limit: N0 is the null-sink build without the presenter; S6's helper counters (late 0, claim margin 6.7 ms) agree.
+- Not measured: where the replay's 8 ms go.
