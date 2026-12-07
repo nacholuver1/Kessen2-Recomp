@@ -28,7 +28,9 @@
    test PC is otherwise idle.
 3. Game integration behind the switch. Counters, printed with the other fig lines: second-engine jobs, done, stopped,
    missed deadline, longest job, time the game-side threads waited on it (must stay 0), watchdog trips (a job over
-   50 ms, or no heartbeat for 1 s). Fallback to today's path only on: DLL or init failure, refused state blob, output
+   50 ms, or no heartbeat for 1 s; the 50 ms is the patched replay alone, and the first 8 drawn in-betweens are exempt
+   while programs compile). The output check runs after the picture is handed over, so the failing picture itself can be
+   seen once. Fallback to today's path only on: DLL or init failure, refused state blob, output
    check failure, watchdog trip. Each writes one `[engine2] fallback` line (vsync, frame, reason) and the exit summary
    repeats it; a fallen-back run counts as a failed test.
 4. Comparison runs, switch off and on (ABBA), each approved: ordinary battle (current route), volley (same route, full
@@ -45,3 +47,16 @@ kicks, DIRECT blocks and order 60/60. Medians alone A 10.09 / B 10.18 ms, side b
 frames drawn: p50 20.96, p90 21.80, max 22.30 ms; 100% within 28 ms.
 Not shown by this: an otherwise busy PC (in game the live volley frame takes 24 ms and a replay 12 ms, against 10 ms
 here), the GS painting both pictures, and anything about the game integration itself.
+
+## Stage 3 built (2026-12-07): in the game, off by default
+
+- Switch: `K2_FIG_ENGINE2=1` (with `K2_FIG_PRESENT=1`). Without it the DLL is not loaded.
+- Code: `app/fig_engine2.cpp` (engine thread, counters, watchdogs, logged fallbacks), hand-over in
+  `app/vu1_microvu.cpp`. Frame-log status 8 = handed to the second engine.
+- Offline thread test on the recorded volley frames: 58 of 59 drawn, none late, the first stopped
+  by the next (warm-up), 14 output checks equal. A refused state, a wrong output and a missing DLL
+  each log `[engine2] fallback` with the reason.
+- Fable review (Codex role): no findings left.
+- Not verified: never run in the game; the DLL engine's process-wide state and the worker's
+  synchronization over a long run without its own candidates. Both belong to the stage 4 runs.
+  A play copy would need `k2_engine2.dll` beside the exe.

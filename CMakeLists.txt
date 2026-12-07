@@ -27,7 +27,7 @@ endif()
 
 add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp app/input_record.cpp app/selftest.cpp
     app/hle_audit.cpp app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
-    app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/flip_counter.cpp app/timeline_log.cpp
+    app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/fig_engine2.cpp app/flip_counter.cpp app/timeline_log.cpp
     app/ee_sampler.cpp app/settings.cpp app/player.cpp app/launcher.cpp app/win_platform.cpp app/frame_stats.cpp app/early_env.cpp
     app/ai_movies.cpp app/ai_movies_play.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
@@ -73,6 +73,7 @@ add_library(k2_engine2 SHARED app/engine2.cpp app/fig_replay.cpp)
 target_compile_definitions(k2_engine2 PRIVATE K2_ENGINE2_BUILD)
 target_compile_features(k2_engine2 PRIVATE cxx_std_20)
 target_link_libraries(k2_engine2 PRIVATE kzvu)
+add_dependencies(kessen2 k2_engine2) # built beside the exe, loaded only with K2_FIG_ENGINE2=1
 
 # PCSX2's hardware GS renderer (--gs pcsx2): the kzgs library (external/kzgs, GPL-3.0+) compiles
 # PCSX2's GS from the same tree and needs PCSX2's Windows dependency bundle

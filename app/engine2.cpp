@@ -11,8 +11,14 @@ namespace
     std::string g_error;
 }
 
-bool k2e2Init(const char **error)
+bool k2e2Init2(const char **error, uint64_t abi)
 {
+    if (abi != ((1ull << 48) | (uint64_t(sizeof(kessen2::figreplay::Engine)) << 24) | sizeof(kessen2::figreplay::Snapshot)))
+    {
+        if (error)
+            *error = "k2_engine2.dll was built from another version of the replay types";
+        return false;
+    }
     KzvuConfig config;
     config.useJit = true;
     config.clampMode = 1;

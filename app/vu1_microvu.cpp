@@ -13,6 +13,7 @@
 // - XGKICK packets go to the GIF arbiter as PATH1, as the interpreter's did.
 #include "vu1_microvu.h"
 #include "fig_frame_group.h"
+#include "fig_engine2.h"
 #include "fig_helper.h"
 #include "fig_interp.h"
 #include "fig_present.h"
@@ -318,6 +319,7 @@ namespace kessen2
             uint32_t bytes;
             uint64_t seq; // the helper's send number (K2_FIG_HELPER), last field of the R line
             uint8_t status; // 0 = not replayed (overwritten or worker busy), 1 = completed, 2 = stopped, 3 = refused
+            // 8 = handed to the second engine (its outcome is in the [engine2] counters, not in this log)
             uint8_t hashed;
         };
         bool g_frameLog = false;
@@ -375,6 +377,7 @@ namespace kessen2
         // Record status: 5 = nothing to blend, 6 = helper late or stale, 7 = kick-dump frame (excluded).
         bool g_nullSink = false;
         uint64_t g_nullWaitNs = 0, g_nPatched = 0, g_nNoBlend = 0, g_nMiss = 0;
+        std::atomic<uint64_t> g_e2Vsync{0}; // vsyncs, for the [engine2] log lines
         std::string g_dumpPath; // K2_FIG_KICKDUMP=<file>: written at shutdown (game data, local only)
         // K2_FIG_SENDDUMP=<file> (needs delay mode and K2_FIG_SHADOW_HASH_EVERY=1): big candidates (VU1 state before the
         // send, its bytes, the live kick hash) for the offline second-engine test; written at shutdown, local only.
@@ -506,6 +509,14 @@ namespace kessen2
             ++g_n.candPublished;
             if (!g_sendDumpPath.empty() && g_cand.hashed && g_sendDumpCount < 60u && g_cand.bytes->size() >= g_sendDumpMin)
                 recordCandidate();
+            if (figengine2::active() &&
+                figengine2::submit(g_cand.frame, g_cand.seq, g_cand.fbrst, g_cand.pre, g_cand.bytes, g_cand.hashed,
+                                   g_cand.liveHash, g_cand.liveKicks))
+            {
+                // K2_FIG_ENGINE2: the second engine draws this candidate; the worker's own replay does not run.
+                g_candReady = false;
+                closeCand(8u); // frame log: handed to the second engine
+            }
         }
 
         // A refused send can close a publishable group; its candidate is announced here because endSend will not run.
@@ -1573,6 +1584,19 @@ namespace kessen2
                           << (shadow::g_frameLog ? ", frame log " + shadow::g_frameLogPath : std::string())
                           << ", injected stops " << shadow::g_stopPercent << "%, unit " << shadow::g_eng.unitCycles
                           << " cycles" << std::endl;
+                if (const char *e2 = std::getenv("K2_FIG_ENGINE2"); e2 && *e2 == '1')
+                {
+                    if (shadow::g_delay && shadow::g_helper && figpresent::on())
+                    {
+                        figengine2::Hooks hooks;
+                        hooks.hash = &fnv;
+                        hooks.hashBasis = kFnvBasis;
+                        hooks.vsync = [] { return shadow::g_e2Vsync.load(); };
+                        figengine2::start(shadow::g_helper, hooks);
+                    }
+                    else
+                        figengine2::refuse("K2_FIG_ENGINE2 needs K2_FIG_PRESENT=1, delay mode and the helper");
+                }
                 if (std::getenv("K2_FIG_SENDDUMP") != nullptr && (shadow::g_sendDumpPath.empty() || shadow::g_hashEvery != 1u))
                     std::cerr << "[fighelper] send dump NOT recording: needs delay mode, the helper, null sink or present, "
                                  "and K2_FIG_SHADOW_HASH_EVERY=1" << std::endl;
@@ -1609,6 +1633,9 @@ namespace kessen2
 
     void installVu1(PS2Runtime &runtime)
     {
+        // Before the early returns: an asked-for second engine that was not started is always reported.
+        if (const char *e2 = std::getenv("K2_FIG_ENGINE2"); e2 && *e2 == '1' && !figengine2::requested())
+            figengine2::refuse("K2_FIG_ENGINE2 needs K2_FIG_INTERP=replay-shadow and the VU1 worker thread");
         if (!g_ready)
         {
             std::cout << "[vu1] engine: toolkit interpreter" << std::endl;
@@ -1666,7 +1693,10 @@ namespace kessen2
     void shutdownVu1()
     {
         if (!g_worker.joinable())
+        {
+            figengine2::stop(); // a refused start still prints its exit line
             return;
+        }
         ps2xSetVif1StreamHook(nullptr);
         vu1Sync(0);
         ps2xSetVu1SyncHook(nullptr);
@@ -1676,6 +1706,7 @@ namespace kessen2
                         { kzvuVu1CodeStats(&wsMemo); });
         g_sync.requestShutdown(); // a running replay stops and restores first, then the worker leaves its loop
         g_worker.join();
+        figengine2::stop(); // before the helper it reads from; does nothing when never asked for
         if (shadow::g_helper)
             shadow::g_helper->stop(); // after the worker: nothing submits any more
         if (wsplit::g_on)
@@ -1920,6 +1951,7 @@ namespace kessen2
 
     void vu1OnVsync(uint64_t pmode, uint64_t dispfb1, uint64_t dispfb2)
     {
+        shadow::g_e2Vsync.fetch_add(1u, std::memory_order_relaxed);
         g_sync.onVsync(); // no-op unless replay-shadow is on
         if (shadow::g_delay && shadow::g_flipTracker.onVsync(pmode, dispfb1, dispfb2))
             shadow::g_flipIdx.store(shadow::g_flipTracker.flips(), std::memory_order_release);

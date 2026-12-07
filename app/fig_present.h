@@ -26,11 +26,11 @@ namespace kessen2::figpresent
         std::vector<Packet> packets;
     };
 
-    // VU1 worker, diagnostics: why the frame stamped `frame` got no in-between: c camera cut, w nothing to blend,
+    // VU1 worker or second engine, diagnostics: why the frame stamped `frame` got no in-between: c camera cut, w nothing to blend,
     // h helper late, x replay stopped by live work.
     void note(uint64_t frame, char why);
 
-    // VU1 worker: newest wins.
+    // VU1 worker or second engine: newest wins.
     void publish(std::unique_ptr<Mid> mid);
 
     // Hooks supplied by the GS side (game thread).
