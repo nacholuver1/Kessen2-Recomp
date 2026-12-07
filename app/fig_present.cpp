@@ -39,6 +39,29 @@ namespace kessen2::figpresent
         std::atomic<uint32_t> g_livePackets{0}; // live GIF packets since the last flip vsync
         std::atomic<uint32_t> g_livePath3{0};   // of those, PATH3: the game sends it only as a frame's set-up
         std::atomic<uint64_t> g_sendStamp{0};   // flip count of the newest queued VIF1 send
+        // The colour buffer live packets draw into: the last PATH3 FRAME write (PATH1/2 never write FRAME in the traces).
+        std::atomic<uint32_t> g_liveFbp{~0u};
+        // Safety counters: live PATH1/2 packets after an in-between with no new set-up first would draw into the
+        // displayed buffer (must stay 0); kept set-ups that are not the 22 register packets.
+        std::atomic<bool> g_injectedOpen{false};
+        std::atomic<uint64_t> g_stray{0};
+        uint64_t g_oddSetup = 0, g_margin[6] = {}; // margin: shown pictures by ms ready before use <1 <2 <4 <8 <16 more
+
+        // K2_FIG_EVENTS=<file>: one line per attempt and per resolved frame, to match defects seen on video.
+        FILE *events()
+        {
+            static FILE *f = []() -> FILE *
+            {
+                const char *p = std::getenv("K2_FIG_EVENTS");
+                FILE *h = p && *p ? std::fopen(p, "w") : nullptr;
+                if (h)
+                    std::fprintf(h, "# I unix_ms vsync frame outcome tail ready_ms_before | R frame reason\n");
+                else if (p && *p)
+                    std::fprintf(stderr, "[figpresent] cannot write K2_FIG_EVENTS file\n");
+                return h;
+            }();
+            return f;
+        }
 
         // K2_FIG_TAIL_OK=1 (experimental, off by default): packets after a flip are the tail of the frame sent before it
         // (other buffer) if no send was queued since the flip and no set-up (PATH3) arrived; then they do not refuse.
@@ -92,11 +115,17 @@ namespace kessen2::figpresent
             const uint32_t n = static_cast<uint32_t>(lo & 0x7FFFu);
             for (uint32_t i = 0; i < n && 32u + i * 16u <= bytes; ++i)
                 if (p[16u + i * 16u + 8u] == 0x4Cu)
+                {
                     g_cur.fbp = static_cast<uint32_t>(p[16u + i * 16u] | ((p[17u + i * 16u] & 1u) << 8));
+                    g_liveFbp.store(g_cur.fbp, std::memory_order_release);
+                    g_injectedOpen.store(false, std::memory_order_release);
+                }
         }
 
         void keepSetup()
         {
+            if (g_cur.fbp != ~0u && (g_cur.tooBig || g_cur.sizes.size() != 22u || g_cur.bytes.size() != 704u))
+                ++g_oddSetup;
             if (g_cur.fbp != ~0u && !g_cur.tooBig)
                 g_set[g_cur.fbp == 0u ? 0 : 1] = g_cur;
         }
@@ -149,7 +178,7 @@ namespace kessen2::figpresent
         }
 
         // One character per game frame, printed with the report: M shown, b worker busy,
-        // q next frame already drawing, r real frame not presented, u no set-up, d present dropped, . not attempted.
+        // q next frame already drawing, t live target is the buffer on screen, r real frame not presented, u no set-up, d present dropped, . not attempted.
         // A miss (n or s) is replaced by that frame's reason: c w h x from the worker, L finished too late, ? no
         // candidate. Written 5 flips later, so a late reason is in.
         std::string g_seq;
@@ -185,6 +214,14 @@ namespace kessen2::figpresent
                          g_late.starts ? g_late.startMsSum / g_late.starts : 0.0, (unsigned long long)g_late.starts);
             std::fprintf(stderr, "[figtail] rule=%s tail-only frames=%llu shown=%llu\n", tailOk() ? "new" : "old",
                          (unsigned long long)g_n.tailOnly, (unsigned long long)g_n.tailShown);
+            std::fprintf(stderr,
+                         "[figsafe] packets after an in-between without a set-up=%llu odd set-ups=%llu | shown ready ms before use <1:%llu "
+                         "<2:%llu <4:%llu <8:%llu <16:%llu more:%llu\n",
+                         (unsigned long long)g_stray.load(), (unsigned long long)g_oddSetup, (unsigned long long)g_margin[0],
+                         (unsigned long long)g_margin[1], (unsigned long long)g_margin[2], (unsigned long long)g_margin[3],
+                         (unsigned long long)g_margin[4], (unsigned long long)g_margin[5]);
+            if (events())
+                std::fflush(events());
             std::fprintf(stderr, "[figseq] %s\n", g_seq.c_str());
             std::fprintf(stderr, "[figms]%s\n", g_lateList.c_str());
             g_lateList.clear();
@@ -201,6 +238,7 @@ namespace kessen2::figpresent
             const Setup &set = g_set[fbp == 0 ? 0 : 1];
             // At the flip that showed N (count F), N's send was queued at F-2 and N+1's at F-1.
             bool shown = false;
+            double margin = -1.0;
             resolveMiss();
             g_midNs[(g_tracker.flips() - 2u) % 64u] = nowNs();
             if (!mid || mid->frame + 2u != g_tracker.flips())
@@ -222,6 +260,8 @@ namespace kessen2::figpresent
                      !(tail = g_livePath3.load(std::memory_order_acquire) == 0u &&
                               g_sendStamp.load(std::memory_order_acquire) < g_tracker.flips()))
                 ++g_n.notQuiet, g_outcome = 'q'; // something newer than the flip: refused under both rules
+            else if (tail && fbp == static_cast<int64_t>(g_liveFbp.load(std::memory_order_acquire)))
+                ++g_n.notQuiet, g_outcome = 't'; // the live drawing target is the buffer on screen
             else if (tail && (++g_n.tailOnly, !tailOk()))
                 ++g_n.notQuiet, g_outcome = 'q';
             else if (tail ? !host.realShown() : host.realPending()) // a tail leaves packets pending by itself
@@ -240,6 +280,13 @@ namespace kessen2::figpresent
                 for (const Mid::Packet &p : mid->packets)
                     host.transfer(p.path, mid->bytes.data() + p.offset, p.size);
                 shown = host.present(field);
+                g_injectedOpen.store(true, std::memory_order_release); // GS now points at the displayed buffer
+                if (const Ready &r = g_ready[mid->frame % 64u]; shown && r.frame.load(std::memory_order_acquire) == mid->frame)
+                {
+                    margin = (static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count()) -
+                              static_cast<double>(r.ns.load())) / 1e6;
+                    ++g_margin[margin < 1 ? 0 : margin < 2 ? 1 : margin < 4 ? 2 : margin < 8 ? 3 : margin < 16 ? 4 : 5];
+                }
                 g_outcome = shown ? 'M' : 'd';
                 if (shown)
                     ++g_n.mids, g_n.tailShown += tail;
@@ -249,6 +296,12 @@ namespace kessen2::figpresent
                 if (ms > g_n.injectMsMax)
                     g_n.injectMsMax = ms;
             }
+            if (FILE *h = events())
+                std::fprintf(h, "I %lld %llu %llu %c %d %.2f\n",
+                             static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                        std::chrono::system_clock::now().time_since_epoch())
+                                                        .count()),
+                             (unsigned long long)g_n.vsyncs, (unsigned long long)(g_tracker.flips() - 2u), g_outcome, tail ? 1 : 0, margin);
             return shown;
         }
     }
@@ -284,6 +337,10 @@ namespace kessen2::figpresent
 
     void onPacket(int path, const uint8_t *data, uint32_t bytes)
     {
+        // After an in-between the GS points at the displayed buffer until a FRAME write: PATH1/2 packets until then,
+        // and PATH3 packets other than single register writes, would draw there. findFrame closes the window.
+        if (g_injectedOpen.load(std::memory_order_acquire) && (path != 3 || bytes != 32u))
+            g_stray.fetch_add(1u, std::memory_order_relaxed);
         if (path == 3)
             g_livePath3.fetch_add(1u, std::memory_order_release); // before the total: a seen packet is classed
         g_livePackets.fetch_add(1u, std::memory_order_release);
@@ -292,12 +349,12 @@ namespace kessen2::figpresent
         if (path != 3)
             return;
         std::lock_guard<std::mutex> lock(g_setupLock);
+        findFrame(data, bytes); // before the size limit: the live target must never go stale
         if (g_cur.bytes.size() + bytes > kSetupMax)
         {
             g_cur.tooBig = true;
             return;
         }
-        findFrame(data, bytes);
         g_cur.bytes.insert(g_cur.bytes.end(), data, data + bytes);
         g_cur.sizes.push_back(bytes);
     }
@@ -306,6 +363,13 @@ namespace kessen2::figpresent
     {
         ++g_n.vsyncs;
         report();
+        static uint64_t strayPrinted = 0;
+        if (const uint64_t s = g_stray.load(std::memory_order_relaxed); s != strayPrinted)
+        {
+            strayPrinted = s;
+            std::fprintf(stderr, "[figsafe] STRAY: vsync %llu, packets after an in-between without a set-up=%llu\n",
+                         (unsigned long long)g_n.vsyncs, (unsigned long long)s);
+        }
         uint64_t pmode, fb1, fb2;
         std::memcpy(&pmode, privRegs + 0x000, 8);
         std::memcpy(&fb1, privRegs + 0x070, 8);
@@ -333,6 +397,8 @@ namespace kessen2::figpresent
                     g_lateList += ms;
                 }
                 g_seq += c;
+                if (FILE *h = events())
+                    std::fprintf(h, "R %llu %c\n", (unsigned long long)old, c ? c : '-');
             }
             g_outcome = '.';
             g_goodGaps = g_sinceFlip == 2u ? g_goodGaps + 1u : 0u;

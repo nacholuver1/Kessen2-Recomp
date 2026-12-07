@@ -136,3 +136,35 @@ inference is wrong, so the user's eye decides. Scripts: `work/stage5/spill.py`.
   to present drops or lateness.
 - Open: one run only, compared with runs at other times; whether the pictures look right (user's
   eye); lightning, meteor and other special attacks (needs the user's recording).
+
+## Audit before the visual test (2026-12-07)
+
+**Buffers.** An in-between is written into the buffer on screen (frame N's: its saved set-up's FRAME
+equals DISPFB, else it is not drawn). What the window shows is the GS merge taken at a Vsync command,
+and all producers go through one locked queue, so later live drawing cannot change it. The reverse
+risk is live drawing landing in that buffer after the injection. `work/stage5/fbscan.py` on two
+recorded battle traces (not the volley): FRAME is written only by PATH3, and no display buffer is
+ever sampled as a texture. The tail check used to infer the target from timing; it now also reads it
+(`g_liveFbp`, the last live FRAME write).
+
+**Fable, independent review.** Could not break the buffer claim; no check-to-use race.
+- F1: nothing proves frame N+1 is finished at the injection. Counted, not guarded: `[figsafe]` /
+  `[figsafe] STRAY` must stay 0. Limit: a drawing kick sent as a single PATH3 write is not counted.
+- F2: saved set-up could include other PATH3 packets: counted ("odd set-ups").
+- F5: the second engine could lose every picture with no fallback: fixed (30 in a row -> logged
+  fallback; offline mode `nohelper`).
+- Recorded, not changed: F3 a dropped present still costs the draw; F4 "shown" counts presents
+  queued, so it is an upper bound; F6 one replay over 50 ms turns the engine off for the session
+  (logged); F7 a hung DLL thread is left running; F8 only 1 send in 64 is output-checked; F9 DLL
+  check compares two sizes, init has no timeout, a crash on the engine thread is not a fallback.
+
+**U1 misses.** Heaviest stretch, 9 of 448: 1 camera cut, 3 ready late (10.3, 11.7, 0.2 ms), 5 not
+attempted after an uneven frame. Whole run after the opening (VBlank 8,700 on): 9,833 shown, 1,190
+nothing to blend, 174 camera cut, 28 not attempted, 10 present dropped (GS busy, one burst near
+27,000-27,300), 3 late. Before 8,700 almost all are "camera cut" (3,993): title and menu screens.
+How close shown pictures came to their deadline was not logged; it is now (`[figsafe]` histogram).
+
+**Visual test.** `sh work/stage5/visual.sh U2`: U settings, video of the game window
+(`record.ps1`, 60 fps), `events.txt` per frame. A defect at video time mm:ss:
+`python -I work/stage5/seekev.py int-runU2 mm:ss`. Volley: VBlank ~26,300-28,000, heaviest
+29,700-30,300 (about 7:20-8:25 after the start). Recording is untried on the game window.

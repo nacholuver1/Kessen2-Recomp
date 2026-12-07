@@ -46,7 +46,7 @@ namespace kessen2::figpresent
     // Game thread: a VIF1 send was queued for the VU1 worker; stamp = flips seen then (the frame it draws).
     void sendQueued(uint64_t stamp);
 
-    // Game thread: every GIF packet the live game sends, and every vsync. onVsync returns true when it took care of
+    // Every GIF packet the live game sends (game thread or VU1 worker), and every vsync (game thread). onVsync returns true when it took care of
     // this vsync (the caller must not present by itself).
     void onPacket(int path, const uint8_t *data, uint32_t bytes);
     bool onVsync(const Host &host, const uint8_t *privRegs, int field);

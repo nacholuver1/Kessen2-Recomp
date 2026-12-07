@@ -23,6 +23,7 @@ namespace kessen2::figengine2
         constexpr uint64_t kAbi = (1ull << 48) | (uint64_t(sizeof(figreplay::Engine)) << 24) | sizeof(figreplay::Snapshot);
         constexpr uint64_t kJobLimitNs = 50000000ull;   // watchdog: one patched replay (not the helper wait or the check)
         constexpr uint64_t kStallLimitNs = 1000000000ull; // watchdog: no progress while a job is running
+        constexpr uint64_t kMissLimit = 30;              // watchdog: this many pictures in a row not drawn (about 1 s)
         constexpr uint64_t kWarmupDraws = 8;            // first drawn in-betweens compile their programs: not held to kJobLimitNs
         constexpr uint64_t kPeriodNs = 33366700ull;     // one game frame: a later result is a missed deadline
 
@@ -54,6 +55,7 @@ namespace kessen2::figengine2
             std::atomic<uint64_t> jobs{0}, drawn{0}, noBlend{0}, helperLate{0}, helperStale{0}, superseded{0}, stopped{0},
                 drawnLate{0}, maxNs{0}, maxSubmitNs{0}, contended{0}, maxWaitNs{0}, over50{0}, checksOk{0}, checksBad{0},
                 checksNotDone{0}, dropped{0}, fallbacks{0};
+            uint64_t missStreak = 0; // engine thread only
         };
         State *g = nullptr;
 
@@ -104,6 +106,14 @@ namespace kessen2::figengine2
             return mid;
         }
 
+        // A picture that could not be drawn (not "nothing to blend"). A long run of them is a failure that no other
+        // watchdog sees (every job ends in time), so it falls back like one.
+        void missed(uint64_t frame)
+        {
+            if (++g->missStreak >= kMissLimit)
+                fallback("watchdog: " + std::to_string(kMissLimit) + " pictures in a row were not drawn", frame);
+        }
+
         void process(Job &job, std::unique_ptr<fighelper::Result> &held)
         {
             ++g->jobs;
@@ -121,18 +131,21 @@ namespace kessen2::figengine2
             {
                 ++g->helperLate;
                 figpresent::note(job.frame, 'h');
+                missed(job.frame);
                 return;
             }
             if (held->seq != job.seq || held->source != job.bytes || !held->patched || held->patched == held->source)
             {
                 ++g->helperStale;
                 figpresent::note(job.frame, 'h');
+                missed(job.frame);
                 return;
             }
             const std::unique_ptr<fighelper::Result> r = std::move(held);
             if (r->patch.cut || r->written == 0u)
             {
                 ++g->noBlend;
+                g->missStreak = 0;
                 figpresent::note(job.frame, r->patch.cut ? 'c' : 'w');
                 return;
             }
@@ -159,12 +172,14 @@ namespace kessen2::figengine2
             {
                 ++g->stopped;
                 figpresent::note(job.frame, 'x');
+                missed(job.frame);
                 return;
             }
             if (g->failed.load())
                 return;
             figpresent::publish(makeMid(*e, job.frame)); // first: the check below must not make the picture late
             ++g->drawn;
+            g->missStreak = 0;
             if (fighelper::nowNs() - job.submitNs > kPeriodNs)
                 ++g->drawnLate;
             // Output check on the sends whose live kicks were hashed: the unpatched send must reproduce them.
