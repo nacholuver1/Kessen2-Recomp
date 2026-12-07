@@ -116,3 +116,7 @@ inference is wrong, so the user's eye decides. Scripts: `work/stage5/spill.py`.
 - Fixed: a tail frame now asks whether the flip vsync presented the real frame (`realShown`). The
   offline test models both checks and adds a dropped-present case. Fable: no findings. Not yet run
   in the game.
+- T2 (same, with the fix): 60 VBlanks/s, 0 underruns, tail-only frames 12, shown 12, no `q`, no `r`.
+  But the **light route** (no volley), which has few tail frames (Y1: 9). The fix works; its gain in
+  heavy scenes is unmeasured. The route has alternated by run order (X1 full, Y1 light, T1 full,
+  T2 light).
