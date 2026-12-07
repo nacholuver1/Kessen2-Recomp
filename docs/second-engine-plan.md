@@ -180,3 +180,5 @@ How close shown pictures came to their deadline was not logged; it is now (`[fig
   on screen reach 53-59 a second in battle stretches. Sampled frames show nothing wrong.
 - Limits: the scan only catches one-frame outliers over a sizeable patch; stills can't judge small
   flicker, wrong limb positions or how the motion feels.
+- User's judgement (2026-12-07, the 75 s volley clip, over Remote Control): "It looks outstanding".
+  Smoothness live on the PC not yet judged.
