@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 namespace kessen2::figpresent
 {
@@ -129,6 +130,11 @@ namespace kessen2::figpresent
             g_missFrame = ~0ull;
         }
 
+        // One character per game frame, printed with the report: M shown, n none ready, s other frame's, b worker busy,
+        // q next frame already drawing, r real frame not presented, u no set-up, d present dropped, . not attempted.
+        std::string g_seq;
+        char g_outcome = '.';
+
         void report()
         {
             if (g_n.vsyncs % 300u != 0u)
@@ -149,6 +155,8 @@ namespace kessen2::figpresent
                          (unsigned long long)g_late.bucket[3], (unsigned long long)g_late.bucket[4],
                          (unsigned long long)g_late.after, (unsigned long long)g_late.never,
                          g_late.starts ? g_late.startMsSum / g_late.starts : 0.0, (unsigned long long)g_late.starts);
+            std::fprintf(stderr, "[figseq] %s\n", g_seq.c_str());
+            g_seq.clear();
             g_n.injectMsMax = 0;
         }
 
@@ -169,18 +177,19 @@ namespace kessen2::figpresent
                 g_firstNs.store(0u);
                 g_armed.store(true);
             }
+            g_outcome = !mid ? 'n' : 's'; // overwritten below when the checks get further
             if (!mid)
                 ++g_n.noMid;
             else if (mid->frame + 2u != g_tracker.flips())
                 ++g_n.stale;
             else if (!host.workerIdle()) // before the counter: a job ending between the two reads is then counted
-                ++g_n.busy;
+                ++g_n.busy, g_outcome = 'b';
             else if (g_livePackets.load(std::memory_order_acquire) != 0u)
-                ++g_n.notQuiet;
+                ++g_n.notQuiet, g_outcome = 'q';
             else if (host.realPending())
-                ++g_n.realPending; // the normal path retries the real frame instead
+                ++g_n.realPending, g_outcome = 'r'; // the normal path retries the real frame instead
             else if (fbp < 0 || set.fbp != static_cast<uint32_t>(fbp))
-                ++g_n.noSetup;
+                ++g_n.noSetup, g_outcome = 'u';
             else
             {
                 const auto t0 = std::chrono::steady_clock::now();
@@ -193,6 +202,7 @@ namespace kessen2::figpresent
                 for (const Mid::Packet &p : mid->packets)
                     host.transfer(p.path, mid->bytes.data() + p.offset, p.size);
                 shown = host.present(field);
+                g_outcome = shown ? 'M' : 'd';
                 if (shown)
                     ++g_n.mids;
                 else
@@ -253,6 +263,8 @@ namespace kessen2::figpresent
         if (g_tracker.onVsync(pmode, fb1, fb2))
         {
             ++g_n.flips;
+            g_seq += g_outcome;
+            g_outcome = '.';
             g_goodGaps = g_sinceFlip == 2u ? g_goodGaps + 1u : 0u;
             g_sinceFlip = 0;
             {

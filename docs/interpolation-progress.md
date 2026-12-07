@@ -4015,3 +4015,22 @@ only (no blend: this recording has no VU1 input).
 - Research: nothing found for Kessen. `vs-sr-dev/pc-dynastywarriors2` (symbols) and `TheSlackbringer/dw5xl-recomp`
   (GPL-3.0, PS2Recomp) are the nearest Koei projects; nothing taken.
 
+### Step 1 result: S1 (2026-12-07 06:03): failed on one line
+- On course, median 60.0 VBlanks/s, 0 underruns. 31 stretches with >= 140 of 150 in-betweens: new_fps median 58.6
+  (pass, >= 55; min 46.0). `over_42ms` 44 in total, only 2 stretches at 0 (**fail**, line was 0).
+- About one long gap per 5 s also in stretches without in-betweens; the run takes a screenshot every 5 s. Suspected
+  cause (not shown). S2 = the same run with no periodic screenshots, same pass line.
+- **S2 (06:11, no periodic screenshots): still fails that line.** Good stretches (31): new_fps median 59.1, min 46.0;
+  `over_42ms` 21 in total, 19 stretches at 0. Screenshots explain about half the gaps; the rest are unexplained
+  (no feature-off control with present-new-only). User's eye for stutter and tearing: open (after 14:00 EST).
+
+### Step 2 and 3 result: S3 (06:21, exe 06:21:51; per-frame `[figseq]`; `work/stage5/alt.py`)
+- Step 2 could not run from old logs (`drop_mid` is not about in-betweens), so S3 recorded each frame's outcome.
+- Battle (first to last in-between) 10,482 frames: 8,508 shown, 1,596 none ready (includes nothing to blend),
+  253 late one from the frame before, 94 next frame already drawing, 31 other.
+- 1 s windows: 192 all 60, 29 all 30, **128 of 349 mixed (36.7%, above the 10% line)**. Miss runs: 317 single frames,
+  30 of 2-3, 21 of 4-29, 19 of 30 or more.
+- **Step 3's rule fails its simulation:** switches 774 -> 239 (pass), shown 8,508 -> 7,388, 13% fewer (**fail**, limit 5%).
+  Not built, not re-tuned: most misses are single frames, which a hold-at-30 rule can only remove by giving up many
+  good ones. Open: why single frames miss (nothing to blend or replay late).
+
