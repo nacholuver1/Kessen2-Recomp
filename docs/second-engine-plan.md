@@ -124,3 +124,15 @@ inference is wrong, so the user's eye decides. Scripts: `work/stage5/spill.py`.
   0 underruns. Size of the gain for the current method, from T1 (full route, before the fix): 166
   frames reached the tail test and would now be shown, about 1% of ~15,400. The larger case is the
   second engine with this check (X1 lost 591); not run yet.
+
+### U1: second engine + narrower check (2026-12-07, approved, unattended, full route)
+
+- 60 VBlanks/s, 0 underruns, GS busy skips 7, no fallback, no watchdog trip, 148 output checks ok,
+  0 bad, 6 not finished.
+- `[figtail]` tail-only 857, shown 855. No `q`.
+- Heaviest stretch (29,700-30,300): **439 of 448 shown** (X1 164 of 449, T1 current method with the
+  unfixed check 112 of 449). Volley stretch 94.7%.
+- Whole run: 9,944 shown; of the rest, 5,436 are camera cuts or nothing to blend, and 13 are lost
+  to present drops or lateness.
+- Open: one run only, compared with runs at other times; whether the pictures look right (user's
+  eye); lightning, meteor and other special attacks (needs the user's recording).
