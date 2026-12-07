@@ -168,3 +168,15 @@ How close shown pictures came to their deadline was not logged; it is now (`[fig
 (`record.ps1`, 60 fps), `events.txt` per frame. A defect at video time mm:ss:
 `python -I work/stage5/seekev.py int-runU2 mm:ss`. Volley: VBlank ~26,300-28,000, heaviest
 29,700-30,300 (about 7:20-8:25 after the start). Recording is untried on the game window.
+
+### U2: recorded run (2026-12-07, approved; checked by me, the user has not watched it)
+
+- Full route, 60 VBlanks/s, 0 underruns, no fallback. 9,785 shown; tail 743 of 743; heaviest
+  figures as U1. **`[figsafe]` strays 0.** Odd set-ups 2,559, all before VBlank 7,800 (title and
+  menus), none in battle.
+- Margin (ready before use, shown pictures): under 4 ms 29, 4-8 ms 296, 8-16 ms 4,766, more 4,694.
+- Video (796x448, 60 fps, `work/stage5/int-runU2/video.mkv`): `flash.py` found 3 single odd frames
+  in 30,972 (two in the opening movie, one in the volley at 07:49, which looks normal). New pictures
+  on screen reach 53-59 a second in battle stretches. Sampled frames show nothing wrong.
+- Limits: the scan only catches one-frame outliers over a sizeable patch; stills can't judge small
+  flicker, wrong limb positions or how the motion feels.
