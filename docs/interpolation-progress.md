@@ -2001,7 +2001,7 @@ Evidence:
      T4 interpreter does not model.
    - The send bytes go to the record instead of `ps2xRecycleChainBuffer` (`app/vu1_microvu.cpp:237`) [C]. N, N+1 and
      the arriving N+2 are alive: 4.5-6.1 MB each in battle (T4), about 11 MB at the Volley [M]. Buffers are reused.
-   - Which packets draw the HUD banner and button bar is open (T5 [M]: not in the identity log). The record covers them
+   - Which packets draw the HUD banner and button bar is open (T5 [M]: not in the identity log). The record covers them **[Corrected 2026-12-07: the HUD draws are in that log; their textures are not. See "Data path".]**
      whatever they are, and the t=0 identity (R2) proves it.
 3. **Snapshot at the first send of each stamp (worker, before `processVIF1Data`).**
    - **kzvu state:** data and code memory, VF, VI, ACC, Q, P, R, I, status/MAC/clip, TPC, VPU_STAT. kzvu must not be
@@ -3902,7 +3902,7 @@ frames after A. 10 centers spread over the upper half of motion; 8 warm-up frame
 - **Late mid:** late mid vs mid drawn at A's time: < 1% pixels differ in at least 9 of 10 centers.
 - **No damage:** P+1 in X and in Y: <= 0.1% pixels differ in every center.
 - Then the user's eye on a sheet. Renderers: software (exact) and D3D11 hardware at 2x, both judged.
-- **Not covered:** anything absent from this log (the HUD banner and button bar were not in it; PATH3 beyond the
+- **Not covered:** anything absent from this log (HUD textures; the HUD draws are in it, see "Data path"; PATH3 beyond the
   per-frame set-up), a display buffer choice, readback/present, effects that sample the previous frame.
 
 **Extension (written before it ran): the same late draw on the full recording**, which has every GIF path and the HUD
