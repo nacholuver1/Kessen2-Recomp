@@ -3810,3 +3810,71 @@ in one scene proves none of this generally.
 `interpolation-n64-research.md` (2026-12-05, research only): RT64, MM, OoT and Conker all blend matrices and re-run the vertex transform, with GPU clipping in homogeneous space; none moves finished screen vertices.
 For Kessen II it ranks first a camera-only replay of the VU1 input with a blended VU1 address-0 camera block (no identity needed; avoids the 4096 px problem), then cut/spawn safeguards, then homogeneous clipping of GS records.
 The report gives licences (RT64 and Conker MIT, MM and OoT GPL v3, AI contributions refused) and commit-pinned source links; nothing tested.
+
+## R3 null-sink run set: design and limits (written 2026-12-07, BEFORE implementation and runs)
+User: "Approved run set. 25ms approved" (about 5 runs of 9 minutes, hands off; a display delay of about one game frame,
+about 25 ms, is accepted).
+
+**Switch** `K2_FIG_NULLSINK=1` (needs delay + helper; off by default; throwaway diagnostic, not Codex-reviewed: Codex is
+over its limit). The patched t = 0.5 replay is the frame's only replay (no original replay, no control arms); kicks are
+only copied into the replay engine (null sink). No patch (cut / no camera, or helper late) = nothing replayed.
+`K2_FIG_NULLSINK_WAIT_MS` = busy-wait after the replay, ended by a stop request (stand-in for GS cost; real GS work
+would be spread over the kicks).
+
+**Runs** (route of L4, 500 s each): N0 wait 0 (+ kick dump), N2, N4, N8 (wait 2/4/8 ms), NC (wait 4 ms, game limited to
+8 logical CPUs; CPU boost is NOT changed: no system setting is touched).
+
+**Primary number:** on-time share = candidates whose patched replay (incl. wait) completed before the middle vsync
+(framefit.py's model of it), over all candidates the helper's own record marks as having a blend (late, stale, stopped
+and lost count as misses). **Bar, applied to N0 and N4:** >= 90% option A viable; < 70% change the architecture;
+between: report, no decision. N2, N8 and NC are reported (where the share falls), no bar.
+**Validity:** state hash differ 0, loads refused 0, not turned off, replay on course and on the same path.
+**Report only:** done vs stopped by send size; game-thread wait p99 (earlier runs 11.8 ms; cross-session, weak).
+**Kick dump (N0):** up to 12 frames, each with N's own kicks, the t = 0.5 patch, the t = 0 patch (partner pose) and
+N+1's own kicks, for the offline vertex-betweenness test. Those frames ignore stops, are marked status 7 and are excluded
+from the share. Game data: stays in `work/`.
+
+### Null-sink runs, results (2026-12-07; N0, N4, N8, NC; N2 dropped)
+First N0 launch crashed at shutdown (diagnostic divide by zero with kick hashing nearly off; fixed) and gave no data, so
+the 2 ms run was dropped to stay at 5 launches. All four: state hash differ 0, loads refused 0, card restored.
+
+| run | wait | path | on time, as predeclared | on time without "nothing written" frames (post hoc) |
+|---|---|---|---|---|
+| N0 | 0 | full | 83.3% (8889/10672) | 94.7% |
+| N4 | 4 ms | full | 69.8% (7455/10688) | 79.3% |
+| N8 | 8 ms | full | 28.8% | 32.8% |
+| NC | 4 ms, 8 logical CPUs | **light** | 79.3% (not comparable) | - |
+
+- **The predeclared denominator was wrong:** the helper's record stores only "cut", and about 1,287 frames per run (26
+  stretches of up to 266) were not cuts but had nothing written, so the runtime replayed nothing. As written: N0 "report,
+  no decision", N4 under the 70% bar (by 0.2). Without them: N0 over 90%, N4 between. **Not decided either way**; the
+  limit is not restated after the fact.
+- **NC fails validity** (took the light path: efevt16 never loaded, no 9-11 MB sends). No strain result.
+- Misses are the big sends: at N0 every 10-11 MB send was stopped; at N4 most over 8 MB.
+- The wait that matters is the real GS cost. Live PATH1 hand-over per send on the worker (waitsplit gif_ns) is the best
+  proxy so far (see below); a second GS context's cost is not measured.
+- Game-thread wait p99 12.4 / 12.3 / 11.9 / 11.3 ms (earlier runs 11.8): no visible change (cross-session).
+
+### Offline vertex test: limits (written before looking at the dump)
+12 dumped frames; screen XY from the XYZ registers of the kicks. A = N's own, M = t 0.5, B = t 0 (partner pose),
+C = N+1's own. A, M, B share geometry, so vertices correspond when the kick sizes match.
+- **Positive control:** of C's vertices with no A vertex within 1 px (they moved), at least 50% have a B vertex within
+  1 px (median over frames). Fails = the test says nothing about the blend.
+- **Betweenness:** of vertices with 2 px < |A-B| < 200 px, at least 95% have M within max(1 px, 25% of |A-B|) of the
+  midpoint of A and B (pooled). Screen-space midpoint is an approximation under perspective.
+
+Live PATH1 hand-over on the worker for sends following a replay: 4.45 ms (N0), 4.31 ms (N4); the 2.78 ms of L4 is over
+all sends. So a 4 ms wait is about what a same-thread replay render would cost, not a pessimistic case (hypothesis for a
+second GS context: includes back-pressure of the live one).
+
+### Offline vertex test, result (`work/stage5/vertexfit.py`, N0's dump)
+- Positive control median **78.4%** (needs 50): pass. Betweenness **99.79%** of 167,993 moved vertices (needs 95): pass.
+- **The totals hide three frames** (seq 7601, 9122, 12871): N+1's vertices moved (2,500 to 11,700) but the t = 0 patch
+  reproduces 0 to 1% of them, so that motion is not in the patched matrices/camera and would stay at 30. 4 frames had no
+  motion; 5 reproduce N+1 well (77 to 93%); 1 (11298) differs by one kick and is not comparable. Cause not examined.
+
+### Where this leaves R3 (2026-12-07)
+- Blend correctness of what is patched: shown (screen space). Not shown: how it looks.
+- Timing with the replay's GS work on the worker: not shown to meet the bar (N4 69.8% as predeclared, 79.3% post hoc).
+- Untested idea: keep the worker to the VU1 replay (N0: 83 / 95%) and hand the copied kicks to the second GS context
+  on its own thread. No strain result (NC invalid). No renderer started.

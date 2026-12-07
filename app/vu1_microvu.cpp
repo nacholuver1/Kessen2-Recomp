@@ -369,6 +369,14 @@ namespace kessen2
         bool g_patchReplay = false;
         struct PatchCtl { uint64_t runs = 0, done = 0, stopped = 0, countBad = 0, sizeBad = 0; } g_pCtl; // arm 0: t = 1 control
         uint64_t g_pRuns = 0, g_pDone = 0, g_pStopped = 0, g_pKickCountBad = 0, g_pSizeBad = 0, g_pSkipCut = 0, g_pNs = 0, g_pMaxNs = 0;
+        // K2_FIG_NULLSINK=1 (R3 run set, diagnostic): the t = 0.5 patch is the frame's ONLY replay, its kicks go no further
+        // than the engine; K2_FIG_NULLSINK_WAIT_MS busy-waits after it (GS cost stand-in, ended by a stop).
+        // Record status: 5 = nothing to blend, 6 = helper late or stale, 7 = kick-dump frame (excluded).
+        bool g_nullSink = false;
+        uint64_t g_nullWaitNs = 0, g_nPatched = 0, g_nNoBlend = 0, g_nMiss = 0;
+        std::string g_dumpPath; // K2_FIG_KICKDUMP=<file>: written at shutdown (game data, local only)
+        std::vector<uint8_t> g_dump;
+        uint32_t g_dumped = 0;
         uint32_t g_fbrst = 0;
         uint64_t g_liveHash = 0, g_liveKicks = 0;
         bool g_have = false;    // a captured send waits for its replay
@@ -570,6 +578,52 @@ namespace kessen2
                 g_sync.publishCandidate();
         }
 
+        // Kick dump (worker; stops ignored, the caller restores the live state): N's own kicks, the t = 0.5 patch, the t = 0
+        // patch (partner's pose) and N+1's own kicks. Record: 'KDMP' seq arm nkicks bytes, then nkicks sizes, then bytes.
+        void dumpFrame(const fighelper::Buf &mid)
+        {
+            auto scanOf = [](const std::vector<uint8_t> &b, const figreplay::Snapshot &s)
+            {
+                figinterp::SendScan sc = figinterp::scanSend(b.data(), b.size(), s.code.data());
+                for (auto &p : sc.parts)
+                    figinterp::computeWorld(p);
+                return sc;
+            };
+            const figinterp::SendScan b = scanOf(*g_cand.bytes, g_cand.pre), a = scanOf(*g_bytes, g_pre);
+            figinterp::PairStats ps;
+            const auto pairs = figinterp::pairParts(a.parts, b.parts, 100.0f, 2.0f, ps);
+            std::vector<uint8_t> t0 = *g_cand.bytes;
+            figinterp::PatchStats pt;
+            figinterp::patchSend(t0, b, a, pairs, 0.0f, pt);
+            const std::vector<uint8_t> *send[4] = {g_cand.bytes.get(), mid.get(), &t0, g_bytes.get()};
+            for (uint32_t arm = 0; arm < 4u; ++arm)
+            {
+                if (!g_eng.putSnap(arm == 3u ? g_pre : g_cand.pre))
+                {
+                    ++g_n.loadRefused;
+                    g_off = true;
+                    return;
+                }
+                g_eng.clearOutput();
+                g_eng.fbrst = arm == 3u ? g_fbrst : g_cand.fbrst;
+                g_eng.stopRequest = nullptr;
+                g_eng.stopAtUnit = 0;
+                g_kickDivert = &g_eng;
+                g_eng.processSend(send[arm]->data(), static_cast<uint32_t>(send[arm]->size()));
+                g_kickDivert = nullptr;
+                auto put = [](uint32_t v) { const uint8_t *p = reinterpret_cast<const uint8_t *>(&v); g_dump.insert(g_dump.end(), p, p + 4); };
+                put(0x504D444Bu);
+                put(static_cast<uint32_t>(g_cand.seq));
+                put(arm);
+                put(static_cast<uint32_t>(g_eng.kicks.size()));
+                put(static_cast<uint32_t>(g_eng.kickBytes.size()));
+                for (const auto &k : g_eng.kicks)
+                    put(k.second);
+                g_dump.insert(g_dump.end(), g_eng.kickBytes.begin(), g_eng.kickBytes.end());
+            }
+            ++g_dumped;
+        }
+
         // The replay (worker, REPLAY state, unlocked). Exit function: abort, restore, then WorkerSync acknowledges.
         bool replay(const std::atomic<bool> &stop)
         {
@@ -600,6 +654,7 @@ namespace kessen2
             }
             const uint64_t t0 = perfNow();
             std::unique_ptr<fighelper::Result> patchedResult; // R2-4: the claimed result, when it has a patch
+            bool hr_claimedNoBlend = false;                   // null sink: claimed, but a cut or nothing written
             if (g_helper && g_delay)
             {
                 // R2-3: claim the helper's patched copy for this candidate. Never waits: none ready = late.
@@ -614,7 +669,13 @@ namespace kessen2
                 {
                     ++g_hClaimed;
                     const uint64_t readyNs = hr->readyNs;
-                    if (g_patchReplay && g_replayHashOn)
+                    if (g_nullSink)
+                    {
+                        hr_claimedNoBlend = hr->patch.cut || hr->written == 0u;
+                        if (!hr->patch.cut && hr->written != 0u)
+                            patchedResult = std::move(hr);
+                    }
+                    else if (g_patchReplay && g_replayHashOn)
                     {
                         if (hr->patch.cut || hr->written == 0u)
                             ++g_pSkipCut;
@@ -626,6 +687,23 @@ namespace kessen2
                     g_hMarginNsSum += margin;
                     g_hMarginNsMin = std::min(g_hMarginNsMin, margin);
                 }
+            }
+            const std::vector<uint8_t> *sendBytes = &bytes;
+            bool dumpThis = false;
+            if (g_nullSink)
+            {
+                if (!patchedResult)
+                {
+                    const bool noBlend = hr_claimedNoBlend;
+                    ++(noBlend ? g_nNoBlend : g_nMiss);
+                    closeCand(noBlend ? 5u : 6u);
+                    return false;
+                }
+                sendBytes = patchedResult->patched.get();
+                g_replayHashOn = false;
+                ++g_nPatched;
+                dumpThis = !g_dumpPath.empty() && g_dumped < 12u && g_nPatched % 700u == 350u && g_have &&
+                           g_capSeq == g_cand.seq + 1u;
             }
             if (g_frameLog && rrOpen)
                 rr.replayStartNs = t0;
@@ -642,7 +720,9 @@ namespace kessen2
             const uint64_t h0 = stateHash(g_live);
             bool stopped = false;
             uint64_t sendStartNs = 0, sendEndNs = 0; // around processSend (0: it did not run)
-            if (!g_eng.putSnap(pre))
+            if (dumpThis)
+                dumpFrame(patchedResult->patched);
+            else if (!g_eng.putSnap(pre))
             {
                 ++g_n.loadRefused;
                 g_off = true;
@@ -665,8 +745,14 @@ namespace kessen2
                 g_replayKickCount = 0;
                 sendStartNs = figworker::WorkerSync<StreamJob>::nowNs();
                 g_kickDivert = &g_eng;
-                const bool done = g_eng.processSend(bytes.data(), static_cast<uint32_t>(bytes.size()));
+                bool done = g_eng.processSend(sendBytes->data(), static_cast<uint32_t>(sendBytes->size()));
                 g_kickDivert = nullptr;
+                if (done && g_nullSink && g_nullWaitNs != 0u)
+                {
+                    const uint64_t until = perfNow() + g_nullWaitNs;
+                    while (done && perfNow() < until)
+                        done = !stop.load(std::memory_order_acquire);
+                }
                 sendEndNs = figworker::WorkerSync<StreamJob>::nowNs();
                 if (!done && stop.load(std::memory_order_acquire))
                 {
@@ -698,7 +784,7 @@ namespace kessen2
                     else if (++g_n.identityBad <= 5u)
                         std::cerr << "[figshadow] t=0 kick mismatch: replay " << g_eng.kicks.size() << " kicks, live "
                                   << candKicks << std::endl;
-                    if (patchedResult)
+                    if (patchedResult && !g_nullSink)
                     {
                         // R2-4: replays of patched bytes from the same captured state. Arm 0 = the patch at t = 1 (control = the frame's own pose: it must
                         // reproduce the original's kicks and DIRECT blocks in count and size, so a plumbing fault shows);
@@ -826,7 +912,7 @@ namespace kessen2
             {
                 rr.replayEndNs = t0 + ns;
                 if (g_delay)
-                    closeCand(sendStartNs == 0u ? 3u : (stopped ? 2u : 1u));
+                    closeCand(dumpThis ? 7u : sendStartNs == 0u ? 3u : (stopped ? 2u : 1u));
                 else
                     closeCur(sendStartNs == 0u ? 3u : (stopped ? 2u : 1u));
             }
@@ -1373,6 +1459,16 @@ namespace kessen2
                             shadow::g_patchReplay = true;
                             shadow::g_helper->setControlT0(true); // before start()
                         }
+                        if (const char *n = std::getenv("K2_FIG_NULLSINK"); n && *n == '1')
+                        {
+                            shadow::g_nullSink = true;
+                            if (const char *w = std::getenv("K2_FIG_NULLSINK_WAIT_MS"); w && std::atoi(w) > 0)
+                                shadow::g_nullWaitNs = static_cast<uint64_t>(std::atoi(w)) * 1000000ull;
+                            if (const char *d = std::getenv("K2_FIG_KICKDUMP"); d && *d)
+                                shadow::g_dumpPath = d;
+                            std::cout << "[fighelper] NULL SINK: patched replay is the only replay, wait ms "
+                                      << shadow::g_nullWaitNs / 1000000ull << std::endl;
+                        }
                         shadow::g_helper->start();
                     }
                     else
@@ -1511,7 +1607,10 @@ namespace kessen2
                 capKicks += wsplit::g_cell[1][b].kicks;
             }
             // hash_bytes counts the size word too: the packet part is the mean minus 4 (Codex r10-1).
-            const size_t chunk = std::max<size_t>(16u, capKicks ? static_cast<size_t>(capHash / capKicks) - 4u : 4096u);
+            // Few hashed sends (large K2_FIG_SHADOW_HASH_EVERY) make the mean under 4: "- 4" wrapped round and the division
+            // by hashed (0) below killed the process before the frame log was written (run N0, 2026-12-07).
+            const size_t meanBytes = capKicks ? static_cast<size_t>(capHash / capKicks) : 0u;
+            const size_t chunk = meanBytes >= 20u ? meanBytes - 4u : 4096u;
             std::vector<uint8_t> buf(64u << 20);
             for (size_t i = 0; i < buf.size(); ++i)
                 buf[i] = static_cast<uint8_t>(i * 131u);
@@ -1692,6 +1791,18 @@ namespace kessen2
                           << c.scanMsMax << ", pair " << c.pairMsSum * pk << "/" << c.pairMsMax << ", patch "
                           << c.patchMsSum * pk << "/" << c.patchMsMax << ", job-to-result " << c.chainMsSum * pk << "/"
                           << c.chainMsMax << std::endl;
+                if (shadow::g_nullSink)
+                {
+                    std::cerr << "[fighelper] NULL SINK patched replays " << shadow::g_nPatched << ", no blend "
+                              << shadow::g_nNoBlend << ", helper late/stale " << shadow::g_nMiss << ", kick-dump frames "
+                              << shadow::g_dumped << std::endl;
+                    if (!shadow::g_dumpPath.empty())
+                        if (FILE *df = std::fopen(shadow::g_dumpPath.c_str(), "wb"))
+                        {
+                            std::fwrite(shadow::g_dump.data(), 1, shadow::g_dump.size(), df);
+                            std::fclose(df);
+                        }
+                }
                 if (shadow::g_patchReplay)
                     std::cerr << "[fighelper] CONTROL t=1 replays " << shadow::g_pCtl.runs << " (done " << shadow::g_pCtl.done
                               << ", stopped " << shadow::g_pCtl.stopped << ", COUNT differs " << shadow::g_pCtl.countBad
