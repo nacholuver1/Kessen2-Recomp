@@ -37,6 +37,23 @@ namespace kessen2::figpresent
         Setup g_cur, g_set[2];
         std::mutex g_setupLock; // g_cur: the VU1 worker can flush PATH3 too (MSKPATH3 unmask)
         std::atomic<uint32_t> g_livePackets{0}; // live GIF packets since the last flip vsync
+        std::atomic<uint32_t> g_livePath3{0};   // of those, PATH3: the game sends it only as a frame's set-up
+        std::atomic<uint64_t> g_sendStamp{0};   // flip count of the newest queued VIF1 send
+
+        // K2_FIG_TAIL_OK=1 (experimental, off by default): packets after a flip are the tail of the frame sent before it
+        // (other buffer) if no send was queued since the flip and no set-up (PATH3) arrived; then they do not refuse.
+        bool tailOk()
+        {
+            static const bool v = []
+            {
+                const char *e = std::getenv("K2_FIG_TAIL_OK");
+                const bool on = e && *e == '1';
+                if (on)
+                    std::fprintf(stderr, "[figtail] on: the tail of the previous frame no longer refuses an in-between\n");
+                return on;
+            }();
+            return v;
+        }
 
         figgroup::FlipTracker g_tracker; // the same count the VU1 worker stamps sends with
         uint32_t g_sinceFlip = 0, g_goodGaps = 0;
@@ -44,7 +61,8 @@ namespace kessen2::figpresent
         struct Counts
         {
             uint64_t vsyncs = 0, flips = 0, mids = 0, dropped = 0, noMid = 0, stale = 0, notQuiet = 0, busy = 0,
-                     noSetup = 0, realPending = 0;
+                     noSetup = 0, realPending = 0,
+                     tailOnly = 0, tailShown = 0; // frames the old rule refuses and the new one does not; of those, shown
             double injectMsMax = 0;
         } g_n;
 
@@ -165,6 +183,8 @@ namespace kessen2::figpresent
                          (unsigned long long)g_late.bucket[3], (unsigned long long)g_late.bucket[4],
                          (unsigned long long)g_late.after, (unsigned long long)g_late.never,
                          g_late.starts ? g_late.startMsSum / g_late.starts : 0.0, (unsigned long long)g_late.starts);
+            std::fprintf(stderr, "[figtail] rule=%s tail-only frames=%llu shown=%llu\n", tailOk() ? "new" : "old",
+                         (unsigned long long)g_n.tailOnly, (unsigned long long)g_n.tailShown);
             std::fprintf(stderr, "[figseq] %s\n", g_seq.c_str());
             std::fprintf(stderr, "[figms]%s\n", g_lateList.c_str());
             g_lateList.clear();
@@ -191,13 +211,18 @@ namespace kessen2::figpresent
                 g_armed.store(true);
             }
             g_outcome = !mid ? 'n' : 's'; // overwritten below when the checks get further
+            bool tail = false; // packets since the flip, all from the frame sent before it
             if (!mid)
                 ++g_n.noMid;
             else if (mid->frame + 2u != g_tracker.flips())
                 ++g_n.stale;
             else if (!host.workerIdle()) // before the counter: a job ending between the two reads is then counted
                 ++g_n.busy, g_outcome = 'b';
-            else if (g_livePackets.load(std::memory_order_acquire) != 0u)
+            else if (g_livePackets.load(std::memory_order_acquire) != 0u &&
+                     !(tail = g_livePath3.load(std::memory_order_acquire) == 0u &&
+                              g_sendStamp.load(std::memory_order_acquire) < g_tracker.flips()))
+                ++g_n.notQuiet, g_outcome = 'q'; // something newer than the flip: refused under both rules
+            else if (tail && (++g_n.tailOnly, !tailOk()))
                 ++g_n.notQuiet, g_outcome = 'q';
             else if (host.realPending())
                 ++g_n.realPending, g_outcome = 'r'; // the normal path retries the real frame instead
@@ -217,7 +242,7 @@ namespace kessen2::figpresent
                 shown = host.present(field);
                 g_outcome = shown ? 'M' : 'd';
                 if (shown)
-                    ++g_n.mids;
+                    ++g_n.mids, g_n.tailShown += tail;
                 else
                     ++g_n.dropped;
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -252,8 +277,15 @@ namespace kessen2::figpresent
         delete g_box.exchange(mid.release(), std::memory_order_acq_rel);
     }
 
+    void sendQueued(uint64_t stamp)
+    {
+        g_sendStamp.store(stamp, std::memory_order_release);
+    }
+
     void onPacket(int path, const uint8_t *data, uint32_t bytes)
     {
+        if (path == 3)
+            g_livePath3.fetch_add(1u, std::memory_order_release); // before the total: a seen packet is classed
         g_livePackets.fetch_add(1u, std::memory_order_release);
         if (g_armed.load(std::memory_order_relaxed) && g_armed.exchange(false))
             g_firstNs.store(nowNs());
@@ -310,6 +342,7 @@ namespace kessen2::figpresent
                 keepSetup();
                 g_cur.clear();
             }
+            g_livePath3.store(0u, std::memory_order_release); // first: a packet between the two is lost, not misclassed
             g_livePackets.store(0u, std::memory_order_release);
             return false; // the normal path presents the real frame, undelayed
         }

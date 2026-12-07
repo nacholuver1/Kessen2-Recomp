@@ -98,3 +98,12 @@ Proposed (not built): behind its own switch, refuse only if the next frame's set
 FRAME_1 write to the displayed buffer) has been seen since the flip; the worker-idle check stays.
 Counters for both rules in one run say how many pictures differ. Risk: a wrong picture if the
 inference is wrong, so the user's eye decides. Scripts: `work/stage5/spill.py`.
+
+## Narrower check built (2026-12-07): `K2_FIG_TAIL_OK=1`, off by default
+
+- Packets after a flip no longer refuse an in-between when no set-up (PATH3) arrived and no VIF1
+  send was queued since the flip (`figpresent::sendQueued`). Worker-idle check unchanged.
+- `[figtail]` prints in both modes: frames only the new rule accepts, and how many were shown.
+- Offline (`work/stage5/tail/tailtest.cpp`): off shows only the quiet case; on shows quiet and tail,
+  refuses a new set-up and a new send. Fable review: no findings left.
+- Not run in the game; whether those pictures look right is the user's eye test.

@@ -42,6 +42,9 @@ namespace kessen2::figpresent
         bool (*realPending)();                               // packets not yet presented (the real present was dropped)
     };
 
+    // Game thread: a VIF1 send was queued for the VU1 worker; stamp = flips seen then (the frame it draws).
+    void sendQueued(uint64_t stamp);
+
     // Game thread: every GIF packet the live game sends, and every vsync. onVsync returns true when it took care of
     // this vsync (the caller must not present by itself).
     void onPacket(int path, const uint8_t *data, uint32_t bytes);

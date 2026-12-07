@@ -1255,6 +1255,8 @@ namespace kessen2
             job.pushNs = perfNow();
         if (shadow::g_delay)
             job.flipFrame = shadow::g_flipIdx.load(std::memory_order_acquire);
+        if (shadow::g_delay && figpresent::on())
+            figpresent::sendQueued(job.flipFrame);
         const bool waited = g_sync.pushJob(std::move(job), [context](const StreamJob &queued, size_t queueSize)
                                            {
             if (tlog::on()) // under the worker mutex: queue order = log order (the timeline mutex is a leaf lock)
