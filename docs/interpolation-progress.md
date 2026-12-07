@@ -4092,3 +4092,19 @@ that late values are positive.
 Late single misses 283 -> 90 (limit 140); all late 712 -> 117; all single misses 418 -> 222 (now mostly "next frame
 already drawing", 117). Mean replay 9.7 -> 7.4 ms (offline prediction: 2.2 less). In-betweens shown 8,049 (by flip
 14,973) -> 8,771 (by flip 14,824). Compared with an earlier run, not ABBA. Not judged by eye.
+
+## Volley and special attacks: measurement and team meeting (2026-12-07)
+User's goal: in-betweens in the special-attack scenes (volley, lightning, meteor ...) eventually. Fallback first: tag
+`fallback-2026-12-07` (both repos, local), copy in `out/fallback-2026-12-07`. Runs V1 (light path, no volley), V2 (full).
+- Volley, 10-11 MB sends (`work/stage5/volley.py`): live 23.8 ms, replay 12.2 (only the 62 of 327 that finished), helper
+  11.4, chain 35.6; 264 replays stopped. Game 30 fps, 60 VBlanks/s, 0 underruns. Only the volley is measured.
+- Kill test 1 (`work/stage5/volleyfit.py`, per frame, own deadline, second engine, no slowdown): ready p50 12.2, deadline
+  p50 30.3 ms; fit 100% at 12.2 ms replay, 97% at 14.2, 93% at 15.2. (L3's 25.8 ms deadline was not this population.)
+- Fable: two GS instances no (singletons) and not needed; sharing GS textures no; two VU1 engines in one image no, a
+  second kzvu DLL probably yes (inferred). Opus: DLL feasible, C function table, own thread, 2-4 days; the GS painting
+  both pictures at volley load is unmeasured (V2 skipped_busy 6 of 36,000, but the volley had no in-betweens).
+- Groq, OpenRouter: feasible with the contention risk. Rejected: OpenRouter's "start the helper earlier" (it needs frame
+  N+1's data). Codex unavailable until Dec 23.
+- Plan, not approved: (1) offline harness, static kzvu + DLL kzvu on two threads over `work/figcap/live.log.bin`: same
+  output as one engine, and the slowdown (stop if live-like work slows over 5% or volley fit under 70%); (2) only then
+  the game build, with GS busy skips read at the volley. Alternative/extra: faster unpack on the live path.
