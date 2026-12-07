@@ -4070,3 +4070,13 @@ that late values are positive.
   10%: 19.3 + 10.6 = 30.1). So a 1-3 ms gain has to come from the replay itself or from the order of work.
 - Limit: N0 is the null-sink build without the presenter; S6's helper counters (late 0, claim margin 6.7 ms) agree.
 - Not measured: where the replay's 8 ms go.
+
+### Where the replay's time goes, and the cheap cut (2026-12-07, offline)
+- Stage 4 T4 had the split: replay 7.75-8.17 ms = VIF1 3.59-3.66 + VU1 3.89-4.32 + diverted kicks 0.23-0.25.
+- UNPACK mix, 200 battle sends of `work/figcap/live.log.bin` (`work/stage5/unpackhist.py`): V3-32 33%, V2-32 23%,
+  V4-8 21% of vectors, all through `Engine::unpack`'s per-component loop; V4-32 (memcpy) 20%; none masked or in a mode.
+- `work/stage5/unpackbench` (100 sends, UNPACKs only): current loop 2.55-2.60 ms per send, per-format copies for those
+  three 0.39-0.40 ms, VU1 data memory identical. **About 2.2 ms per replay**, not yet built into the game.
+- Estimate only: S6's late singles were median 0.86 ms, p90 2.4 ms late, so most of them should become on time.
+- The live path (`processVIF1Data` in the fork) may have the same kind of loop (36% of the live stream is unpack): not
+  checked.
