@@ -4080,3 +4080,10 @@ that late values are positive.
 - Estimate only: S6's late singles were median 0.86 ms, p90 2.4 ms late, so most of them should become on time.
 - The live path (`processVIF1Data` in the fork) may have the same kind of loop (36% of the live stream is unpack): not
   checked.
+
+### Per-format unpack in the replay: built (exe 07:39:10), not yet run
+- `Engine::unpack` (`app/fig_replay.cpp`): direct stores for V3-32, V2-32, V4-8. Replay only; the live path is untouched.
+- `work/stage5/unpackbench/difftest.py` (HEAD's function against the new one): 3,000,000 random cases identical, 320,857
+  on the new paths; a planted fault (16-byte V3-32 store) is caught. Sonnet review: no findings. Codex: after Dec 23.
+- Run S7, limits written before it: on course, 60 VBlanks/s, 0 underruns; late single misses (`work/stage5/why.py`,
+  S6: 283) at most 140. More than 140 = the estimate was wrong.

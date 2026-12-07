@@ -6,6 +6,7 @@
 
 #include "kzvu.h"
 
+#include <smmintrin.h> // SSE4.1
 #include <intrin.h>
 #include <algorithm>
 #include <cstring>
@@ -290,6 +291,26 @@ namespace kessen2::figreplay
                 if (first < writes)
                     std::memcpy(mem, src + first * 16u, (writes - first) * 16u);
                 return;
+            }
+            // The common formats of a battle send (V3-32, V2-32, V4-8: 80% of vectors) as direct stores; the loop below
+            // is several times slower on them. Same lanes written, the others kept.
+            auto each = [&](auto &&store)
+            {
+                for (uint32_t i = 0; i < writes; ++i, src += bytesPerVec)
+                    store(mem + ((vuAddr + i) & 0x3FFu) * 16u, src);
+            };
+            if (vl == 0 && comps == 3)
+                return each([](uint8_t *d, const uint8_t *p) { std::memcpy(d, p, 12); });
+            if (vl == 0 && comps == 2)
+                return each([](uint8_t *d, const uint8_t *p) { std::memcpy(d, p, 8); });
+            if (vl == 2 && comps == 4)
+            {
+                auto load = [](const uint8_t *p) { int x; std::memcpy(&x, p, 4); return _mm_cvtsi32_si128(x); };
+                if (zeroExtend)
+                    return each([&](uint8_t *d, const uint8_t *p)
+                                { _mm_storeu_si128(reinterpret_cast<__m128i *>(d), _mm_cvtepu8_epi32(load(p))); });
+                return each([&](uint8_t *d, const uint8_t *p)
+                            { _mm_storeu_si128(reinterpret_cast<__m128i *>(d), _mm_cvtepi8_epi32(load(p))); });
             }
             for (uint32_t i = 0; i < writes; ++i, src += bytesPerVec)
             {
