@@ -184,3 +184,5 @@ How close shown pictures came to their deadline was not logged; it is now (`[fig
   Smoothness live on the PC not yet judged.
 - User, live on the PC (2026-12-07): six different special attacks played, "looks and feels great".
   Which attacks, and the run's speed and sound lines, were not checked against this.
+- Smooth 60 became a player setting, on by default (2026-12-07). The user's 20-minute session at windowed 6x: 60.0
+  VBlanks/s, 0 underruns, 25,814 in-betweens shown, 6 dropped, 0 fallbacks, 412 output checks ok; "smooth playthrough".

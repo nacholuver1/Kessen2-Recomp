@@ -1275,10 +1275,10 @@ insert near 3% of samples.
   B stays held. `docs/freeze-fix-plan.md`, last section.
 
 ## Backlog: user's notes (2026-12-04; nothing investigated in game yet)
-1. Texture flickering. The user suspects texture filtering. Where and when it happens is not recorded. First check: the
+1. **Done (user, 2026-12-07)**, finer depth: Texture flickering. The user suspects texture filtering. Where and when it happens is not recorded. First check: the
    same spot with Texture filtering = PS2 / anisotropic off and at 1x internal resolution (K2_GS_FILTER, K2_GS_ANISO,
    K2_GS_UPSCALE), to split filtering from upscaling from a fault present at native settings.
-2. Marks under text in menu banners at higher internal resolution. Likely lead (not verified): upscaling seams on 2D
+2. **Done (user, 2026-12-07):** Marks under text in menu banners at higher internal resolution. Likely lead (not verified): upscaling seams on 2D
    sprites. Round Sprite is already Half (app/gs_pcsx2.cpp); half-pixel offset and native scaling did nothing for the
    title-screen seams but are untried on banners. First check: 1x vs 6x, then a GS trace (K2_GS_TRACE) replayed in
    kzgs_replay with Round Sprite / HPO / native scaling variants.
@@ -1294,6 +1294,15 @@ insert near 3% of samples.
    x2, h264_mf 8M (app/ai_movies.cpp kRecipe; change the string with the recipe). First step: a few frames from several
    movies as original / current / candidates (e.g. a blend of the model output with a plain Lanczos upscale) for the
    user to pick from.
+
+6. (2026-12-07, user: add to the to-do list; not investigated) Widescreen HUD, menus and portraits are stretched (about
+   a third wider at 16:9); the 3D view is not (Hor+). Keep the 2D in proportion: tell 2D draws from 3D without breaking
+   screen effects (draws that sample render targets) or markers that follow units, and check what the Smooth 60
+   in-betweens do with the same draws.
+
+7. (2026-12-07, seen once by the user, not easily repeated; cause unknown) Face broken in a letterboxed charge scene:
+   the gold-armoured general's face skin is torn and displaced, eyeballs and teeth stand out; other faces fine. Same
+   shape in two screenshots 2 s apart (Release/Screenshots/Kessen2_2026-12-07_17-50-17.png, -19.png), Smooth 60 on.
 
 User's answers (2026-12-04):
 - Note 3: the other buttons still work; the only case found so far.

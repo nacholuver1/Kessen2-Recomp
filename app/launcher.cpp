@@ -171,7 +171,7 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx };
-        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kFps60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController,
+        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gFineDepth, gBack, kGfxRows };
 
@@ -292,7 +292,7 @@ namespace kessen2
             case kMovies: return "Movies";
             case kAiMovies: return "AI Upscaled Movies";
             case kFps: return "FPS Counter";
-            case kFps60: return "60 FPS (experimental)";
+            case kSmooth60: return "Smooth 60 Pictures";
             case kDiag: return "Diagnostics";
             case kFrameGen: return "Lossless Scaling Mode";
             case kKeyboard: return "Keyboard Bindings";
@@ -333,7 +333,7 @@ namespace kessen2
                     return "Not made";
                 return s.aiMovies ? "On" : "Off";
             case kFps: return s.fpsCounter ? "On" : "Off";
-            case kFps60: return s.fps60 ? "On" : "Off";
+            case kSmooth60: return s.smooth60 ? "On" : "Off";
             case kDiag: return s.diagnostics ? "On" : "Off";
             case kFrameGen: return s.presentNewOnly ? "On" : "Off";
             case kRumble: return s.rumble ? "On" : "Off";
@@ -368,9 +368,9 @@ namespace kessen2
                     return "Enter makes them on this PC: downloads Real-ESRGAN (45 MB), then about 2 hours on the graphics card and 6 GB of disk.";
                 return "Sharper movies, upscaled on this PC with Real-ESRGAN. Off shows the originals.";
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
-            case kFps60: return "The game runs at 30 fps. On: 60 fps where the PC can keep up; animation and cutscenes are corrected, but some scenes may look off.";
+            case kSmooth60: return "Adds an in-between picture for smoother motion. The game still runs at 30. Direct3D 11 only.";
             case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";
-            case kFrameGen: return "For frame generation with Lossless Scaling (a separate app): each new picture is shown once. Needs Borderless or Windowed, not Fullscreen.";
+            case kFrameGen: return "For Lossless Scaling (a separate app): each new picture is shown once. Smooth 60 already does this. Needs Borderless or Windowed, not Fullscreen.";
             case kKeyboard: return "Choose the keys for each PS2 button and the left stick.";
             case kController: return "Choose the controller button for each PS2 button.";
             case kRumble: return "Controller vibration (Xbox-style controllers).";
@@ -437,7 +437,7 @@ namespace kessen2
                 s.aiMovies = !s.aiMovies;
                 break;
             case kFps: s.fpsCounter = !s.fpsCounter; break;
-            case kFps60: s.fps60 = !s.fps60; break;
+            case kSmooth60: s.smooth60 = !s.smooth60; break;
             case kDiag: s.diagnostics = !s.diagnostics; break;
             case kFrameGen: s.presentNewOnly = !s.presentNewOnly; break;
             case kRumble: s.rumble = !s.rumble; break;

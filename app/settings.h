@@ -47,7 +47,7 @@ namespace kessen2
         bool fpsCounter = true;                   // F1 switches it in game
         bool diagnostics = false;                 // per-frame timing lines in the log (PS2X_PERF_LOG), for dip hunting
         bool presentNewOnly = false;              // present only new pictures, for frame generators (Lossless Scaling)
-        bool fps60 = false;                       // experimental: run at 60 fps (the game's own rate is 30)
+        bool smooth60 = true;                    // in-between pictures: 60 on screen while the game still runs at 30
         bool rumble = true;
         bool cardBackup = true;                   // copy the memory card to backups\ at each start (last 5 kept)
         bool launcher = true;                     // show the launcher at start

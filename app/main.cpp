@@ -27,7 +27,7 @@
 // Player options (a normal start; ignored by test runs with --seconds, --replay, --input or --selftest): they
 // override kessen2.ini for one run. --launcher / --no-launcher, --display borderless|fullscreen|windowed,
 // --resolution desktop|WIDTHxHEIGHT, --internal-res 1-6, --movies 4:3|stretch, --fps-counter on|off, --rumble on|off,
-// --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --fine-depth on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
+// --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --fine-depth on|off, --smooth-60 on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
@@ -81,7 +81,7 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, spu2Set = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth;
+        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60;
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
         int eeLoopCycles = 0;              // 0: not given
@@ -130,7 +130,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--smooth-60" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -147,6 +147,8 @@ namespace
                     ok = onOff(opt.fpsCounter);
                 else if (a == "--present-new-only")
                     ok = onOff(opt.presentNewOnly);
+                else if (a == "--smooth-60")
+                    ok = onOff(opt.smooth60);
                 else if (a == "--fine-depth")
                     ok = onOff(opt.fineDepth);
                 else if (a == "--rumble")
@@ -294,7 +296,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--fine-depth on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--fine-depth on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -467,6 +469,8 @@ int main(int argc, char *argv[])
             s.presentNewOnly = opt.presentNewOnly == "on";
         if (!opt.fineDepth.empty())
             s.fineDepth = opt.fineDepth == "on";
+        if (!opt.smooth60.empty())
+            s.smooth60 = opt.smooth60 == "on";
         kessen2::activeSettings() = s;
         // --aspect with a number (1.85) wins; otherwise the setting's aspect ("auto": the screen's shape).
         if (opt.aspect <= 0.0f || kessen2::validAspect(opt.aspectText))
@@ -487,13 +491,22 @@ int main(int argc, char *argv[])
         };
         if (s.diagnostics)
             setDefault("PS2X_PERF_LOG", "1");
-        if (s.fps60)
+        // In-between pictures (docs/second-engine-plan.md): the switches of the play-tested set. Only where it was play-tested
+        // (Direct3D 11) and can run (microVU on the VU1 worker thread).
+        const char *vu1Thread = std::getenv("PS2X_VU1_THREAD");
+        const bool smoothOn = s.smooth60 && opt.gs == kessen2::GsRenderer::Pcsx2 && s.renderer == "d3d11" &&
+                              opt.vu1 == kessen2::Vu1Engine::MicroVU && vu1Thread && std::string(vu1Thread) == "1";
+        if (smoothOn)
         {
-            setDefault("PS2X_FRAME_INTERVAL", "0");
-            setDefault("PS2X_ANIM_SCALE", "1");
-            setDefault("PS2X_FPS60_LOCK30", "1");
-            setDefault("PS2X_FORCE30_OVERLAYS", "5");
-            setDefault("PS2X_FORCE30_GLOBALS", "1");
+            setDefault("K2_FIG_INTERP", "replay-shadow");
+            setDefault("K2_FIG_SHADOW_EVERY", "1");
+            setDefault("K2_FIG_SHADOW_DELAY", "1");
+            setDefault("K2_FIG_SHADOW_HASH_EVERY", "64");
+            setDefault("K2_FIG_HELPER", "1");
+            setDefault("K2_FIG_PRESENT", "1");
+            setDefault("K2_FIG_ENGINE2", "1");
+            setDefault("K2_FIG_TAIL_OK", "1");
+            setDefault("PS2X_PRESENT_NEW_ONLY", "1");
         }
         if (s.presentNewOnly)
             setDefault("PS2X_PRESENT_NEW_ONLY", "1");
@@ -510,7 +523,7 @@ int main(int argc, char *argv[])
         kessen2::playerConfigure(opt.aspect);
         std::cout << "[kessen2] player mode: ee_loop_cycles " << (std::getenv("PS2X_LOOP_CYCLES") ? std::getenv("PS2X_LOOP_CYCLES") : "?")
                   << ", aspect " << s.aspect << ", display " << int(s.display) << ", internal resolution "
-                  << s.upscale << "x, fine depth " << (s.fineDepth ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off")
+                  << s.upscale << "x, fine depth " << (s.fineDepth ? "on" : "off") << ", smooth 60 " << (smoothOn ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off")
                   << std::endl;
         if (s.cardBackup)
             kessen2::backupMemoryCard(std::filesystem::absolute(opt.elf).parent_path() / "mc0");

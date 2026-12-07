@@ -13,6 +13,7 @@
 namespace kessen2::figpresent
 {
     bool on();
+    uint64_t shownCount(); // in-betweens presented so far (any thread; for the FPS counter)
 
     struct Mid
     {

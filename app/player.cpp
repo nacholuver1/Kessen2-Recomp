@@ -1,6 +1,7 @@
 // In-game player features. Runs on the host window thread (playerFrame, playerWindowInit) and, for bindings and
 // rumble, on the game thread that reads the pad (raylib's input state is read the same way by the pad backend).
 #include "player.h"
+#include "fig_present.h"
 
 #include "gs_pcsx2.h"
 #include "input_record.h"
@@ -112,6 +113,8 @@ namespace kessen2
         bool g_fps = false;
         uint64_t g_fpsFrames = 0;
         double g_fpsTime = 0.0, g_fpsValue = 0.0;
+        uint64_t g_fpsMids = 0, g_fpsShown = 0, g_frameNo = 0; // g_frameNo: pictures the window has presented
+        double g_midValue = 0.0, g_displayValue = 0.0;
         std::string g_note;
         double g_noteUntil = 0.0;
 
@@ -160,8 +163,12 @@ namespace kessen2
             int row = 0;
             if (g_fps)
             {
-                char s[32];
-                std::snprintf(s, sizeof(s), "%.0f FPS", g_fpsValue);
+                char s[48];
+                std::snprintf(s, sizeof(s), "Game: %.0f FPS", g_fpsValue);
+                text(s, row++);
+                std::snprintf(s, sizeof(s), "Interpolated: %.0f FPS", g_midValue);
+                text(s, row++);
+                std::snprintf(s, sizeof(s), "Display: %.0f FPS", g_displayValue);
                 text(s, row++);
             }
             if (GetTime() < g_noteUntil)
@@ -170,7 +177,6 @@ namespace kessen2
 
         // ---- movies ----
         uint64_t g_lastPictures = 0;
-        uint64_t g_frameNo = 0;
         double g_lastMovieTime = 0.0;
         bool g_sawMovie = false;
         float g_shownCrop = 1.0f;
@@ -308,6 +314,11 @@ namespace kessen2
         {
             const uint64_t frames = stats().framesReleased;
             g_fpsValue = g_fpsTime > 0.0 ? double(frames - g_fpsFrames) / (now - g_fpsTime) : 0.0;
+            const uint64_t mids = figpresent::shownCount();
+            g_midValue = g_fpsTime > 0.0 ? double(mids - g_fpsMids) / (now - g_fpsTime) : 0.0;
+            g_displayValue = g_fpsTime > 0.0 ? double(g_frameNo - g_fpsShown) / (now - g_fpsTime) : 0.0;
+            g_fpsMids = mids;
+            g_fpsShown = g_frameNo;
             g_fpsFrames = frames;
             g_fpsTime = now;
         }

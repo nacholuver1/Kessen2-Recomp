@@ -15,6 +15,7 @@ namespace kessen2::figpresent
     namespace
     {
         std::atomic<Mid *> g_box{nullptr};
+        std::atomic<uint64_t> g_shownTotal{0};
 
         constexpr size_t kSetupMax = 4096;    // the battle set-up is 22 packets / 704 bytes
 
@@ -289,7 +290,7 @@ namespace kessen2::figpresent
                 }
                 g_outcome = shown ? 'M' : 'd';
                 if (shown)
-                    ++g_n.mids, g_n.tailShown += tail;
+                    ++g_n.mids, g_n.tailShown += tail, g_shownTotal.fetch_add(1u, std::memory_order_relaxed);
                 else
                     ++g_n.dropped;
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -304,6 +305,11 @@ namespace kessen2::figpresent
                              (unsigned long long)g_n.vsyncs, (unsigned long long)(g_tracker.flips() - 2u), g_outcome, tail ? 1 : 0, margin);
             return shown;
         }
+    }
+
+    uint64_t shownCount()
+    {
+        return g_shownTotal.load(std::memory_order_relaxed);
     }
 
     bool on()

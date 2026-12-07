@@ -55,6 +55,15 @@
       "defaults": { "ai_movies": "off" }
     },
     {
+      "id": "smooth_60", "label": "Smooth 60 pictures", "group": "Display",
+      "help": "Adds an in-between picture for smoother motion. The game still runs at 30. Direct3D 11 only.",
+      "choices": [
+        { "label": "On", "set": { "smooth_60": "on" } },
+        { "label": "Off", "set": { "smooth_60": "off" } }
+      ],
+      "defaults": { "smooth_60": "on" }
+    },
+    {
       "id": "present_new_only", "label": "Lossless Scaling mode", "group": "Display",
       "help": "For frame generation with Lossless Scaling (a separate app): each new picture is shown once. Use borderless or windowed, not fullscreen.",
       "choices": [

@@ -246,7 +246,7 @@ namespace kessen2
                 s.movies = v == "zoom" ? "zoom" : "4:3"; // stretch is gone (players dislike stretched video): 4:3
             else if (k == "ai_movies" && parseBool(v, b)) s.aiMovies = b;
             else if (k == "fps_counter" && parseBool(v, b)) s.fpsCounter = b;
-            else if (k == "fps60" && parseBool(v, b)) s.fps60 = b;
+            else if (k == "smooth_60" && parseBool(v, b)) s.smooth60 = b;
             else if (k == "present_new_only" && parseBool(v, b)) s.presentNewOnly = b;
             else if (k == "diagnostics" && parseBool(v, b)) s.diagnostics = b;
             else if (k == "rumble" && parseBool(v, b)) s.rumble = b;
@@ -290,7 +290,7 @@ namespace kessen2
           << "movies = " << s.movies << "              # 4:3 (black bars) or zoom (fills the width, top and bottom cut)\n"
           << "ai_movies = " << (s.aiMovies ? "on" : "off") << "          # AI-upscaled movies (made in the launcher or with --make-ai-movies)\n"
           << "fps_counter = " << (s.fpsCounter ? "on" : "off") << "          # F1 in game\n"
-          << "fps60 = " << (s.fps60 ? "on" : "off") << "              # experimental: 60 fps instead of the game's 30\n"
+          << "smooth_60 = " << (s.smooth60 ? "on" : "off") << "          # extra in-between pictures for smoother motion; the game itself still runs at 30\n"
           << "present_new_only = " << (s.presentNewOnly ? "on" : "off") << "   # for Lossless Scaling: each new picture is shown once (use borderless or windowed)\n"
           << "diagnostics = " << (s.diagnostics ? "on" : "off") << "      # frame timing lines in logs\\kessen2.log (for finding dips)\n"
           << "rumble = " << (s.rumble ? "on" : "off") << "\n"
