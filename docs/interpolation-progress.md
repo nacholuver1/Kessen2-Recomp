@@ -4108,3 +4108,12 @@ User's goal: in-betweens in the special-attack scenes (volley, lightning, meteor
 - Plan, not approved: (1) offline harness, static kzvu + DLL kzvu on two threads over `work/figcap/live.log.bin`: same
   output as one engine, and the slowdown (stop if live-like work slows over 5% or volley fit under 70%); (2) only then
   the game build, with GS busy skips read at the volley. Alternative/extra: faster unpack on the live path.
+
+### Plan step 1: two engines offline, PASS (2026-12-07, `work/stage5/twin`)
+`twin.exe` (static kzvu) + `twin_engine.dll` (the same replayer with its own kzvu) on two threads, 38 battle frames of
+`work/figcap/live.log.bin`, 30 back-to-back replays each, ABBA, unpinned.
+- Output: 0 kick mismatches against the log in every replay of both engines.
+- Median replay solo 6.90 / 6.91 ms; side by side 6.96, 6.94 (exe) and 6.90, 6.90 (dll): under 1% slower (limit 5%).
+  Wall time solo 9.4 s, both 9.6 s (they overlapped). Control: both forced onto one core 12.6 / 12.9 ms, wall 16.6 s.
+- Not covered: the game's other threads (EE, GS), volley-size sends (these are 4.5-6.1 MB), the GS painting both
+  pictures, and a DLL boundary the game's own code would call through (the harness has the whole replayer inside).
