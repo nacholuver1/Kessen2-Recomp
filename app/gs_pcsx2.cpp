@@ -61,6 +61,7 @@ namespace kessen2
         alignas(16) uint8_t g_privRegs[0x2000] = {};
         uint8_t g_lastDisplayRegs[0xF0] = {};
         bool g_presentedOnce = false;
+        uint64_t g_realVsync = 0; // vsync of the last real present (game thread)
 
         std::atomic<uint64_t> g_packetsSinceVsync{0};
         std::atomic<uint64_t> g_pathPackets[4]{};
@@ -230,6 +231,11 @@ namespace kessen2
             return g_packetsSinceVsync.load(std::memory_order_relaxed) != 0u;
         }
 
+        bool figRealShown()
+        {
+            return g_realVsync + 1u == g_vsyncs.load(std::memory_order_relaxed);
+        }
+
         void onVsync(void *, uint64_t, int field)
         {
             g_vsyncs.fetch_add(1u, std::memory_order_relaxed);
@@ -262,7 +268,7 @@ namespace kessen2
                 traceVsyncWithMark(field);
             if (figpresent::on())
             {
-                const figpresent::Host host{&figTransfer, &figPresent, &vu1LiveIdle, &figRealPending};
+                const figpresent::Host host{&figTransfer, &figPresent, &vu1LiveIdle, &figRealPending, &figRealShown};
                 if (figpresent::onVsync(host, g_privRegs, field))
                     return; // the in-between was presented at this vsync
             }
@@ -283,6 +289,7 @@ namespace kessen2
                 return;
             }
             g_packetsSinceVsync.store(0u, std::memory_order_relaxed);
+            g_realVsync = g_vsyncs.load(std::memory_order_relaxed);
             std::memcpy(g_lastDisplayRegs, g_privRegs, sizeof(g_lastDisplayRegs));
             g_presentedOnce = true;
             g_presented.fetch_add(1u, std::memory_order_relaxed);

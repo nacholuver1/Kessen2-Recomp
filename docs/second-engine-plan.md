@@ -107,3 +107,12 @@ inference is wrong, so the user's eye decides. Scripts: `work/stage5/spill.py`.
 - Offline (`work/stage5/tail/tailtest.cpp`): off shows only the quiet case; on shows quiet and tail,
   refuses a new set-up and a new send. Fable review: no findings left.
 - Not run in the game; whether those pictures look right is the user's eye test.
+
+### T1, first game run of the narrower check (2026-12-07, approved, unattended, current method)
+
+- Full route, 60 VBlanks/s, 0 underruns. `[figtail]` tail-only frames 166, **shown 0**: the next
+  check (`realPending`: any packet since the last present) refused every one of them
+  (`real frame not presented` 173, a few in other runs). The offline test had faked that check.
+- Fixed: a tail frame now asks whether the flip vsync presented the real frame (`realShown`). The
+  offline test models both checks and adds a dropped-present case. Fable: no findings. Not yet run
+  in the game.

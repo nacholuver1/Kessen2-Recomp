@@ -40,6 +40,7 @@ namespace kessen2::figpresent
         bool (*present)(int field); // with the current registers; false = the GS thread was busy: dropped
         bool (*workerIdle)();                                // no live VU1 work queued or running
         bool (*realPending)();                               // packets not yet presented (the real present was dropped)
+        bool (*realShown)(); // the previous vsync presented the real frame (asked instead, when the packets are a tail)
     };
 
     // Game thread: a VIF1 send was queued for the VU1 worker; stamp = flips seen then (the frame it draws).

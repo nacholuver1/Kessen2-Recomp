@@ -224,7 +224,7 @@ namespace kessen2::figpresent
                 ++g_n.notQuiet, g_outcome = 'q'; // something newer than the flip: refused under both rules
             else if (tail && (++g_n.tailOnly, !tailOk()))
                 ++g_n.notQuiet, g_outcome = 'q';
-            else if (host.realPending())
+            else if (tail ? !host.realShown() : host.realPending()) // a tail leaves packets pending by itself
                 ++g_n.realPending, g_outcome = 'r'; // the normal path retries the real frame instead
             else if (fbp < 0 || set.fbp != static_cast<uint32_t>(fbp))
                 ++g_n.noSetup, g_outcome = 'u';
