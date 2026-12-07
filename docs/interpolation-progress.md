@@ -3891,3 +3891,39 @@ five frames with real on-screen motion (3 to 35% of vertices) the patch reproduc
   thread. The 4.4 ms per send is the hand-over itself (not split further).
 - PCSX2's GS here is one global instance (`g_gs_renderer`, `g_gs_device`): a "second GS context" is not available
   in process. An in-between must go through the same GS, with its registers and buffers kept apart.
+
+### Picture test on the live drawing order: design and bars (2026-12-07, written before rendering; user: heavy scenes
+may stay at 30, "test the picture first")
+Offline, no launch: T5's `full/orig.trace` and `inter.trace` (692 battle frames; kicks + PATH2 + the per-frame set-up)
+re-ordered. A = T5's replayed frame, mid = its patched replay (4-vsync blend, stricter than shipping), M, P = the two
+frames after A. 10 centers spread over the upper half of motion; 8 warm-up frames before A.
+- Trace X: warm, mid, A, M, P, **mid again** (late), P+1. Trace Y: warm, A, M, P, **A again** (late), P+1.
+- **Identity control:** late A equals first A: <= 0.1% pixels differ in every center, else the late draw is not sound.
+- **Late mid:** late mid vs mid drawn at A's time: < 1% pixels differ in at least 9 of 10 centers.
+- **No damage:** P+1 in X and in Y: <= 0.1% pixels differ in every center.
+- Then the user's eye on a sheet. Renderers: software (exact) and D3D11 hardware at 2x, both judged.
+- **Not covered:** anything absent from this log (the HUD banner and button bar were not in it; PATH3 beyond the
+  per-frame set-up), a display buffer choice, readback/present, effects that sample the previous frame.
+
+**Extension (written before it ran): the same late draw on the full recording**, which has every GIF path and the HUD
+(`battle/w1-w3/trim.trace`). Every 8th game frame k is drawn again, with its own packets, after k+2. Bars: late k equals
+first k, <= 0.1% pixels in every case; frames k+3 to k+7 equal the unmodified render, <= 0.1%. It tests late drawing
+only (no blend: this recording has no VU1 input).
+
+### Picture test, result (2026-12-07; `work/stage5/pictest.py`, `pictest_neg.py`, `hudtest.py`): PASS on every bar
+| | software GS | D3D11 2x |
+|---|---|---|
+| identity: late A = first A | 10/10 (0 pixels differ) | 10/10 |
+| late mid = mid at A's time | 10/10 (0) | 10/10 |
+| frame after unchanged | 10/10 (0) | 10/10 |
+- Full recording, software: w1 (cutscene gallop, no HUD) 7/7 and w2 (battle with HUD) 6/6, identity and frames
+  k+3..k+7 all 0 pixels. w3/w4 not run.
+- The comparison can fail: late A without its PATH2 data differs in 94.8% of pixels. Dropping the per-frame set-up/clear
+  changed nothing, so that control showed nothing.
+- The mid is a different picture from A (66-92% of pixels) and closer to the next frame (mean difference 1.6-3.8 vs
+  4.9-6.1 for holding A). Sheet `work/stage5/pictest/inbetween-sheet.png`: looks correct to me; the user's eye is open.
+- **So the feared state problem did not appear:** each frame carries what it needs, and drawing an old frame late
+  harms nothing that follows (in these scenes).
+- **Found, and open:** a late draw lands in the buffer of its own parity, which by then holds N+1 waiting to be shown.
+  The runtime must give the in-between its own buffer (redirect FRAME in the set-up) or draw it before N+1's stream.
+- Not covered: a blended picture in a HUD scene; scene changes; effects not in these scenes; readback and present.
