@@ -4041,3 +4041,24 @@ only (no blend: this recording has no VU1 input).
 - So alternation is a lateness problem. How many ms late is not measured; neither is which part of the chain to cut
   (helper scan/pair/patch, then the replay).
 
+### How late: S5 (written before the run; `work/stage5/ms.py`)
+For each late in-between, ms from its middle vsync to publish. Reading, fixed now: if half or more of the single late
+ones are within 3 ms, speeding the helper's preparation (3.6 ms mean) could recover them; if the median is over 8 ms,
+no cheap fix.
+
+**S4's breakdown and S5 are invalid (found by S5):** the reason log was one frame off (a miss got the next frame's
+reason), so S5 showed every single "late" in-between published before its vsync. S4's "single misses are lateness"
+is withdrawn. S3's alternation numbers do not use reasons and stand. S6 = fixed log, same reading rule, plus a check
+that late values are positive.
+
+### How late, corrected: S6 (06:59 build; check PASS)
+- On course, median 60.0 VBlanks/s, 0 underruns. Late values positive (1 of 283 singles at or below 0).
+- **418 single misses: 283 finished late, 103 next frame already drawing, 23 replay stopped, 9 camera cut.**
+- **Late singles: median 0.86 ms, 90th percentile 2.4 ms; 279 of 283 within 3 ms.** All late: median 1.4 ms,
+  591 of 712 within 3 ms. By the rule written before S5, shortening the preparation could recover them.
+- Long runs (30+): mostly nothing to blend (1,162 of 1,521 frames).
+- Independent check (Opus, 2026-12-07): the f-3 fix and every other index are right; S3 and the failed smoothing rule
+  stand. Limits: "no late presentation" holds only for the rule tested (inject at the first live packet, which probably
+  does not draw N's buffer); a newer in-between can replace one still wanted (shows as late with a value <= 0); "?" lumps
+  held, lost and refused candidates. Codex: unavailable until Dec 23 (brief saved, `work/stage5/codex-present.md`).
+

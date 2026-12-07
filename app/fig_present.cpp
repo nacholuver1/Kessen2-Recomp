@@ -138,6 +138,8 @@ namespace kessen2::figpresent
         std::atomic<uint64_t> g_why[64]; // frame << 8 | reason
         char g_out[64];                  // outcome by frame, game thread
         char g_outcome = '.';
+        uint64_t g_midNs[64];  // when frame's middle vsync ran
+        std::string g_lateList; // ms past it, one value per L in g_seq, same order
         void setWhy(uint64_t frame, char why)
         {
             g_why[frame % 64u].store(frame << 8 | static_cast<unsigned char>(why), std::memory_order_release);
@@ -164,6 +166,8 @@ namespace kessen2::figpresent
                          (unsigned long long)g_late.after, (unsigned long long)g_late.never,
                          g_late.starts ? g_late.startMsSum / g_late.starts : 0.0, (unsigned long long)g_late.starts);
             std::fprintf(stderr, "[figseq] %s\n", g_seq.c_str());
+            std::fprintf(stderr, "[figms]%s\n", g_lateList.c_str());
+            g_lateList.clear();
             g_seq.clear();
             g_n.injectMsMax = 0;
         }
@@ -178,6 +182,7 @@ namespace kessen2::figpresent
             // At the flip that showed N (count F), N's send was queued at F-2 and N+1's at F-1.
             bool shown = false;
             resolveMiss();
+            g_midNs[(g_tracker.flips() - 2u) % 64u] = nowNs();
             if (!mid || mid->frame + 2u != g_tracker.flips())
             {
                 g_missFrame = g_tracker.flips() - 2u;
@@ -279,13 +284,21 @@ namespace kessen2::figpresent
             ++g_n.flips;
             if (const uint64_t f = g_tracker.flips(); f >= 8u)
             {
-                g_out[(f - 2u) % 64u] = g_outcome; // the frame the last middle vsync was for
+                g_out[(f - 3u) % 64u] = g_outcome; // the last middle vsync ran at flip count f - 1, for frame f - 3
                 const uint64_t old = f - 7u;
                 char c = g_out[old % 64u];
                 if (c == 'n' || c == 's')
                 {
                     const uint64_t why = g_why[old % 64u].load(std::memory_order_acquire);
                     c = (why >> 8) == old ? static_cast<char>(why & 0xFFu) : '?';
+                }
+                if (c == 'L')
+                {
+                    const Ready &r = g_ready[old % 64u];
+                    char ms[24];
+                    std::snprintf(ms, sizeof ms, " %.2f",
+                                  r.frame.load(std::memory_order_acquire) == old ? (static_cast<double>(r.ns.load()) - static_cast<double>(g_midNs[old % 64u])) / 1e6 : -999.0);
+                    g_lateList += ms;
                 }
                 g_seq += c;
             }
