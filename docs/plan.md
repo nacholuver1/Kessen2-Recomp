@@ -1280,7 +1280,8 @@ insert near 3% of samples.
    sprites. Round Sprite is already Half (app/gs_pcsx2.cpp); half-pixel offset and native scaling did nothing for the
    title-screen seams but are untried on banners. First check: 1x vs 6x, then a GS trace (K2_GS_TRACE) replayed in
    kzgs_replay with Round Sprite / HPO / native scaling variants.
-3. Battle 5 (ocean battle?): A stops responding on one screen after choosing to set the boats on fire and entering the
+3. **Tabled by the user (2026-12-07):** back burner; few players would notice, and the original game may do it too.
+   Battle 5 (ocean battle?): A stops responding on one screen after choosing to set the boats on fire and entering the
    planning menu. Needs: a save just before it, a recording (--record), PS2X_PAD_LOG=1; check whether the game still
    draws and whether other buttons work. Then compare with PCSX2.
 4. 30 Hz simulation with 60 Hz rendering at original speed. Related: "60 fps PARKED" above. That attempt ran the game
