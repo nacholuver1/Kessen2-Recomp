@@ -9,6 +9,7 @@
 
 #include "game_overrides.h"
 #include "ps2_runtime.h"
+#include "ps2_runtime_macros.h"
 #include "runtime/ps2_memory.h"
 
 #include <atomic>
@@ -651,8 +652,38 @@ namespace
         }
     }
 
+    // sceVu0MulMatrix 0x127928 (a0 = out, a1 = m0, a2 = m1) with PS2 float rules. The toolkit's handler uses host
+    // floats. The game passes a matrix whose fourth row is leftover stack data (0x157070 writes only three rows) and
+    // multiplies it by 0; when that data reads as exponent 255, the PS2 gives 0 and the host gives it back unchanged.
+    // That put garbage into Zhuge Liang's bone matrices (stretched robe, flicker, beige screen).
+    void mulMatrix(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+    {
+        const uint32_t dst = getRegU32(ctx, 4), src0 = getRegU32(ctx, 5), src1 = getRegU32(ctx, 6);
+        float m0[16], m1[16], out[16];
+        uint8_t *to = getMemPtr(rdram, dst);
+        const uint8_t *from0 = getMemPtr(rdram, src0), *from1 = getMemPtr(rdram, src1);
+        if (to && from0 && from1)
+        {
+            std::memcpy(m0, from0, sizeof(m0));
+            std::memcpy(m1, from1, sizeof(m1));
+            for (int row = 0; row < 4; ++row)
+                for (int lane = 0; lane < 4; ++lane)
+                {
+                    float sum = FPU_MUL_S(m0[lane], m1[row * 4]);
+                    for (int k = 1; k < 4; ++k)
+                        sum = FPU_ADD_S(sum, FPU_MUL_S(m0[k * 4 + lane], m1[row * 4 + k]));
+                    out[row * 4 + lane] = sum;
+                }
+            std::memcpy(to, out, sizeof(out));
+        }
+        ctx->r[2] = _mm_setzero_si128();
+        ctx->pc = getRegU32(ctx, 31);
+    }
+
     void applyKessen2(PS2Runtime &runtime)
     {
+        std::cout << "[kessen2] override sceVu0MulMatrix 0x127928 (PS2 floats): "
+                  << (runtime.replaceFunction(0x00127928u, mulMatrix) ? "installed" : "FAILED") << std::endl;
         if (g_xScale != 1.0f)
         {
             g_projectionOriginal = runtime.hasFunction(kProjectionBuilder) ? runtime.lookupFunction(kProjectionBuilder) : nullptr;

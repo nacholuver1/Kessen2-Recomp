@@ -17,6 +17,11 @@
 #include <memory>
 #include <string>
 
+namespace ps2_stubs
+{
+    void sceVu0MulMatrix(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+}
+
 namespace
 {
     constexpr uint32_t kStackTop = 0x01FF0000u; // free while the game has not started
@@ -79,6 +84,43 @@ namespace kessen2
         uint64_t v0 = 0;
         bool called = call(rt, kFabs, bits(-2.5), 0, v0);
         check("fabs(-2.5)", called && fromBits(v0) == 2.5, fromBits(v0), 2.5);
+
+        // sceVu0MulMatrix with the inputs logged from Zhuge Liang's bad pose: m0's fourth row is leftover
+        // stack data with an exponent-255 word, which the PS2 multiplies by 0 to 0. The output aliases m1,
+        // as in the game. Rows 0-2 are checked; the toolkit's handler is run too, to print the old answer (3 wrong words in 2026-12).
+        {
+            constexpr uint32_t kMul = 0x00127928u, kM0 = 0x01FE0000u, kM1 = 0x01FE0040u;
+            const uint32_t m0[16] = {0x3f800000u, 0, 0, 0, 0, 0x3f800000u, 0, 0, 0, 0, 0x3f800000u, 0,
+                                     0x70003db0u, 0, 0x42bc261eu, 0x7fdb7045u};
+            const uint32_t m1[16] = {0x3f900000u, 0, 0, 0, 0, 0x3f900000u, 0, 0, 0, 0, 0x3f900000u, 0,
+                                     0x4820c3d0u, 0xc44ff01au, 0x47eeda5au, 0x3f800000u};
+            uint8_t *rdram = rt.memory().getRDRAM();
+            auto wrongWords = [&](PS2Runtime::RecompiledFunction fn)
+            {
+                std::memcpy(rdram + kM0, m0, sizeof(m0));
+                std::memcpy(rdram + kM1, m1, sizeof(m1));
+                auto ctx = std::make_unique<R5900Context>();
+                ctx->r[4] = _mm_set_epi64x(0, kM1);
+                ctx->r[5] = _mm_set_epi64x(0, kM0);
+                ctx->r[6] = _mm_set_epi64x(0, kM1);
+                ctx->r[29] = _mm_set_epi64x(0, kStackTop);
+                ctx->r[31] = _mm_set_epi64x(0, kReturnMark);
+                ctx->pc = kMul;
+                fn(rdram, ctx.get(), &rt);
+                int wrong = 0;
+                for (int i = 0; i < 12; ++i)
+                {
+                    uint32_t word;
+                    std::memcpy(&word, rdram + kM1 + i * 4, sizeof(word));
+                    wrong += word != m1[i]; // identity times m1: rows 0-2 come out unchanged
+                }
+                return wrong;
+            };
+            const int now = rt.hasFunction(kMul) ? wrongWords(rt.lookupFunction(kMul)) : -1;
+            check("sceVu0MulMatrix (robe input), wrong words", now == 0, now, 0);
+            const int old = wrongWords(ps2_stubs::sceVu0MulMatrix);
+            std::cout << "[selftest] (info) toolkit handler on the same input, wrong words: " << old << std::endl;
+        }
         std::cout << "[selftest] " << (failures ? "FAILED" : "passed") << " (" << failures << " failures)" << std::endl;
         // Part 2: bound host handlers against the game's own copies. A mismatch is a finding to
         // read, not necessarily a bug (rand keeps its own state), so it does not fail the exit code.
