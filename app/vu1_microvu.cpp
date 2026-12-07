@@ -376,6 +376,12 @@ namespace kessen2
         bool g_nullSink = false;
         uint64_t g_nullWaitNs = 0, g_nPatched = 0, g_nNoBlend = 0, g_nMiss = 0;
         std::string g_dumpPath; // K2_FIG_KICKDUMP=<file>: written at shutdown (game data, local only)
+        // K2_FIG_SENDDUMP=<file> (needs delay mode and K2_FIG_SHADOW_HASH_EVERY=1): big candidates (VU1 state before the
+        // send, its bytes, the live kick hash) for the offline second-engine test; written at shutdown, local only.
+        std::string g_sendDumpPath;
+        std::vector<uint8_t> g_sendDump;
+        uint32_t g_sendDumpCount = 0;
+        size_t g_sendDumpMin = 10000000u;
         std::vector<uint8_t> g_dump;
         uint32_t g_dumped = 0;
         uint32_t g_fbrst = 0;
@@ -421,6 +427,31 @@ namespace kessen2
             g_rng ^= g_rng >> 7;
             g_rng ^= g_rng << 17;
             return g_rng;
+        }
+
+        // One K2_FIG_SENDDUMP record (read by work/stage5/e2/e2test.cpp).
+        void recordCandidate()
+        {
+            auto put = [](const void *p, size_t n)
+            {
+                const uint8_t *b = static_cast<const uint8_t *>(p);
+                g_sendDump.insert(g_sendDump.end(), b, b + n);
+            };
+            const figreplay::Snapshot &p = g_cand.pre;
+            const uint32_t head[5] = {0x32444E53u, static_cast<uint32_t>(g_cand.bytes->size()),
+                                      static_cast<uint32_t>(p.vu1.size()), g_cand.fbrst, static_cast<uint32_t>(sizeof p.vif)};
+            put(head, sizeof head);
+            const uint64_t ids[3] = {g_cand.seq, g_cand.liveHash, g_cand.liveKicks};
+            put(ids, sizeof ids);
+            put(&p.vif, sizeof p.vif);
+            put(p.mem.data(), p.mem.size());
+            put(p.code.data(), p.code.size());
+            put(p.vu1.data(), p.vu1.size());
+            put(g_cand.bytes->data(), g_cand.bytes->size());
+            ++g_sendDumpCount;
+            if (g_sendDumpCount == 1u || g_sendDumpCount == 60u)
+                std::cerr << "[fighelper] send dump: candidate " << g_sendDumpCount << " recorded (send " << g_cand.seq
+                          << ", frame " << g_cand.frame << ")" << std::endl;
         }
 
         // Worker, delay mode: a send of frame `frame` arrives (captured or refused). Decides about the group that just
@@ -473,6 +504,8 @@ namespace kessen2
             g_have = false;
             g_candReady = true;
             ++g_n.candPublished;
+            if (!g_sendDumpPath.empty() && g_cand.hashed && g_sendDumpCount < 60u && g_cand.bytes->size() >= g_sendDumpMin)
+                recordCandidate();
         }
 
         // A refused send can close a publishable group; its candidate is announced here because endSend will not run.
@@ -1505,6 +1538,15 @@ namespace kessen2
                                 shadow::g_nullWaitNs = static_cast<uint64_t>(std::atoi(w)) * 1000000ull;
                             if (const char *d = std::getenv("K2_FIG_KICKDUMP"); d && *d)
                                 shadow::g_dumpPath = d;
+                            if (const char *d = std::getenv("K2_FIG_SENDDUMP"); d && *d)
+                            {
+                                shadow::g_sendDumpPath = d;
+                                shadow::g_sendDump.reserve(60u * 13000000u);
+                                if (const char *m = std::getenv("K2_FIG_SENDDUMP_MIN"); m && std::atoll(m) > 0)
+                                    shadow::g_sendDumpMin = static_cast<size_t>(std::atoll(m));
+                                std::cerr << "[fighelper] send dump armed: up to 60 candidates of " << shadow::g_sendDumpMin
+                                          << " bytes or more" << std::endl;
+                            }
                             std::cout << "[fighelper] NULL SINK: patched replay is the only replay, wait ms "
                                       << shadow::g_nullWaitNs / 1000000ull << std::endl;
                         }
@@ -1531,6 +1573,9 @@ namespace kessen2
                           << (shadow::g_frameLog ? ", frame log " + shadow::g_frameLogPath : std::string())
                           << ", injected stops " << shadow::g_stopPercent << "%, unit " << shadow::g_eng.unitCycles
                           << " cycles" << std::endl;
+                if (std::getenv("K2_FIG_SENDDUMP") != nullptr && (shadow::g_sendDumpPath.empty() || shadow::g_hashEvery != 1u))
+                    std::cerr << "[fighelper] send dump NOT recording: needs delay mode, the helper, null sink or present, "
+                                 "and K2_FIG_SHADOW_HASH_EVERY=1" << std::endl;
             }
             else
                 std::cerr << "[figshadow] K2_FIG_INTERP=replay-shadow needs VU1 = microVU on the worker thread "
@@ -1835,6 +1880,20 @@ namespace kessen2
                     std::cerr << "[fighelper] NULL SINK patched replays " << shadow::g_nPatched << ", no blend "
                               << shadow::g_nNoBlend << ", helper late/stale " << shadow::g_nMiss << ", kick-dump frames "
                               << shadow::g_dumped << std::endl;
+                    if (!shadow::g_sendDumpPath.empty())
+                    {
+                        std::cerr << "[fighelper] send dump: " << shadow::g_sendDumpCount << " candidates, "
+                                  << shadow::g_sendDump.size() << " bytes" << std::endl;
+                        if (FILE *sf = std::fopen(shadow::g_sendDumpPath.c_str(), "wb"))
+                        {
+                            const bool wrote = std::fwrite(shadow::g_sendDump.data(), 1, shadow::g_sendDump.size(), sf) ==
+                                               shadow::g_sendDump.size();
+                            if (std::fclose(sf) != 0 || !wrote)
+                                std::cerr << "[fighelper] send dump: WRITE FAILED" << std::endl;
+                        }
+                        else
+                            std::cerr << "[fighelper] send dump: could not open the file" << std::endl;
+                    }
                     if (!shadow::g_dumpPath.empty())
                         if (FILE *df = std::fopen(shadow::g_dumpPath.c_str(), "wb"))
                         {

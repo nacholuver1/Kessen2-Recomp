@@ -67,6 +67,12 @@ endif()
 set(KZVU_BUILD_TEST OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/kzvu)
 target_link_libraries(kessen2 PRIVATE kzvu)
+# Second VU1 engine for in-betweens (docs/second-engine-plan.md): its own copy of kzvu in a DLL. The exe does not
+# depend on it.
+add_library(k2_engine2 SHARED app/engine2.cpp app/fig_replay.cpp)
+target_compile_definitions(k2_engine2 PRIVATE K2_ENGINE2_BUILD)
+target_compile_features(k2_engine2 PRIVATE cxx_std_20)
+target_link_libraries(k2_engine2 PRIVATE kzvu)
 
 # PCSX2's hardware GS renderer (--gs pcsx2): the kzgs library (external/kzgs, GPL-3.0+) compiles
 # PCSX2's GS from the same tree and needs PCSX2's Windows dependency bundle
