@@ -72,6 +72,7 @@ here), the GS painting both pictures, and anything about the game integration it
   indicative only) 110 of 449. X1 computed almost all (1 without an in-between) but 283 were held as
   late; V2 mostly had none. The offline 28 ms limit was the wrong deadline: the picture is due at the
   middle VBlank.
-- X1 GS busy skips 8 (Y1 0, S7 6). `dropped` 3 and `real frame not presented` 7 in X1, 0 in Y1.
+- X1 GS busy skips 8 (Y1 0, S7 6). `dropped` 3 and `real frame not presented` 7 in X1, 0 in Y1, but the off runs S7 (4, 3) and V2 (5, 4)
+  show them too.
 - Verdict: no clear gain, stage 4 not passed. The switch stays off.
 - Scripts: `work/stage5/e2cmp.py`, `work/stage5/e2win.py`.
