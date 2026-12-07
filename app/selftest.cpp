@@ -121,6 +121,34 @@ namespace kessen2
             const int old = wrongWords(ps2_stubs::sceVu0MulMatrix);
             std::cout << "[selftest] (info) toolkit handler on the same input, wrong words: " << old << std::endl;
         }
+        // The same garbage through the other functions that now run the game's own code (vu0_ps2.cpp).
+        {
+            constexpr uint32_t kApply = 0x001278F8u, kInter = 0x00127AE8u, kOut = 0x01FE0100u, kA = 0x01FE0140u, kB = 0x01FE0180u;
+            const uint32_t matrix[16] = {0x3f800000u, 0, 0, 0, 0, 0x3f800000u, 0, 0, 0, 0, 0x3f800000u, 0,
+                                         0x70003db0u, 0, 0x42bc261eu, 0x7fdb7045u};
+            const uint32_t vec[4] = {0x3f800000u, 0x40000000u, 0x40400000u, 0}; // (1, 2, 3, 0)
+            const uint32_t garbage[4] = {0x7fdb7045u, 0x7fdb7045u, 0x7fdb7045u, 0x7fdb7045u};
+            uint8_t *rdram = rt.memory().getRDRAM();
+            auto run = [&](const char *what, uint32_t address, uint32_t a1, uint32_t a2)
+            {
+                std::memcpy(rdram + kA, address == kApply ? matrix : garbage, address == kApply ? 64 : 16);
+                std::memcpy(rdram + kB, vec, sizeof(vec));
+                auto ctx = std::make_unique<R5900Context>();
+                ctx->vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+                ctx->r[4] = _mm_set_epi64x(0, kOut);
+                ctx->r[5] = _mm_set_epi64x(0, a1);
+                ctx->r[6] = _mm_set_epi64x(0, a2);
+                ctx->r[29] = _mm_set_epi64x(0, kStackTop);
+                ctx->r[31] = _mm_set_epi64x(0, kReturnMark);
+                ctx->f[12] = 0.0f; // InterVector: all of b, none of the garbage a
+                ctx->pc = address;
+                rt.lookupFunction(address)(rdram, ctx.get(), &rt);
+                const int wrong = std::memcmp(rdram + kOut, vec, 12) != 0;
+                check(what, ctx->pc == kReturnMark && !wrong, wrong, 0);
+            };
+            run("sceVu0ApplyMatrix (garbage row, w 0)", kApply, kA, kB);
+            run("sceVu0InterVector (garbage at weight 0)", kInter, kA, kB);
+        }
         std::cout << "[selftest] " << (failures ? "FAILED" : "passed") << " (" << failures << " failures)" << std::endl;
         // Part 2: bound host handlers against the game's own copies. A mismatch is a finding to
         // read, not necessarily a bug (rand keeps its own state), so it does not fail the exit code.

@@ -1304,6 +1304,12 @@ insert near 3% of samples.
    the gold-armoured general's face skin is torn and displaced, eyeballs and teeth stand out; other faces fine. Same
    shape in two screenshots 2 s apart (Release/Screenshots/Kessen2_2026-12-07_17-50-17.png, -19.png), Smooth 60 on.
 
+- Note 7 follow-up (2026-12-07): blend, apply and rotation sceVu0 functions now run the game's own code
+  (app/vu0_ps2.cpp); not shown to be the face bug. With Diagnostics on, a `[vu0ps2]` log line says an old handler would
+  have made a NaN. F9 saves a bug capture (Release/bugcaptures); gate or remove it before any release.
+- On hold by the user until other bugs show up: Normalize / DivVector / InnerProduct (host floats), then the translated
+  instructions (EE compares, CVT.W.S rounding, VDIV/VSQRT, VCLIP, VFTOI, VMAX/VMINI; upstream PRs #383 #318 #317 #321 #293).
+
 User's answers (2026-12-04):
 - Note 3: the other buttons still work; the only case found so far.
 - Note 2: screenshots exist, in out/kessen2/Release/Screenshots. Kessen2_2026-12-01_16-08-42.png shows thin vertical

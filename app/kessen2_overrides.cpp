@@ -6,6 +6,7 @@
 #include "overlay_manager.h"
 #include "frame_stats.h"
 #include "timeline_log.h"
+#include "vu0_ps2.h"
 
 #include "game_overrides.h"
 #include "ps2_runtime.h"
@@ -684,6 +685,7 @@ namespace
     {
         std::cout << "[kessen2] override sceVu0MulMatrix 0x127928 (PS2 floats): "
                   << (runtime.replaceFunction(0x00127928u, mulMatrix) ? "installed" : "FAILED") << std::endl;
+        kessen2::installVu0Ps2(runtime);
         if (g_xScale != 1.0f)
         {
             g_projectionOriginal = runtime.hasFunction(kProjectionBuilder) ? runtime.lookupFunction(kProjectionBuilder) : nullptr;

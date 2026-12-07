@@ -137,6 +137,7 @@ namespace kessen2
         // packets, and only bounded (by the next game-thread packet or vsync) against PATH1 packets from the VU1 worker.
         // Without K2_GS_TRACE_MARKS the trace is as before: type 1 and 2 only, same bytes.
         std::atomic<std::thread::id> g_gameThread{};
+        std::atomic<int> g_captureVsyncs{0}; // F9 bug capture: vsyncs left to record
 
         void traceMarkLocked() // g_traceMutex held, g_trace open
         {
@@ -266,6 +267,13 @@ namespace kessen2
             }
             if (g_trace)
                 traceVsyncWithMark(field);
+            if (g_captureVsyncs > 0 && --g_captureVsyncs == 0) // F9 bug capture: close its trace
+            {
+                std::lock_guard<std::mutex> lock(g_traceMutex);
+                if (g_trace)
+                    std::fclose(g_trace);
+                g_trace = nullptr;
+            }
             if (figpresent::on())
             {
                 const figpresent::Host host{&figTransfer, &figPresent, &vu1LiveIdle, &figRealPending, &figRealShown};
@@ -532,6 +540,31 @@ namespace kessen2
         kzgsUpdateConfig(g_config); // queued to the GS thread, which applies it between frames
         std::cout << "[gs] internal resolution changed in game: " << g_config.upscale << "x" << std::endl;
         return g_config.upscale;
+    }
+
+    // F9: the GIF packets of the next 12 vsyncs plus EE RAM and scratchpad as they are now (game data: local only).
+    bool gsBugCapture(const std::string &prefix)
+    {
+        if (!g_runtime || g_captureVsyncs.load() > 0)
+            return false;
+        auto save = [&](const char *ext, const uint8_t *data, size_t size)
+        {
+            if (FILE *f = std::fopen((prefix + ext).c_str(), "wb"))
+            {
+                std::fwrite(data, 1, size, f);
+                std::fclose(f);
+            }
+        };
+        save(".ram", g_runtime->memory().getRDRAM(), PS2_RAM_SIZE);
+        save(".spr", g_runtime->memory().getScratchpad(), PS2_SCRATCHPAD_SIZE);
+        std::lock_guard<std::mutex> lock(g_traceMutex);
+        if (g_trace) // K2_GS_TRACE already records everything
+            return true;
+        g_trace = std::fopen((prefix + ".gstrace").c_str(), "wb");
+        if (!g_trace)
+            return false;
+        g_captureVsyncs = 12;
+        return true;
     }
 
     void shutdownGs()

@@ -308,6 +308,17 @@ namespace kessen2
         }
         if (IsKeyPressed(KEY_F12))
             screenshot(); // before the overlay is drawn: screenshots never show it
+        if (IsKeyPressed(KEY_F9)) // bug capture: screenshot, memory and a few frames of drawing data
+        {
+            screenshot();
+            const std::filesystem::path dir = exeDir() / "bugcaptures";
+            std::error_code ec;
+            std::filesystem::create_directories(dir, ec);
+            const std::string prefix = (dir / std::to_string(std::time(nullptr))).string();
+            const bool ok = gsBugCapture(prefix);
+            std::cout << "[player] bug capture " << (ok ? "saved: " : "FAILED: ") << prefix << std::endl;
+            note(ok ? "Bug capture saved" : "Bug capture failed");
+        }
 
         const double now = GetTime();
         if (now - g_fpsTime >= 1.0)

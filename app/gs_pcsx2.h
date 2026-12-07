@@ -24,6 +24,9 @@ namespace kessen2
     // PCSX2 GS is not in use.
     int setGsUpscale(int upscale);
 
+    // F9 bug capture: EE RAM, scratchpad and a short GS packet trace into <prefix>.ram/.spr/.gstrace.
+    bool gsBugCapture(const std::string &prefix);
+
     // After run(): closes kzgs (no-op for the CPU renderer).
     void shutdownGs();
 
