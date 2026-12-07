@@ -3878,3 +3878,16 @@ second GS context: includes back-pressure of the live one).
 - Timing with the replay's GS work on the worker: not shown to meet the bar (N4 69.8% as predeclared, 79.3% post hoc).
 - Untested idea: keep the worker to the VU1 replay (N0: 83 / 95%) and hand the copied kicks to the second GS context
   on its own thread. No strain result (NC invalid). No renderer started.
+
+### Missed motion, examined (2026-12-07, offline; `work/stage5/missed.py`) - corrects the bullet above
+On screen (640x448 around 2048,2048; offset assumed, not read) the three frames barely moved: seq 7601 502 vertices
+(2.0%), 9122 70 (0.3%), 12871 50 (0.1%); the thousands counted before were mostly off screen. The patch reproduces 7%,
+64% and 2% of those. Screenshots about 2 s away show a still-camera officer close-up (255.8 s) and a high battle overview
+(431.1 s). The sparse moved points are not identified (guess: particles or sprites whose motion is in vertex data). In the
+five frames with real on-screen motion (3 to 35% of vertices) the patch reproduces 92 to 99%.
+
+### Drawing off the worker: two facts that change the idea (read from source)
+- `kzgsGifTransfer` only copies into a command ring (`external/kzgs/src/kzgs.cpp:1009`): drawing is already on the GS
+  thread. The 4.4 ms per send is the hand-over itself (not split further).
+- PCSX2's GS here is one global instance (`g_gs_renderer`, `g_gs_device`): a "second GS context" is not available
+  in process. An in-between must go through the same GS, with its registers and buffers kept apart.

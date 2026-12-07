@@ -27,3 +27,20 @@ Fable's verdict: the evidence does not yet support picking A; A vs B is not the 
 7. Effective coverage unstated. ACCEPTED: report non-cut x single-send x on-time x completed per scene from the next run; steady runs (item 4) mean the 60/30 mix is rare inside battles.
 8. Latency cost: displaying mid(N, N+1) needs N+1 first, so the picture is about one game frame later (slack p50 25.8 ms). ACCEPTED as an acceptance criterion for the user, not a routine choice (asked in the morning list).
 Decision: option A stays the working hypothesis, option B is demoted (static shim state), the null-sink only-replay run decides whether A holds. No renderer before that run and the offline vertex test.
+
+## Second Fable challenge, after the null-sink runs (2026-12-07): answers
+1. Heavy sends fail at zero added cost; the pooled share hides it. ACCEPTED and checked on N0/N4 (existing logs). N0 on
+   time by send size: 3-7 MB 99-100%, 8 MB 80%, 9 MB 4%, 10-11 MB 0% (N4: 7 MB 67%, 8 MB 5%). Sends of 8 MB and up are
+   754 of 10,672 blend candidates (7%), 9 MB and up 410 (4%). 0-1 MB are the nothing-written frames.
+2. "4 ms" is not a defined stand-in (timer overhead, ring back-pressure, selection of big sends; GS-thread and GPU cost
+   of twice the draws unmeasured). ACCEPTED; my "about what a same-thread render would cost" is withdrawn.
+3. The model ends at "replay ended": drawing, readback and present are not in it. ACCEPTED.
+4. Dominant unknown: whether a correct full picture can be composed on the one GS (VRAM, buffers and registers are
+   already N+1's; PATH2/3 draws are not replayed). ACCEPTED.
+5. Neither pooled share decides; predeclare a per-scene minimum. ACCEPTED.
+6. Still open: the picture for the user's eye, strain, present path, coverage per scene. ACCEPTED.
+7. Other routes: hold N+1's GIF commands and feed the GS N, mid, N+1 (needs every frame fully redrawn); resume a stopped
+   replay instead of discarding it. ACCEPTED as candidates, both untested.
+**Order from here:** no renderer. (a) the user's call on the heaviest scenes staying at 30; (b) offline picture test with
+Fable's bars (identity control <= 0.1% pixels; mid on N+1's GS state vs on N's state < 1% in 4 of 5 motion frames, plus
+the user's eye); it needs a GIF trace of dumped frames, so one launch, not yet asked or approved.
