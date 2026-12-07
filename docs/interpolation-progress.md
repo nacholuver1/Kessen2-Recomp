@@ -4003,3 +4003,15 @@ only (no blend: this recording has no VU1 input).
 - Left: replays too slow for the window (heavy frames; the user accepted 30 fps there). The `no blend` frames (cuts,
   nothing paired; menus and loading among them) are not broken down by scene.
 
+## Next-step plan (2026-12-07: Fable review, Sonnet web research, Opus plan; not started, user to decide)
+1. **What reaches the screen** (1 launch, no code): the P2 route with `PS2X_PRESENT_NEW_ONLY=1` added. Pass, fixed now:
+   in 5 s battle stretches with at least 140 of 150 in-betweens, `[present]` new_fps median >= 55 and `over_42ms` 0; on
+   course, 60 VBlanks/s, 0 underruns. User watches for tearing and stutter.
+2. **Misses by scene** (offline, P1/P2 logs). Go to 3 only if 60/30 alternation is >= 10% of battle time.
+3. **Hysteresis** (`fig_present.cpp` only, own switch): simulate first (>= 50% fewer switches, <= 5% fewer
+   in-betweens), then an eye A/B (2 launches).
+4. **Before calling it done:** strain run, a second battle route, a HUD/texture-change scene (3 launches), Codex review.
+- Skipped: size gate, GIF hand-over split, game-thread re-profile, deterministic replay, paraLLEl-GS, vertex matching.
+- Research: nothing found for Kessen. `vs-sr-dev/pc-dynastywarriors2` (symbols) and `TheSlackbringer/dw5xl-recomp`
+  (GPL-3.0, PS2Recomp) are the nearest Koei projects; nothing taken.
+
