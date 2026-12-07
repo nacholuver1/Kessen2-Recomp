@@ -1646,7 +1646,7 @@ and no FRAME_1 write at all (`survey.cpp`, `survey_all.log`, 692 frames, each on
   path-2 packets, which T4 showed the replay reproduces exactly) and rendered (kzgs_replay, software GS, 51 s). Then 5
   screenshots of the live run, spread over the window, were searched among all frames (`match_shots.py`). Each screenshot
   was resized to 640x448 with the HUD banner and button bar masked: the log does not carry them (minimap: drawn and
-  matching).
+  matching). **[Wrong, corrected 2026-12-07: the log has these draws; their textures are not in it. See "Data path".]**
 
   | screenshot | best frame | mean abs diff | best other view (more than 3 frames away) | median |
   |---|---|---|---|---|
@@ -3910,7 +3910,7 @@ frames after A. 10 centers spread over the upper half of motion; 8 warm-up frame
 first k, <= 0.1% pixels in every case; frames k+3 to k+7 equal the unmodified render, <= 0.1%. It tests late drawing
 only (no blend: this recording has no VU1 input).
 
-### Picture test, result (2026-12-07; `work/stage5/pictest.py`, `pictest_neg.py`, `hudtest.py`): PASS on every bar
+### Picture test, result (offline drawing approximation only; limits in "Data path" below) (2026-12-07; `work/stage5/pictest.py`, `pictest_neg.py`, `hudtest.py`): PASS on every bar
 | | software GS | D3D11 2x |
 |---|---|---|
 | identity: late A = first A | 10/10 (0 pixels differ) | 10/10 |
@@ -3922,8 +3922,27 @@ only (no blend: this recording has no VU1 input).
   changed nothing, so that control showed nothing.
 - The mid is a different picture from A (66-92% of pixels) and closer to the next frame (mean difference 1.6-3.8 vs
   4.9-6.1 for holding A). Sheet `work/stage5/pictest/inbetween-sheet.png`: looks correct to me; the user's eye is open.
-- **So the feared state problem did not appear:** each frame carries what it needs, and drawing an old frame late
-  harms nothing that follows (in these scenes).
+- **Corrected:** earlier text here said each frame carries what it needs and a late draw harms nothing. HUD textures
+  are resident from earlier frames, and in all 10 moments the PATH2 uploads of 1 KB or more were identical two frames
+  later, so the identity result could not have failed through a texture change. Shown only for unchanged textures.
 - **Found, and open:** a late draw lands in the buffer of its own parity, which by then holds N+1 waiting to be shown.
   The runtime must give the in-between its own buffer (redirect FRAME in the set-up) or draw it before N+1's stream.
-- Not covered: a blended picture in a HUD scene; scene changes; effects not in these scenes; readback and present.
+- Not covered: a blended picture in a HUD scene; scene or texture changes; effects not in these scenes; the upscaled
+  image (the D3D11 2x run was compared after readback to 640x448 GS memory); PCRTC, widescreen, readback, present.
+
+### Data path of the picture test (traced 2026-12-07 at the user's request; `work/stage5/trace/`)
+1. **Capture:** 692 single frames (not pairs), one session the user played, Chang Ban Po, mostly the formation view.
+   Throwaway logger build (`work/drawlist/idlog.patch`), VU1 inline (live uses the worker thread): sends, VU1 memory at
+   the start, kicks, non-PATH1 packets. No GS memory, GS or display registers, FBRST. Offline replay of the input is
+   byte-identical on all 692 (T4). Logging slowed the game: 133 triples had even 2-vsync steps; the picture test took
+   10 spread over the upper half by motion. Each mid blends over 4 vsyncs (live design: 2).
+2. **State:** geometry and PATH2 uploads are the frame's own. The per-frame set-up and clear (22 PATH3 packets) come from
+   another recording (`battle_tail.trace`), forced to one buffer; privileged registers are zeros; GS memory is empty plus
+   8 warm-up frames. The runtime replay holds no PATH3 either: it must issue the set-up and clear itself.
+3. **Textures:** scene textures are re-sent each frame (a frame on a cold GS is pixel-identical); HUD textures are
+   resident. No resource change was crossed by any test.
+4. **HUD:** the captured frame does contain the HUD draws: on GS memory borrowed from the full recording (w2 history) the
+   banner, strength bar and button hints appear (`trace/hudstate.png`). The capture alone cannot reproduce it.
+5. **Presentation:** live = GS thread, two alternating buffers, PCRTC with real display registers, scaled readback to the
+   window, droppable presents. Offline = one buffer, GS memory decoded at 640x448. An approximation of drawing, not of
+   presentation. Widescreen and aspect not exercised.
