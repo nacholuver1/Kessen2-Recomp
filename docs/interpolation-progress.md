@@ -3986,3 +3986,20 @@ only (no blend: this recording has no VU1 input).
 - Not shown: what reaches the monitor (the window loop is not locked to guest vsyncs), any other scene or route, a long
   session, Codex review (limit resets Dec 23).
 
+### Fallback stretches: P2 (written before the run)
+- Seen in P1: the worker claimed the helper's result once and dropped the frame when it was not ready (`late 3055` of
+  14,970). Change (K2_FIG_PRESENT only): it waits for that pair while idle, at most 12 ms, ended by a stop.
+- Also measured (`[figlate]`): for each missed middle vsync, was the in-between ready before the next live packet.
+- Pass: `late` below 1,000; in-betweens shown above P1's 8,061; guest VBlanks/s median 60, no underruns; on course.
+- Next step rule: if 50% or more of the remaining misses were "ready before the next frame drew", present them late (at
+  that first packet); otherwise leave timing alone.
+- **Result (P2, exe 05:16:21; `work/int-runP2.log`): pass, small gain.** On course; median 60.0 VBlanks/s, 0 underruns.
+  Helper `late` 3,055 -> 0, but most of those frames had nothing to blend anyway (`no blend` 2,623 -> 5,565).
+  In-betweens shown 8,061 -> 8,406. State hash differ 0; stop latency max 2.0 ms.
+- Of 9,402 frames with a patch, 8,406 were shown (89%); 325 replays were stopped by the next send.
+- **Late presentation: no.** Only 23 of 6,469 misses were ready before the next frame drew (587 ready after, the rest
+  not ready); the next frame starts about 0.06 ms after the middle vsync. An in-between must be ready by that vsync. (Sonnet review:
+  the probe can only over-count the 23, so the answer stands.)
+- Left: replays too slow for the window (heavy frames; the user accepted 30 fps there). The `no blend` frames (cuts,
+  nothing paired; menus and loading among them) are not broken down by scene.
+

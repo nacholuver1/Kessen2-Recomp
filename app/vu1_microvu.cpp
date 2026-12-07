@@ -676,8 +676,20 @@ namespace kessen2
             bool hr_claimedNoBlend = false;                   // null sink: claimed, but a cut or nothing written
             if (g_helper && g_delay)
             {
-                // R2-3: claim the helper's patched copy for this candidate. Never waits: none ready = late.
+                // R2-3: claim the helper's patched copy for this candidate. None ready = late.
+                // K2_FIG_PRESENT: the worker is idle here, so it waits for this pair (at most 12 ms) and gives way as
+                // soon as live work asks it to stop.
                 std::unique_ptr<fighelper::Result> hr = g_helper->take();
+                if (figpresent::on())
+                {
+                    const uint64_t until = fighelper::nowNs() + 12000000u;
+                    while ((!hr || hr->seq < g_cand.seq) && !stop.load(std::memory_order_acquire) && fighelper::nowNs() < until)
+                    {
+                        std::this_thread::yield();
+                        if (auto next = g_helper->take())
+                            hr = std::move(next);
+                    }
+                }
                 if (!hr)
                     ++g_hLate;
                 else if (hr->seq < g_cand.seq)

@@ -82,6 +82,53 @@ namespace kessen2::figpresent
                 g_set[g_cur.fbp == 0u ? 0 : 1] = g_cur;
         }
 
+        // How late is a missed in-between? For a frame with none at its middle vsync: was it ready before the next live
+        // packet (the next frame starting to draw into that buffer), after it, or not at all by the next middle vsync?
+        uint64_t nowNs()
+        {
+            return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count());
+        }
+        struct Ready
+        {
+            std::atomic<uint64_t> frame{~0ull}, ns{0};
+        } g_ready[64];
+        std::atomic<bool> g_armed{false};
+        std::atomic<uint64_t> g_firstNs{0}; // first live packet after the missed middle vsync
+        uint64_t g_missFrame = ~0ull, g_missNs = 0;
+        struct Late
+        {
+            uint64_t inTime = 0, after = 0, never = 0, bucket[5] = {}; // bucket: in-time ones by ms late <2 <4 <8 <16 more
+            double startMsSum = 0;
+            uint64_t starts = 0;
+        } g_late;
+
+        void resolveMiss()
+        {
+            if (g_missFrame == ~0ull)
+                return;
+            g_armed.store(false);
+            const uint64_t first = g_firstNs.load();
+            if (first != 0u)
+            {
+                g_late.startMsSum += (first - g_missNs) / 1e6;
+                ++g_late.starts;
+            }
+            const Ready &r = g_ready[g_missFrame % 64u];
+            if (r.frame.load(std::memory_order_acquire) != g_missFrame)
+                ++g_late.never;
+            else if (const uint64_t t = r.ns.load(); first != 0u && t >= first)
+                ++g_late.after;
+            else
+            {
+                ++g_late.inTime;
+                const double ms = t > g_missNs ? (t - g_missNs) / 1e6 : 0.0;
+                ++g_late.bucket[ms < 2 ? 0 : ms < 4 ? 1 : ms < 8 ? 2 : ms < 16 ? 3 : 4];
+            }
+            g_missFrame = ~0ull;
+        }
+
         void report()
         {
             if (g_n.vsyncs % 300u != 0u)
@@ -94,6 +141,14 @@ namespace kessen2::figpresent
                          (unsigned long long)g_n.mids, (unsigned long long)g_n.dropped, (unsigned long long)g_n.noMid,
                          (unsigned long long)g_n.stale, (unsigned long long)g_n.notQuiet, (unsigned long long)g_n.busy,
                          (unsigned long long)g_n.noSetup, (unsigned long long)g_n.realPending, g_n.injectMsMax);
+            std::fprintf(stderr,
+                         "[figlate] ready before the next frame drew=%llu (ms late <2:%llu <4:%llu <8:%llu <16:%llu more:%llu) "
+                         "ready after=%llu not ready=%llu | next frame starts %.2f ms after the middle vsync (n=%llu)\n",
+                         (unsigned long long)g_late.inTime, (unsigned long long)g_late.bucket[0],
+                         (unsigned long long)g_late.bucket[1], (unsigned long long)g_late.bucket[2],
+                         (unsigned long long)g_late.bucket[3], (unsigned long long)g_late.bucket[4],
+                         (unsigned long long)g_late.after, (unsigned long long)g_late.never,
+                         g_late.starts ? g_late.startMsSum / g_late.starts : 0.0, (unsigned long long)g_late.starts);
             g_n.injectMsMax = 0;
         }
 
@@ -106,6 +161,14 @@ namespace kessen2::figpresent
             const Setup &set = g_set[fbp == 0 ? 0 : 1];
             // At the flip that showed N (count F), N's send was queued at F-2 and N+1's at F-1.
             bool shown = false;
+            resolveMiss();
+            if (!mid || mid->frame + 2u != g_tracker.flips())
+            {
+                g_missFrame = g_tracker.flips() - 2u;
+                g_missNs = nowNs();
+                g_firstNs.store(0u);
+                g_armed.store(true);
+            }
             if (!mid)
                 ++g_n.noMid;
             else if (mid->frame + 2u != g_tracker.flips())
@@ -154,12 +217,17 @@ namespace kessen2::figpresent
 
     void publish(std::unique_ptr<Mid> mid)
     {
+        Ready &r = g_ready[mid->frame % 64u];
+        r.ns.store(nowNs());
+        r.frame.store(mid->frame, std::memory_order_release);
         delete g_box.exchange(mid.release(), std::memory_order_acq_rel);
     }
 
     void onPacket(int path, const uint8_t *data, uint32_t bytes)
     {
         g_livePackets.fetch_add(1u, std::memory_order_release);
+        if (g_armed.load(std::memory_order_relaxed) && g_armed.exchange(false))
+            g_firstNs.store(nowNs());
         if (path != 3)
             return;
         std::lock_guard<std::mutex> lock(g_setupLock);
