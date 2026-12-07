@@ -182,3 +182,5 @@ How close shown pictures came to their deadline was not logged; it is now (`[fig
   flicker, wrong limb positions or how the motion feels.
 - User's judgement (2026-12-07, the 75 s volley clip, over Remote Control): "It looks outstanding".
   Smoothness live on the PC not yet judged.
+- User, live on the PC (2026-12-07): six different special attacks played, "looks and feels great".
+  Which attacks, and the run's speed and sound lines, were not checked against this.
