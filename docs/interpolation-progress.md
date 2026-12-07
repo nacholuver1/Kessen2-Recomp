@@ -4087,3 +4087,8 @@ that late values are positive.
   on the new paths; a planted fault (16-byte V3-32 store) is caught. Sonnet review: no findings. Codex: after Dec 23.
 - Run S7, limits written before it: on course, 60 VBlanks/s, 0 underruns; late single misses (`work/stage5/why.py`,
   S6: 283) at most 140. More than 140 = the estimate was wrong.
+
+**S7 result (2026-12-07, one run, same route, path "full" like S6): PASS.** 60.0 VBlanks/s, 0 underruns, 0 dropped.
+Late single misses 283 -> 90 (limit 140); all late 712 -> 117; all single misses 418 -> 222 (now mostly "next frame
+already drawing", 117). Mean replay 9.7 -> 7.4 ms (offline prediction: 2.2 less). In-betweens shown 8,049 (by flip
+14,973) -> 8,771 (by flip 14,824). Compared with an earlier run, not ABBA. Not judged by eye.
