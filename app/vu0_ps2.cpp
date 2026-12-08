@@ -1,8 +1,8 @@
 // The toolkit's sceVu0 handlers use host floats: an exponent-255 word (an ordinary number on the PS2) is NaN here, so
-// garbage that the PS2 multiplies by 0 survives. For the vertex blend, matrix apply and rotation functions the game's
+// garbage that the PS2 multiplies by 0 survives. For the vertex blend, matrix apply, rotation, normalize, divide and dot product functions the game's
 // own copies run instead (recompiled with PS2 float rules; the audit set, tools/py/make_audit_set.py).
-// With diagnostics on (PS2X_PERF_LOG) the old handler runs too, until a line is logged for that function saying it
-// would have made a NaN.
+// With diagnostics on (PS2X_PERF_LOG) the old handler runs too (first million calls), until a line is logged for that function saying it
+// would have made a NaN, or zero where the game's code gives a value.
 #include "vu0_ps2.h"
 
 #include "ps2_runtime.h"
@@ -28,6 +28,10 @@ namespace ps2_stubs
     void sceVu0RotMatrixY(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceVu0RotMatrixZ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
     void sceVu0RotMatrix(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void sceVu0InnerProduct(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void sceVu0Normalize(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void sceVu0DivVector(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
+    void sceVu0DivVectorXYZ(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime);
 }
 
 namespace
@@ -37,9 +41,13 @@ namespace
         const char *name;
         uint32_t start, end;                      // guest range: the entry and any resume points inside it
         PS2Runtime::RecompiledFunction old;       // the toolkit's handler, nullptr: nothing to compare
-        uint32_t words;                           // size of the result at $a0
+        uint32_t words;                           // size of the result at $a0; 0: the result is $f0
     };
     constexpr Function kFunctions[] = {
+        {"sceVu0InnerProduct", 0x00127990u, 0x001279B8u, ps2_stubs::sceVu0InnerProduct, 0},
+        {"sceVu0Normalize", 0x001279B8u, 0x001279ECu, ps2_stubs::sceVu0Normalize, 4},
+        {"sceVu0DivVector", 0x00127AA8u, 0x00127AC8u, ps2_stubs::sceVu0DivVector, 4},
+        {"sceVu0DivVectorXYZ", 0x00127AC8u, 0x00127AE8u, ps2_stubs::sceVu0DivVectorXYZ, 4},
         {"sceVu0ApplyMatrix", 0x001278F8u, 0x00127924u, ps2_stubs::sceVu0ApplyMatrix, 4},
         {"sceVu0InterVector", 0x00127AE8u, 0x00127B10u, ps2_stubs::sceVu0InterVector, 4},
         {"sceVu0InterVectorXYZ", 0x00128458u, 0x00128484u, ps2_stubs::sceVu0InterVectorXYZ, 4},
@@ -53,18 +61,21 @@ namespace
     PS2Runtime::RecompiledFunction g_game[kCount] = {};
     bool g_reported[kCount] = {}; // game thread only
     bool g_compare = false;
+    uint32_t g_compared[kCount] = {};              // game thread only
+    constexpr uint32_t kCompareCalls = 1000000u;   // per function: the comparison costs time on hot ones
 
     template <size_t I>
     void checked(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
     {
         const Function &f = kFunctions[I];
         const uint32_t dst = getRegU32(ctx, 4), ra = getRegU32(ctx, 31);
-        uint8_t *to = !g_compare || g_reported[I] ? nullptr : getMemPtr(rdram, dst);
+        uint8_t *to = !g_compare || g_reported[I] || g_compared[I] >= kCompareCalls ? nullptr : getMemPtr(rdram, dst); // $a0: the output, or an input when words is 0
         if (!to)
         {
             g_game[I](rdram, ctx, runtime);
             return;
         }
+        ++g_compared[I];
         uint32_t before[16], old[16], now[16];
         std::memcpy(before, to, f.words * 4);
         static const auto copy = std::make_unique<R5900Context>(); // reused: no allocation per call
@@ -76,11 +87,17 @@ namespace
         if (ctx->pc != ra)
             return;
         std::memcpy(now, to, f.words * 4);
-        for (uint32_t i = 0; i < f.words; ++i)
+        if (!f.words)
         {
-            float was;
+            std::memcpy(&old[0], &copy->f[0], 4);
+            std::memcpy(&now[0], &ctx->f[0], 4);
+        }
+        for (uint32_t i = 0; i < (f.words ? f.words : 1u); ++i)
+        {
+            float was, is;
             std::memcpy(&was, &old[i], 4);
-            if (old[i] != now[i] && std::isnan(was))
+            std::memcpy(&is, &now[i], 4);
+            if (old[i] != now[i] && (std::isnan(was) || (was == 0.0f && std::fabs(is) > 0.001f)))
             {
                 g_reported[I] = true;
                 std::cout << "[vu0ps2] " << f.name << " from 0x" << std::hex << ra << ": the old handler gave " << old[i]

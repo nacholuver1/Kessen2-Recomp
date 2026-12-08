@@ -26,6 +26,8 @@ namespace kessen2
 
     // F9 bug capture: EE RAM, scratchpad and a short GS packet trace into <prefix>.ram/.spr/.gstrace.
     bool gsBugCapture(const std::string &prefix);
+    // The last 8 pictures presented, oldest first: R real, I in-between. The screen may lag these by a picture or two.
+    std::string gsRecentPictures();
 
     // After run(): closes kzgs (no-op for the CPU renderer).
     void shutdownGs();

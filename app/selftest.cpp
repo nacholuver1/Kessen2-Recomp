@@ -149,6 +149,43 @@ namespace kessen2
             run("sceVu0ApplyMatrix (garbage row, w 0)", kApply, kA, kB);
             run("sceVu0InterVector (garbage at weight 0)", kInter, kA, kB);
         }
+        // Normalize, divide and dot product where the toolkit's handlers differed (vu0_ps2.cpp).
+        {
+            constexpr uint32_t kDot = 0x00127990u, kNorm = 0x001279B8u, kDiv = 0x00127AA8u, kDivXyz = 0x00127AC8u;
+            constexpr uint32_t kOut = 0x01FE0200u, kA = 0x01FE0240u, kB = 0x01FE0280u;
+            uint8_t *rdram = rt.memory().getRDRAM();
+            auto run = [&](uint32_t address, const float (&a)[4], const uint32_t (&b)[4], float divisor)
+            {
+                std::memcpy(rdram + kA, a, 16);
+                std::memcpy(rdram + kB, b, 16);
+                std::memset(rdram + kOut, 0, 16);
+                auto ctx = std::make_unique<R5900Context>();
+                ctx->vu0_vf[0] = _mm_set_ps(1.0f, 0.0f, 0.0f, 0.0f);
+                ctx->r[4] = _mm_set_epi64x(0, address == kDot ? kA : kOut);
+                ctx->r[5] = _mm_set_epi64x(0, address == kDot ? kB : kA);
+                ctx->r[29] = _mm_set_epi64x(0, kStackTop);
+                ctx->r[31] = _mm_set_epi64x(0, kReturnMark);
+                ctx->f[12] = divisor;
+                ctx->pc = address;
+                rt.lookupFunction(address)(rdram, ctx.get(), &rt);
+                float out = 0.0f;
+                if (address == kDot)
+                    std::memcpy(&out, &ctx->f[0], 4);
+                else
+                    std::memcpy(&out, rdram + kOut, 4);
+                return ctx->pc == kReturnMark ? out : -1.0f;
+            };
+            const float tiny[4] = {1.0e-7f, 0.0f, 0.0f, 0.0f}, one[4] = {1.0f, 2.0f, 3.0f, 0.0f}, lead0[4] = {0.0f, 1.0f, 2.0f, 0.0f};
+            const uint32_t dot[4] = {0x7fdb7045u, 0x40400000u, 0x40800000u, 0}; // (exponent 255, 3, 4)
+            float got = run(kNorm, tiny, dot, 0.0f);
+            check("sceVu0Normalize (length 1e-7), x", std::fabs(got - 1.0f) < 0.001f, got, 1.0);
+            got = run(kDot, lead0, dot, 0.0f);
+            check("sceVu0InnerProduct (garbage times 0)", got == 11.0f, got, 11.0);
+            got = run(kDiv, one, dot, 0.0f);
+            check("sceVu0DivVector (by 0), x is the PS2 maximum", got > 3.0e38f, got, 3.40282e38);
+            got = run(kDivXyz, one, dot, 0.0f);
+            check("sceVu0DivVectorXYZ (by 0), x is the PS2 maximum", got > 3.0e38f, got, 3.40282e38);
+        }
         std::cout << "[selftest] " << (failures ? "FAILED" : "passed") << " (" << failures << " failures)" << std::endl;
         // Part 2: bound host handlers against the game's own copies. A mismatch is a finding to
         // read, not necessarily a bug (rand keeps its own state), so it does not fail the exit code.

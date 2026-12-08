@@ -138,6 +138,7 @@ namespace kessen2
         // Without K2_GS_TRACE_MARKS the trace is as before: type 1 and 2 only, same bytes.
         std::atomic<std::thread::id> g_gameThread{};
         std::atomic<int> g_captureVsyncs{0}; // F9 bug capture: vsyncs left to record
+        std::atomic<uint32_t> g_presentKinds{0}; // one bit per picture presented, newest in bit 0; 1 = in-between
 
         void traceMarkLocked() // g_traceMutex held, g_trace open
         {
@@ -277,8 +278,13 @@ namespace kessen2
             if (figpresent::on())
             {
                 const figpresent::Host host{&figTransfer, &figPresent, &vu1LiveIdle, &figRealPending, &figRealShown};
+                const uint64_t shownBefore = figpresent::shownCount();
                 if (figpresent::onVsync(host, g_privRegs, field))
+                {
+                    if (figpresent::shownCount() != shownBefore)
+                        g_presentKinds = (g_presentKinds.load() << 1) | 1u;
                     return; // the in-between was presented at this vsync
+                }
             }
             // Most VBlanks while the game waits show the frame already presented: no new packets and
             // the same display registers. Presenting it again would cost a full GS vsync.
@@ -297,6 +303,7 @@ namespace kessen2
                 return;
             }
             g_packetsSinceVsync.store(0u, std::memory_order_relaxed);
+            g_presentKinds = g_presentKinds.load() << 1;
             g_realVsync = g_vsyncs.load(std::memory_order_relaxed);
             std::memcpy(g_lastDisplayRegs, g_privRegs, sizeof(g_lastDisplayRegs));
             g_presentedOnce = true;
@@ -540,6 +547,15 @@ namespace kessen2
         kzgsUpdateConfig(g_config); // queued to the GS thread, which applies it between frames
         std::cout << "[gs] internal resolution changed in game: " << g_config.upscale << "x" << std::endl;
         return g_config.upscale;
+    }
+
+    std::string gsRecentPictures()
+    {
+        const uint32_t kinds = g_presentKinds.load();
+        std::string s;
+        for (int i = 7; i >= 0; --i)
+            s += (kinds >> i) & 1u ? 'I' : 'R';
+        return s;
     }
 
     // F9: the GIF packets of the next 12 vsyncs plus EE RAM and scratchpad as they are now (game data: local only).

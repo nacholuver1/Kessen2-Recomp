@@ -1303,11 +1303,20 @@ insert near 3% of samples.
 7. (2026-12-07, seen once by the user, not easily repeated; cause unknown) Face broken in a letterboxed charge scene:
    the gold-armoured general's face skin is torn and displaced, eyeballs and teeth stand out; other faces fine. Same
    shape in two screenshots 2 s apart (Release/Screenshots/Kessen2_2026-12-07_17-50-17.png, -19.png), Smooth 60 on.
+   Seen again the same day on build 82a535f, no capture.
+
+8. (2026-12-07, user: "caused some slowdown") Fire Castles attack, 6x, Smooth 60 on
+   (Kessen2_2026-12-07_18-53-57.png): host fps fell to about 28-47 for about 15 s, around the screenshot; game held
+   60.0 VBlank/s and 30 game fps, no audio underruns or drops; VU1 programs about doubled and caught_up reached 41%.
+   Cause (CPU or GPU) not measured.
 
 - Note 7 follow-up (2026-12-07): blend, apply and rotation sceVu0 functions now run the game's own code
   (app/vu0_ps2.cpp); not shown to be the face bug. With Diagnostics on, a `[vu0ps2]` log line says an old handler would
   have made a NaN. F9 saves a bug capture (Release/bugcaptures); gate or remove it before any release.
-- On hold by the user until other bugs show up: Normalize / DivVector / InnerProduct (host floats), then the translated
+- 2026-12-07, user asked: Normalize / DivVector(XYZ) / InnerProduct now run the game's own code; F12 with Diagnostics on
+  also writes a bug capture and logs the last pictures (R real, I in-between). Built 19:51; self-test passed (12 of 12 replaced); not yet played.
+  Comparison capped at 1,000,000 calls per function. Previous exe: work/build/kessen2-82a535f.exe.
+- On hold by the user until other bugs show up: the translated
   instructions (EE compares, CVT.W.S rounding, VDIV/VSQRT, VCLIP, VFTOI, VMAX/VMINI; upstream PRs #383 #318 #317 #321 #293).
 
 User's answers (2026-12-04):

@@ -14,6 +14,7 @@
 #include "raylib.h"
 #include "rlgl.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -306,18 +307,23 @@ namespace kessen2
             else
                 note("Internal resolution needs the PCSX2 renderer");
         }
-        if (IsKeyPressed(KEY_F12))
-            screenshot(); // before the overlay is drawn: screenshots never show it
-        if (IsKeyPressed(KEY_F9)) // bug capture: screenshot, memory and a few frames of drawing data
+        // F12: screenshot. F9, or F12 with Diagnostics on: a bug capture too (memory and a few frames of drawing data).
+        const bool f9 = IsKeyPressed(KEY_F9);
+        if (f9 || IsKeyPressed(KEY_F12))
         {
-            screenshot();
-            const std::filesystem::path dir = exeDir() / "bugcaptures";
-            std::error_code ec;
-            std::filesystem::create_directories(dir, ec);
-            const std::string prefix = (dir / std::to_string(std::time(nullptr))).string();
-            const bool ok = gsBugCapture(prefix);
-            std::cout << "[player] bug capture " << (ok ? "saved: " : "FAILED: ") << prefix << std::endl;
-            note(ok ? "Bug capture saved" : "Bug capture failed");
+            const std::string pictures = gsRecentPictures();
+            screenshot(); // before the overlay is drawn: screenshots never show it
+            if (f9 || std::getenv("PS2X_PERF_LOG"))
+            {
+                const std::filesystem::path dir = exeDir() / "bugcaptures";
+                std::error_code ec;
+                std::filesystem::create_directories(dir, ec);
+                const std::string prefix = (dir / std::to_string(std::time(nullptr))).string();
+                const bool ok = gsBugCapture(prefix);
+                std::cout << "[player] bug capture " << (ok ? "saved: " : "FAILED: ") << prefix
+                          << " | last pictures (R real, I in-between): " << pictures << std::endl;
+                note(ok ? "Screenshot and bug capture saved" : "Screenshot saved (no new capture)");
+            }
         }
 
         const double now = GetTime();
