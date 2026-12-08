@@ -10,20 +10,22 @@
 
 namespace kessen2::figinterp
 {
-    // One figure part as the entry-0 programs receive it: one matrix upload (rigid, slot 31 or 71) or three
-    // (skinned: 31/35/39 or 71/75/79 = bone 1 world, constant bind offset, bone 3 world), then its vertex blocks.
+    // One figure part as the entry-0 programs receive it, then its vertex blocks:
+    // one matrix upload (rigid, slot 31 or 71), three (two bones: 31/35/39 or 71/75/79 = bone world, constant bind
+    // offset, bone world) or eight (four bones, faces and hands: 35..63 or 75..103 = bind, bone world, four times).
     struct Part
     {
-        uint32_t matOffset[3] = {};   // byte offset of each matrix payload in the send (V4-32, 4 quadwords)
-        float mat[3][16] = {};        // as uploaded: rows are quadwords, row-vector convention (p' = p x M)
+        uint32_t matOffset[8] = {};   // byte offset of each matrix payload in the send (V4-32, 4 quadwords)
+        float mat[8][16] = {};        // as uploaded: rows are quadwords, row-vector convention (p' = p x M)
         uint8_t matCount = 0;
+        bool fourBone = false;        // first upload at slot 35 or 75 (bones are the odd entries, only when all 8 came)
         bool patchable = true;        // every matrix UNPACK had no mask and STMOD 0: its payload is plain floats
         uint64_t label = 0;           // mesh label: matrix count, vertex count per block, first model vertices
         uint32_t vertexCount = 0;
         float model[6][3] = {};       // first <= 6 model-space vertices
         uint8_t modelCount = 0;
         uint64_t program = 0;         // hash of the 0x800 code bytes at entry 0 when the run started
-        float centroid[3] = {};       // world centroid of model[] through matrix 1 (set by computeWorld)
+        float centroid[3] = {};       // world centroid of model[] (set by computeWorld, which picks the matrix)
         float world[6][3] = {};
     };
 
@@ -88,6 +90,9 @@ namespace kessen2::figinterp
         uint32_t camerasWritten = 0;
         uint32_t vpFirstWritten = 0; // VP-first address-0 blocks (zeroBlocks) given the blended VP
         bool cut = false;
+        uint32_t mixedParts = 0;       // parts with some bones blended and some left at B
+        uint32_t wouldHoldFigures = 0; // count only: figures with a part not fully blended
+        bool wouldHoldPicture = false; // count only: such a figure has a four-bone part
     };
     size_t patchSend(std::vector<uint8_t> &bytes, const SendScan &b, const SendScan &a, const std::vector<int> &pairs,
                      float t, PatchStats &stats);

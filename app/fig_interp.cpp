@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -228,6 +229,40 @@ namespace kessen2::figinterp
         }
     }
 
+    namespace
+    {
+        // Which uploads of a part are moving bone matrices (the others are constant binds and are never written).
+        // A four-bone part that did not get all eight uploads is not understood: nothing of it is written.
+        bool isBone(const Part &p, int m)
+        {
+            if (p.matCount == 8)
+                return (m & 1) != 0;
+            if (p.fourBone && p.matCount > 1)
+                return false;
+            return p.matCount != 3 || m != 1;
+        }
+
+        // The counters below cost time, so they run only with diagnostics on.
+        bool boneCountsOn()
+        {
+            static const bool on = std::getenv("PS2X_PERF_LOG") != nullptr;
+            return on;
+        }
+
+        // One line per 300 patchSend calls (one per in-between unless a control or dump arm is on).
+        void logBones(const PatchStats &st)
+        {
+            static std::atomic<uint64_t> pictures{0}, mixed{0}, figures{0}, holds{0};
+            mixed += st.mixedParts;
+            figures += st.wouldHoldFigures;
+            holds += st.wouldHoldPicture ? 1u : 0u;
+            if (++pictures % 300u == 0u)
+                std::fprintf(stderr, "[figbones] patches=%llu mixed_parts=%llu would_hold_figures=%llu would_hold_pictures=%llu\n",
+                            static_cast<unsigned long long>(pictures.load()), static_cast<unsigned long long>(mixed.load()),
+                            static_cast<unsigned long long>(figures.load()), static_cast<unsigned long long>(holds.load()));
+        }
+    }
+
     SendScan scanSend(const uint8_t *b, size_t size, const uint8_t *codeIn)
     {
         SendScan out;
@@ -237,6 +272,7 @@ namespace kessen2::figinterp
         int part = -1;          // index in out.parts of the part being filled
         uint32_t lastDest = 0, nuv = 0;
         std::vector<uint64_t> countHash; // per part: running hash of the vertex block counts
+        out.parts.reserve(size / 1024u); // Part is large: avoid regrowth copies in big sends
         size_t p = 0;
         while (p + 4 <= size)
         {
@@ -307,14 +343,20 @@ namespace kessen2::figinterp
                 }
                 else if (prog && kind == 0x6Cu && n == 4u && !tops)
                 {
-                    const bool cont = part >= 0 && out.parts[part].vertexCount == 0 && out.parts[part].matCount < 3 &&
-                                      (dest == 35u || dest == 39u || dest == 75u || dest == 79u) && dest == lastDest + 4u;
+                    bool cont = false;
+                    if (part >= 0 && out.parts[part].vertexCount == 0 && dest == lastDest + 4u)
+                    {
+                        const Part &cur = out.parts[part];
+                        cont = cur.fourBone ? cur.matCount < 8
+                                            : cur.matCount < 3 && (dest == 35u || dest == 39u || dest == 75u || dest == 79u);
+                    }
                     if (!cont)
                     {
                         out.parts.emplace_back();
                         countHash.push_back(kFnvBasis);
                         part = static_cast<int>(out.parts.size()) - 1;
                         out.parts[part].program = prog;
+                        out.parts[part].fourBone = dest == 35u || dest == 75u;
                     }
                     Part &pt = out.parts[part];
                     const uint8_t k = pt.matCount++;
@@ -360,7 +402,9 @@ namespace kessen2::figinterp
 
     void computeWorld(Part &pt)
     {
-        const float *m = pt.mat[0]; // skinned parts: bone 1 is world space (s4_skin*.py)
+        // Two-bone parts: bone 1 is world space (s4_skin*.py). Four-bone parts: the last bone, as measured on the
+        // captures (every chunk found its partner with it).
+        const float *m = pt.mat[pt.matCount == 8 ? 7 : 0];
         double c[3] = {};
         for (int v = 0; v < pt.modelCount; ++v)
         {
@@ -778,8 +822,8 @@ namespace kessen2::figinterp
             const Part &pb = b.parts[i], &pa = a.parts[pairs[i]];
             for (int m = 0; m < pb.matCount && m < pa.matCount; ++m)
             {
-                if (pb.matCount == 3 && m == 1)
-                    continue; // the constant bind offset
+                if (!isBone(pb, m))
+                    continue; // a constant bind
                 const Key k = keyOf(pb.mat[m]), from = keyOf(pa.mat[m]);
                 auto it = byBytes.find(k);
                 if (it != byBytes.end())
@@ -798,7 +842,7 @@ namespace kessen2::figinterp
         for (const Part &pb : b.parts)
             for (int m = 0; m < pb.matCount; ++m)
             {
-                if (pb.matCount == 3 && m == 1)
+                if (!isBone(pb, m))
                     continue;
                 auto it = byBytes.find(keyOf(pb.mat[m]));
                 if (it == byBytes.end())
@@ -816,6 +860,59 @@ namespace kessen2::figinterp
                 }
             }
         st.matricesWritten += static_cast<uint32_t>(written);
+        // Count only (no change to the picture): how often would "hold every figure that is not fully blended" act?
+        // Figures = parts joined by shared bone bytes.
+        if (boneCountsOn())
+        {
+            std::vector<int> root(b.parts.size());
+            for (size_t i = 0; i < root.size(); ++i)
+                root[i] = static_cast<int>(i);
+            auto find = [&root](int i)
+            {
+                while (root[i] != i)
+                    i = root[i] = root[root[i]];
+                return i;
+            };
+            std::unordered_map<Key, int, KeyHash> owner;
+            std::vector<uint8_t> partial(b.parts.size(), 0);
+            for (size_t i = 0; i < b.parts.size(); ++i)
+            {
+                const Part &pb = b.parts[i];
+                int bones = 0, done = 0;
+                for (int m = 0; m < pb.matCount; ++m)
+                {
+                    if (!isBone(pb, m))
+                        continue;
+                    ++bones;
+                    const Key k = keyOf(pb.mat[m]);
+                    const auto it = byBytes.find(k);
+                    if (it != byBytes.end() && !it->second.conflict && !it->second.failed && pb.patchable &&
+                        fits(pb.matOffset[m], 64))
+                        ++done;
+                    const auto o = owner.emplace(k, static_cast<int>(i));
+                    if (!o.second)
+                        root[find(static_cast<int>(i))] = find(o.first->second);
+                }
+                if (done != 0 && done != bones)
+                    ++st.mixedParts;
+                partial[i] = pb.vertexCount != 0u && (bones == 0 || done != bones);
+            }
+            std::vector<uint8_t> held(b.parts.size(), 0), detailed(b.parts.size(), 0);
+            for (size_t i = 0; i < b.parts.size(); ++i)
+            {
+                const int r = find(static_cast<int>(i));
+                held[r] |= partial[i];
+                detailed[r] |= b.parts[i].fourBone;
+            }
+            for (size_t i = 0; i < b.parts.size(); ++i)
+                if (held[i])
+                {
+                    ++st.wouldHoldFigures;
+                    if (detailed[i])
+                        st.wouldHoldPicture = true;
+                }
+            logBones(st);
+        }
         for (const CameraBlock &c : b.cameras)
             if (c.patchable && fits(c.offset, 128) && std::memcmp(c.q[0], b.cameras[0].q[0], 128) == 0)
             {
