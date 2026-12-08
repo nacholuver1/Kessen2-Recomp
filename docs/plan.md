@@ -1427,3 +1427,50 @@ User's answers (2026-12-04):
   in all), every burst in the first 3,609 VBlanks (boot, menus, loads); none in the roughly 115 s after, battle included.
   The cause of the bursts is still unknown.
   The user heard no skips or jumps ("all fine"): leave the bursts unless they become audible.
+
+## Battle slowdowns (open, 2026-12-08)
+From the 2026-12-08 playthrough log (before the face fix): Fire Storm 15:17 about 23-26 fps, Meteor Shower 15:18 down to 19, Charge 15:39 about 24. Guest 60 VBlank/s, 0 audio underruns. Typical slow frame about 33 ms game thread, 25 ms VU1 worker. Late frames 5.2% against 1.3% the session before (not shown to be a regression). Not investigated further.
+
+### Diagnosis from existing logs (2026-12-08 evening; no game run, nothing built)
+Logs: `kessen2.log.1` (15:00-15:49) and `kessen2.log` (16:28-17:26). The 12-07 screenshot sessions' logs have rotated away.
+Measured:
+- Slow shots: 15:17 23-28 fps, 15:18 19-29, 15:39 24-28; 16:45 28-30. The others held 30. Smooth 60's new pictures fall to
+  19-31/s in the slow ones.
+- 15:00 session, 3,996 frames of 33-80 ms with sends over 3 MB (medians): wall 36.8 ms, game-thread CPU 32.7, VU1 worker
+  25.3 on 11 MB (unpack 10.3, microVU 8.7, XGKICK 6.3). 1,885 wait over 5 ms on the worker (median 7.8, mostly
+  sceGsSyncPath at 0x14D734); 1,924 have game-thread CPU over 30 ms and little wait.
+- At equal VU1 programs/s (620-700k) frames over 33 ms: 12-07 evening 8%, 12-08 15:00 55%, 12-08 16:28 4%.
+Not shown: why the 15:00 session was worse. Different battle maps, so programs/s is only a proxy for load. No Claude
+commands ran during either session; other programs unknown. The 16:28 build was b2fc481 plus the face fix (its counter
+wrote to the wrong stream), not the same exe.
+Not measured: where the game thread's time goes in these scenes; what Smooth 60 costs here.
+Candidates: (1) per-format copies in the fork's live UNPACK fast path (the replay's gained 2.55 -> 0.39 ms per send against
+a slower loop; live gain unmeasured); (2) existing `PS2X_VU1_SYNCPATH_NOWAIT=1` (14 -> 3 late frames on 12-01; no eye
+test, untested with Smooth 60); (3) pause in-between work when frames run late; (4) profile the game thread first, then
+decide. Plan: offline unpack bench (no launch); then, with the user's OK, two `work/runan-play4.rec` replays with Smooth 60
+on: A baseline with `PS2X_EE_SAMPLE`, B with the no-wait switch (same sampler). Stop if A has under 2% late frames.
+
+#### Replay A and the offline unpack bench (2026-12-08 17:49)
+- `sh work/slow-ab.sh slowA 0` (player settings, Smooth 60, 6x): on course (same overlays as nowait1), 60 VBlank/s, 0
+  underruns, but only 0.31% late frames (max 569k programs/s; play reached 676k). Under the 2% limit: run B not started.
+- Game-thread profile `work/slowA-prof.txt` (200 s average, not heavy frames): about 63% waiting, of which 13% of all
+  samples on the VU1 worker in sceGsSyncPath; of the rest roughly 13% scheduler/timer checkpoints, 11% building the VIF1
+  chain (sceDmaSendI), 10% IOP + SPU2.
+- `work/stage5/unpackbench` (its `current` loop has the shape of the fork's live fast path): 2.55-2.73 ms per 4.5-6 MB
+  send against 0.39-0.46 with per-format copies, VU1 memory identical. About 2.2 ms per send; 4-5 ms on an 11 MB send is
+  an extrapolation.
+
+#### Fix 1 built: per-format UNPACK loops (2026-12-08 18:06; not committed, not played)
+- Fork `ps2_vif1_interpreter.cpp`: V4-32, V3-32, V2-32, V4-8 get their own loops in the existing fast path.
+- Real old and new blocks on 100 captured sends: 2.59-2.63 -> 0.42-0.44 ms per send, VU1 memory identical.
+  `work/stage5/unpackbench/livediff.py`: 3,000,000 random cases identical; a planted fault is caught.
+- Fork tests 563/563. Fable review: no correctness findings; its one portability finding (include) fixed.
+- Previous exe: `work/build/kessen2-107b961.exe`. Open: the user's play test (picture, and `[perf:slow]` unpack ms per MB:
+  before about 0.9 on 11 MB sends; expected 0.5-0.6, an extrapolation); game-thread-bound slow frames are not addressed.
+
+#### Play test of fix 1 (2026-12-08 about 18:08-18:25, 17 min, `kessen2.log`)
+- 60 VBlank/s, 0 underruns, no errors in the log. Late frames 239 of 31,521 (0.76%).
+- Frames over 33 ms with sends over 8 MB (231): unpack 0.54 ms/MB (before 0.93-0.98), worker 1.85 ms/MB (2.27-2.36).
+- Slowest stretch: the closing Meteor Shower, 22.6 fps: game thread 32.9 ms CPU, worker 23.4 ms on 12.9 MB, wait on the
+  worker 7.3 ms (medians of 146 slow frames). The no-wait switch targets that wait. Other shots held 28.6-30 fps.
+- Not compared like for like: different battles from the earlier sessions. User's eye verdict not yet given.
