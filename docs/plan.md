@@ -1473,4 +1473,4 @@ on: A baseline with `PS2X_EE_SAMPLE`, B with the no-wait switch (same sampler). 
 - Frames over 33 ms with sends over 8 MB (231): unpack 0.54 ms/MB (before 0.93-0.98), worker 1.85 ms/MB (2.27-2.36).
 - Slowest stretch: the closing Meteor Shower, 22.6 fps: game thread 32.9 ms CPU, worker 23.4 ms on 12.9 MB, wait on the
   worker 7.3 ms (medians of 146 slow frames). The no-wait switch targets that wait. Other shots held 28.6-30 fps.
-- Not compared like for like: different battles from the earlier sessions. User's eye verdict not yet given.
+- Not compared like for like: different battles from the earlier sessions. User: everything looked perfect and the difference was noticeable.
