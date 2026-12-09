@@ -36,7 +36,7 @@ namespace kessen2
         std::string textureFilter = "ps2";        // ps2, forced, forced_sprites, nearest
         int anisotropy = 16;                     // 0, 2, 4, 8, 16
         bool edgeAA = true;                       // PS2 AA1 edge anti-aliasing
-        bool sharpening = false;                  // gentle contrast-adaptive sharpening of the game picture
+        bool sharpening = true;                   // gentle contrast-adaptive sharpening of the game picture
         bool fineDepth = true;                    // 16x finer 3D depth: stops armour and clothing flicker
         int volume = 100;                         // 0..100
         std::string soundEngine = "pcsx2";       // pcsx2 (PCSX2's SPU2: reverb and noise), standard (the toolkit's SPU2)

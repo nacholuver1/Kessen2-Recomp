@@ -1298,9 +1298,11 @@ insert near 3% of samples.
    `deblock=filter=weak:block=8,scale=iw*2:ih*2:flags=lanczos,cas=0.6`, h264_mf 8M, straight from the disc stream; the
    Real-ESRGAN download is gone. All 85 remade in 14 min, 6.2 GB; the AI copies are kept in
    `out/kessen2/Release/movies/ai_old_realesrgan/` until the new ones have been seen in game. Test files: `work/aiv2/`.
-   Same request: setting `sharpening` (off by default; PCSX2 CAS on the read-back frames, strength 1 = its lowest step,
+   Same request: setting `sharpening` (on by default, user 2026-12-09; PCSX2 CAS on the read-back frames, strength 1 = its lowest step,
    which already measures as crisp as the movies' cas 0.6). SMAA turned on in the user's settings. Not added: sky
-   de-banding (hardly visible on two frames), mipmaps (shimmer not seen; needs a battle recording). Not yet seen in a
+   de-banding (hardly visible on two frames), mipmaps (shimmer not seen; needs a battle recording). Seen in one run
+   2026-12-09 (user: "looks good"): logo 142/143 and next movie 4145/4168 frames drawn sharpened, 60 VBlank/s, no
+   underruns. Not seen in a
    game run.
 
 6. **Done (user, 2026-12-09: "Widescreen looks good")**, commit 31d4206; the side bars on map screens stay as they are.

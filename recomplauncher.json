@@ -79,7 +79,7 @@
         { "label": "Off", "set": { "sharpening": "off" } },
         { "label": "On", "set": { "sharpening": "on" } }
       ],
-      "defaults": { "sharpening": "off" }
+      "defaults": { "sharpening": "on" }
     },
     {
       "id": "fine_depth", "label": "Fine depth", "group": "Display",
