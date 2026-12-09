@@ -1344,6 +1344,16 @@ insert near 3% of samples.
 9. **Open** (user): save states like the emulator, to troubleshoot from right before a bug. Plan only, nothing built or
    run: `docs/savestates-plan.md`; start with its step 0, the read-only probe.
 
+Added 2026-12-09 (user: add them), from a sweep of the notes for missed items:
+10. **Open** (user, 2026-12-08): solid 60 fps, "still getting fps drops throughout the game". See "Solid 60" below;
+    the goal reading (60 pictures with the game at 30, recommended, or native 60 Hz) still waits for the user.
+11. Vertical ticks right of battle name banners (noted with the menu text fix; not checked).
+12. One dead controller in the first run-ahead test run: unexplained, not seen again, no pad data logged.
+13. A message box when the disc image is missing (player mode only logs it; whether the launcher covers it: not checked).
+14. AI textures for portraits and close-ups, optional (docs/ps2-unused-detail.md row 3; risk of the modern look).
+15. Player features not in the port: cheats and cheat hotkeys, mouse controls, a language choice, an in-app updater.
+16. Before a public release: README, bug report form, system details block in player logs, Linux build.
+
 - Note 7 follow-up (2026-12-07): blend, apply and rotation sceVu0 functions now run the game's own code
   (app/vu0_ps2.cpp); not shown to be the face bug. With Diagnostics on, a `[vu0ps2]` log line says an old handler would
   have made a NaN. F9 saves a bug capture (Release/bugcaptures); gate or remove it before any release.
