@@ -1474,3 +1474,86 @@ on: A baseline with `PS2X_EE_SAMPLE`, B with the no-wait switch (same sampler). 
 - Slowest stretch: the closing Meteor Shower, 22.6 fps: game thread 32.9 ms CPU, worker 23.4 ms on 12.9 MB, wait on the
   worker 7.3 ms (medians of 146 slow frames). The no-wait switch targets that wait. Other shots held 28.6-30 fps.
 - Not compared like for like: different battles from the earlier sessions. User: everything looked perfect and the difference was noticeable.
+
+#### Play test of fix 2, `PS2X_VU1_SYNCPATH_NOWAIT=1` (2026-12-08 about 18:33-18:40, `kessen2.log`, now rotating)
+- Switch on: no `ra14d734` waits (466 in the previous session), 24 `k3` waits at 0x14D698 instead. 60 VBlank/s, 0
+  underruns, no errors. User: no glitches; pressed F12 on slowdowns (6 captures: Meteor Shower, Fireball, Fire Storm).
+- Meteor Shower, same send size as the baseline's (12.9 MB), medians of slow frames, off -> on: wait 7.25 -> 0 ms,
+  game-thread CPU 32.9 -> 37.5, worker 24.3 -> 19.4, wall 39.6 -> 38.6. Estimated 24.8 -> 26.4 fps over the stretch
+  (slow-line walls, other frames taken as 33.3 ms; not the same method as the 22.6 above).
+- So the wait is gone but the frames are now bound by the game thread; little of the 7 ms came back. Why game CPU rose
+  is not known (one run each, F12 captures inside the new stretch, worker also faster with no change to it).
+- Late frames 536 of 12,235 (4.38%) against 0.76%: shorter session with more special attacks, not like for like.
+- Switch stays off by default; no clear gain. Next: profile the game thread in these shots.
+
+#### Plan: game-thread profile of the special attacks (2026-12-08; not run)
+Question: what fills the game thread's 33-40 ms in the slow shots, and is any of it removable?
+- One play session by the user with the normal settings (no-wait off, Smooth 60 on). No rebuild: `app/ee_sampler.cpp`
+  with `PS2X_EE_SAMPLE=workttacks-prof.txt`, `PS2X_EE_SAMPLE_RAW=1`, `PS2X_EE_SAMPLE_FROM=0`,
+  `PS2X_EE_SAMPLE_SECONDS=900` (about 190 MB of buffer), `PS2X_PERF_LOG=1`, from a `work/play-profile.cmd` shortcut.
+  A replay is not used: `runan-play4.rec` does not reach these shots (0.31% late).
+- User: reach a battle within the first minutes, trigger Meteor Shower / Fire Storm / Fireball, no F12, close the game
+  normally (the report is written at exit; wait for it).
+- Analysis (script): join samples to `[perf:slow]` frames; per slow frame (>33 ms, in the attack stretches) against
+  ordinary frames of the same battle, ms per frame for: waits (VU1 worker, other), building the VIF1 chain, scheduler
+  and timer checkpoints, IOP + SPU2, Smooth 60's own work, recompiled game functions (top 20), other runtime/HLE.
+- Valid only if: at least 300 slow frames carry samples, mean sample cost is under 5% of the period, and slow-frame
+  wall times stay within 10% of today's (Meteor Shower median 39.6 ms at 12.9 MB). Otherwise say so and do not rank.
+- Output: a ranked table with possible gain per item and the architectural alternative for each large one. No fix is
+  built from this step.
+
+#### Profile result (2026-12-08 about 19:06-19:15; `work/attacks-prof.txt(.raw)`, `work/attacks_split.py`)
+Valid: 724 of 724 slow frames (>33 ms, >8 MB) sampled; sample cost 33.5 us (3.4% of the nominal 1 ms, 2.2% of the real
+1.55 ms period); heavy stretch wall 38.9 ms (the earlier Meteor Shower 39.6 at a larger send). 60 VBlank/s.
+Game-thread ms per frame, 710 attack frames (mean wall 37.1) against 7,658 ordinary frames of the same battles:
+
+| Item | attack | ordinary | possible gain |
+|---|---|---|---|
+| VIF1 send: building the chain copy (`sceDmaSendI` -> `writeIORegister`) | 14.8 | 2.0 | large, below |
+| Recompiled game code (top `FUN_00104f40` 1.0, then under 0.5 each) | 8.5 | 4.7 | small per function |
+| Runtime/HLE (`mulMatrix` 0.6, function lookup/dispatch about 1.3) | 5.1 | 2.6 | some |
+| Scheduler/timer checkpoints (`advanceEeTimers` 2.3) | 3.6 | 2.0 | some |
+| Wait on VU1 worker | 1.7 | 1.1 | - |
+| IOP / SPU2 | 1.6 / 1.4 | 0.4 / 0.4 | - |
+| Smooth 60 on the game thread | 0.1 | 0.0 | none |
+
+- Chain copy: all inside `vector<uint8_t>::insert` at `ps2_memory.cpp:1713`: memmove 8.8, NtFreeVirtualMemory (the
+  old block freed on growth) 2.2, `memchr` symbol 1.6, rest 2.2. Frees from inside `insert` mean the buffer is
+  regrowing although `takeChainBuffer` recycles buffers.
+- Inferred, not measured: the recycled buffer is empty-handed or too small (returned list mixes sizes >= 64 KB, or the
+  host still holds them), so each big send regrows and page-faults new memory.
+- Next, in order: (1) count capacity-before and final size per send to confirm; (2) local fix: reserve the last big
+  size / pick a large enough returned buffer. A plain 11 MB copy should cost 1-2 ms, so perhaps 10 ms back
+  (estimate). (3) Subsystem alternative if more is needed: hand the worker the tag list instead of a copy (risk: the
+  game may overwrite the data before the worker reads it).
+
+#### Fable challenge of the chain-copy fix (2026-12-08)
+- Its re-split: send cost 0.17-0.31 ms/MB up to 6 MB, 1.1-1.4 above (a step, near the 8 MB spare limit; only 12 frames
+  below it). Likely mechanism, from code, not counted: `takeChainBuffer` takes spares (capped 8 MB, line 36) before
+  returned buffers; the pool is shared with GIF/VIF0; growth past 16 MB is dropped on return (line 83).
+- Accepted, replaces step (2): a VIF1 pool of its own for the hook path, returned buffers first, largest kept, limit
+  about 32 MB, reserve the high-water size. Optional later: size the chain first, then memcpy (about 1.3 ms).
+- Accepted: the counter also logs source pool, capacity before/after, reallocations, GIF/VIF0 chain sends, drops; an
+  offline bench prices the fix first; judge the play test on wall and `vu1wait`, since the VU1 worker (19-24 ms) can
+  become the limit (the no-wait test returned 1 of 7 ms). Tag-list hand-over deferred (2-3 ms at most, hazard).
+- Noted for later: Smooth 60 makes its own full copy of each captured send on the worker (`app/vu1_microvu.cpp:593`).
+
+#### Fix 3 built: VIF1 chain-buffer pool (2026-12-08 19:26; not committed, not played)
+- Fork `ps2_memory.cpp`: with a VIF1 stream hook, returned buffers are VIF1's own, the largest goes to a chain and is
+  reserved to the largest size seen + 25%, limit 32 MB; plain sends take a close fit or nothing.
+  `PS2X_CHAIN_POOL=0` = old behaviour; `[perf:chain]` (with `PS2X_PERF_LOG`) counts fresh, reserved, grew.
+- Offline `work/stage5/chainbench`: from empty 10.9 ms per 11 MB send, from an 8 MB spare 4.7, kept buffer 1.2.
+- Fork tests 563/563. Fable review: three passes, no findings left. Previous exe `work/build/kessen2-prechainpool.exe`.
+- Departure from the agreed order: no counter run on the old policy first (it would cost a play session). If the fix
+  does not show, one run with `PS2X_CHAIN_POOL=0` tests the cause.
+- Play test: "Kessen II profile" shortcut (before-data kept as `work/attacks-prof-before*`). Pass: `grew` near 0 and
+  the VIF1 send item well under 14.8 ms. Judge speed on wall time and `vu1wait`, not game ms alone; watch the picture.
+
+#### Play test of fix 3 (2026-12-08 about 19:31-19:37, `work/chain_cmp.py`, before -> after)
+- 60 VBlank/s, 0 underruns, no errors. Late frames 785/14,317 (5.48%) -> 50/8,963 (0.56%).
+- VIF1 send per frame, slow frames over 8 MB: 12.5-18.0 ms -> 3.1-3.8; all frames p95 13.9 -> 3.1, p99 17.0 -> 4.6.
+- `[perf:chain]`: after start-up and the first growth, fresh 0 and grew 0, with sends up to 12.8 MB.
+- Slow frames over 8 MB: 724 -> 27. Seven of 12-14 MB are now worker-bound (worker 31 ms, wait 12 ms; small sample).
+- Not like for like: a shorter session (5.3 against 8.8 min) and the attack count was not matched. The per-send cost
+  is comparable; the late-frame share only roughly.
+- User: the picture looked right.
