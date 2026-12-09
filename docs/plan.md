@@ -1353,6 +1353,62 @@ Added 2026-12-09 (user: add them), from a sweep of the notes for missed items:
 14. AI textures for portraits and close-ups, optional (docs/ps2-unused-detail.md row 3; risk of the modern look).
 15. Player features not in the port: cheats and cheat hotkeys, mouse controls, a language choice, an in-app updater.
 16. Before a public release: README, bug report form, system details block in player logs, Linux build.
+17. **Open** (user, 2026-12-09): Japanese voices with English text (undub), part of the language choice in 15.
+    - The user played samples of the US disc's clips and long streams: all English. Each of the 85 movies has one audio
+      track (85 SShd headers). No language names or paths in the text search of the boot ELF and overlays 001, 002, 004.
+    - Voices would come from the player's own Japanese disc (SLPM-65015) beside the US one. The user dumped it
+      2026-12-09: `game/Kessen II (Japan).iso`, SHA-256 1353312b91d41be243ededa8a504c4c8862a3893f96539b0417b134c03aa57be,
+      boot ELF SLPM_650.15 b29e6e608b7eacd5f2200a76865d24985765023c6a99ad746f56e719fbbca985 (not checked against Redump).
+    - Disc comparison (`work/lang/compare.py`): same movie counts (24 in ANS, 61 in CNS), all 44.1 kHz stereo; audio
+      length differs in 6 of 85. CNS short clips: 3,016 on both; the 119 byte-identical ones sit at the same
+      positions. **Numbering confirmed** 2026-12-09: 30 clips spread over the list, transcribed with the local Whisper
+      large-v3 (`work/lang/transcribe.py`, `E:\tts\kokoro` Python, torch\lib on PATH), are the same line at the same
+      number on both discs (wording differs, as a localisation does). Streams after
+      the last ANS movie: 381 US, 383 JP, so two need matching. Clip and movie lengths differ, so the replacement
+      must handle other sizes than the US ones.
+    - Movie picture (`work/lang/video.py`, video stream hashed): identical in 81 of 85. Different: ANS #0 and CNS
+      #58-60 (not looked at). So the US disc mostly reuses the Japanese animation; the user sees lips that don't follow
+      the English lines. An undub can mostly swap the sound and keep the picture (AI movies included). In-engine
+      scenes' lip data: not checked.
+    - Subtitles: none burned into frames sampled from 12 of the 85 movies (the 12 largest AI MP4s). Battle notices are
+      English text boxes. Captions for voiced scenes: not seen in the screenshots, which hold no conversation; not
+      checked. The user (2026-12-09) has seen none in any cutscene or conversation while playing. So an undub needs our
+      own subtitles: idea, made on the player's PC from the US audio (never shipped, it is game text); not tried.
+      Web search 2026-12-09 (3 queries): no fan undub, subtitle patch or script found for Kessen II.
+    - **Decision (user, 2026-12-09): offer the Japanese voices option without subtitles.** Off by default. The
+      setting's description, READMEs and release notes say it needs the player's own Japanese disc and that story
+      scenes then have no English subtitles.
+    - **Short clips, design (2026-12-09):** table in LINKDATA.ANS at +0xD000 (u16 count 3016, u16 rate 16000, then
+      3016 x u16 start sector in CNS, u16 length in 16-byte blocks), same place on both discs. KOEISND.IRX reads a
+      clip with sceCdRead in 32 KB chunks into SPU2 RAM. So, only with the option on: (a) reads of the table get the
+      Japanese entries; (b) the IOP's reads in the CNS clip head come from the Japanese disc at the same CNS offset.
+      Nothing in guest code or on the discs changes. Longest clip: 114.69 KB (JP) vs 114.63 KB (US).
+    - Pass before any play test: `--check-japanese-voice` finds 3,016 of 3,016 clips byte-identical to the Japanese
+      disc through the same hook the game uses (chunked as the driver reads them). Then the user's ear test.
+      Not covered here: the longer streams, the movies, the small tables at +0xA800 and +0xC800.
+    - **Built 2026-12-09, not played.** `app/jp_voice.cpp` + the fork's `ps2x/iop/iop_host_disc.h` hook. Check 3016 of
+      3016; toolkit tests 563/563, four IOP test programs pass. Fable review: three fixes applied (sceCdReadIOPm now
+      redirected, silence on a failed Japanese read, no patch on virtual-ISO bytes) plus `[voice]` log lines.
+    - **Speeches and movies added 2026-12-09** (user: "do all of them"). Speeches: seven tables at ANS+0x9800..0xA800,
+      340 entries (u32 start sector from the group base, u32 bytes), same layout on both discs, groups ending at the
+      end of ANS; entries get the Japanese length and a start inside the US CNS movie area (+100,000 sectors), where
+      the IOP's reads are served from the Japanese disc. Movies: the EE's reads of 81 movies come from the Japanese
+      disc (3 differ by one pack; the 4 with another picture stay English). Check: clips 3016/3016, speeches 340/340,
+      movies 81/81. Unproven until played: how the game adds up a speech's start sector. BGM and the 2,414 sectors
+      before the speech groups are identical or stereo music on both discs and untouched.
+    - Fable round 2: fixed the per-group longest-speech values (ANS+0x98A4, now the Japanese ones), EE log line for a
+      speech read, sceCdReadIOPm patched once. Left: the 3 movies a pack longer or shorter lose or pad 16 KB at the
+      end (watch them); that the IOP never reads CNS movie sectors is not measured with the option off.
+    - **Played 2026-12-09, user: "perfect".** Log of the session (about 2.5 min, 60.0 VBlank/s): 3 movies, 1 speech and
+      2 short clips served from the Japanese disc, no speech read at its US position, no EE speech read, no read
+      failure. So all three paths work in game; long war councils, a full battle and the 3 length-mismatched movies
+      have had little or no play.
+    - Open, for the play test: (a) the driver's table loader returns -99 when the game's IOP buffer is too small, so a
+      longer line may be silent (2,366 clips are longer in Japanese); (b) which path reads clips (log shows it);
+      (c) nothing but clips is assumed to be read by the IOP in the 4,970 sectors the Japanese area overruns the US
+      one; (d) +0xA800 / +0xC800 differ between discs and stay US.
+    - **Release note required:** this option needs the player's own Japanese copy too. Say so in the READMEs, the
+      release notes and the setting's description; never ship its audio.
 
 - Note 7 follow-up (2026-12-07): blend, apply and rotation sceVu0 functions now run the game's own code
   (app/vu0_ps2.cpp); not shown to be the face bug. With Diagnostics on, a `[vu0ps2]` log line says an old handler would

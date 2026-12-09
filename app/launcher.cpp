@@ -171,7 +171,7 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx };
-        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController,
+        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kVoice, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gBack, kGfxRows };
 
@@ -296,6 +296,7 @@ namespace kessen2
             case kSoundEngine: return "Sound Engine";
             case kMovies: return "Movies";
             case kAiMovies: return "Sharper Movies";
+            case kVoice: return "Voices";
             case kFps: return "FPS Counter";
             case kSmooth60: return "Smooth 60 Pictures";
             case kDiag: return "Diagnostics";
@@ -337,6 +338,7 @@ namespace kessen2
                 if (!aiMoviesMade())
                     return "Not made";
                 return s.aiMovies ? "On" : "Off";
+            case kVoice: return s.voice == "japanese" ? "Japanese" : "English";
             case kWide2d: return s.wide2d ? "On" : "Off";
             case kFps: return s.fpsCounter ? "On" : "Off";
             case kSmooth60: return s.smooth60 ? "On" : "Off";
@@ -374,6 +376,7 @@ namespace kessen2
                 if (!aiMoviesMade())
                     return "Enter makes them on this PC from your disc: about 15 minutes and 6 GB of disk.";
                 return "Sharpened copies of the movies, made on this PC. Off shows the originals.";
+            case kVoice: return "Japanese voices (movies have no English subtitles) need your own Japanese disc, \"Kessen II (Japan).iso\", beside the US one.";
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
             case kSmooth60: return "Adds an in-between picture for smoother motion. The game still runs at 30. Direct3D 11 only.";
             case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";
@@ -428,6 +431,7 @@ namespace kessen2
             case kSoundEngine: s.soundEngine = s.soundEngine == "pcsx2" ? "standard" : "pcsx2"; break;
             case kGraphics: if (enter || dir > 0) { st.page = kGfx; st.sel = 0; } return 0;
             case kMovies: s.movies = s.movies == "zoom" ? "4:3" : "zoom"; break;
+            case kVoice: s.voice = s.voice == "japanese" ? "english" : "japanese"; break;
             case kAiMovies:
                 if (aiMoviesJobRunning())
                 {

@@ -40,6 +40,7 @@
 #include "player.h"
 #include "settings.h"
 #include "ai_movies.h"
+#include "jp_voice.h"
 #include "win_platform.h"
 #include "overlay_manager.h"
 #include "ee_sampler.h"
@@ -83,6 +84,9 @@ namespace
         bool gsSet = false, spu2Set = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
         std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60, wide2d, sharpening;
+        std::string voice;                  // english or japanese
+        std::filesystem::path japaneseIso;
+        bool checkJapaneseVoice = false;    // --check-japanese-voice: compare every clip, then exit
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
         int eeLoopCycles = 0;              // 0: not given
@@ -171,6 +175,30 @@ namespace
                     std::cerr << "[kessen2] bad value for " << a << ": " << s << std::endl;
                     return false;
                 }
+            }
+            else if (a == "--voice")
+            {
+                const char *v = next();
+                opt.voice = v ? v : "";
+                if (opt.voice != "english" && opt.voice != "japanese")
+                {
+                    std::cerr << "[kessen2] --voice takes english or japanese" << std::endl;
+                    return false;
+                }
+            }
+            else if (a == "--japanese-iso")
+            {
+                const char *v = next();
+                if (!v)
+                {
+                    std::cerr << "[kessen2] missing value for --japanese-iso\n";
+                    return false;
+                }
+                opt.japaneseIso = v;
+            }
+            else if (a == "--check-japanese-voice")
+            {
+                opt.checkJapaneseVoice = true;
             }
             else if (a == "--make-ai-movies")
             {
@@ -301,7 +329,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -411,6 +439,17 @@ int main(int argc, char *argv[])
         return kessen2::aiMoviesMake(opt.iso);
     }
     kessen2::aiMoviesSetIso(opt.iso);
+    // The Japanese disc: --japanese-iso, the setting, else beside the US image.
+    auto japaneseIso = [&](const std::string &fromSettings)
+    {
+        if (!opt.japaneseIso.empty())
+            return opt.japaneseIso;
+        if (!fromSettings.empty())
+            return std::filesystem::path(fromSettings);
+        return opt.iso.parent_path() / "Kessen II (Japan).iso";
+    };
+    if (opt.checkJapaneseVoice)
+        return kessen2::jpVoiceCheck(opt.iso, japaneseIso(kessen2::loadSettings().japaneseDisc));
     if (!std::filesystem::is_regular_file(opt.iso, ec) || !std::filesystem::is_regular_file(opt.elf, ec))
     {
         std::cerr << "[kessen2] need the disc image (" << opt.iso.string() << ") and the boot ELF ("
@@ -480,8 +519,12 @@ int main(int argc, char *argv[])
             s.smooth60 = opt.smooth60 == "on";
         if (!opt.wide2d.empty())
             s.wide2d = opt.wide2d == "on";
+        if (!opt.voice.empty())
+            s.voice = opt.voice;
         kessen2::wide2d::setEnabled(s.wide2d);
         kessen2::activeSettings() = s;
+        if (s.voice == "japanese")
+            kessen2::jpVoiceInstall(opt.iso, japaneseIso(s.japaneseDisc));
         // --aspect with a number (1.85) wins; otherwise the setting's aspect ("auto": the screen's shape).
         if (opt.aspect <= 0.0f || kessen2::validAspect(opt.aspectText))
             opt.aspect = kessen2::effectiveAspect(s);
@@ -543,6 +586,8 @@ int main(int argc, char *argv[])
     try
     {
         kessen2::setIdleSkip(opt.idleSkip);
+        if (testRun && opt.voice == "japanese") // test runs; player mode has installed it from the settings
+            kessen2::jpVoiceInstall(opt.iso, japaneseIso(""));
         if (!opt.wide2d.empty()) // test runs; player mode has set it from the settings
             kessen2::wide2d::setEnabled(opt.wide2d == "on");
         if (opt.aspect > 0.0f)

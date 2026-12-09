@@ -55,6 +55,15 @@
       "defaults": { "ai_movies": "off" }
     },
     {
+      "id": "voice", "label": "Voices", "group": "Audio",
+      "help": "Japanese needs your own Japanese disc (SLPM-65015) as \"Kessen II (Japan).iso\" beside the US image. Story movies, speeches and battle voices change. There are no English subtitles for them.",
+      "choices": [
+        { "label": "English", "set": { "voice": "english" } },
+        { "label": "Japanese", "set": { "voice": "japanese" } }
+      ],
+      "defaults": { "voice": "english" }
+    },
+    {
       "id": "smooth_60", "label": "Smooth 60 pictures", "group": "Display",
       "help": "Adds an in-between picture for smoother motion. The game still runs at 30. Direct3D 11 only.",
       "choices": [

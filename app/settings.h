@@ -46,6 +46,8 @@ namespace kessen2
         bool wide2d = false;                      // at wide aspects keep the 2D (menus, portraits) in shape, HUD in the corners
         std::string movies = "4:3";               // pre-rendered movies: 4:3 (black bars) or zoom (fill the width, top and bottom cut)
         bool aiMovies = false;                    // draw the AI-upscaled copies (movies\ai, made by --make-ai-movies)
+        std::string voice = "english";            // english, japanese (voices from the player's Japanese disc)
+        std::string japaneseDisc;                 // the Japanese disc image; empty = "Kessen II (Japan).iso" beside the US one
         bool fpsCounter = true;                   // F1 switches it in game
         bool diagnostics = false;                 // per-frame timing lines in the log (PS2X_PERF_LOG), for dip hunting
         bool presentNewOnly = false;              // present only new pictures, for frame generators (Lossless Scaling)
