@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -20,6 +21,19 @@ namespace kessen2::fighelper
 {
     using Bytes = std::vector<uint8_t>;
     uint64_t nowNs(); // steady clock, ns (Job.submitNs, Result.readyNs)
+    // This thread's CPU time in ns (QueryThreadCycleTime at the frequency measured by a 20 ms spin on the first call), 0 off Windows.
+    // Diagnostic for K2_FIG_E2_TIMING only: wall minus this = time the thread was not running.
+    uint64_t threadCpuNs();
+    // K2_FIG_E2_TIMING probes (diagnostic): which logical CPU a thread runs on, how busy each CPU was between two samples
+    // (NtQuerySystemInformation class 8), the SMT sibling of a CPU, and a fixed L1-resident spin kernel timed in ns
+    // (slows with an SMT sibling or lower clock, not with memory traffic).
+    struct CpuLoad { uint64_t idle[64] = {}, total[64] = {}; uint32_t n = 0; };
+    int currentCpu();
+    bool sampleCpuLoad(CpuLoad &out);
+    int siblingOf(int cpu); // -1 when none or unknown
+    double cpuBusy(const CpuLoad &a, const CpuLoad &b, int cpu); // 0..1, -1 unknown
+    uint32_t l1KernelNs();
+    double threadCycleRate(); // cycles per ns measured by that spin (logged once)
     using Buf = std::shared_ptr<Bytes>;
 
     // A return stack for recycled buffers: any thread pushes (Treiber push), one consumer takes the whole list.
@@ -66,6 +80,8 @@ namespace kessen2::fighelper
         size_t written = 0;
         uint64_t submitNs = 0;   // submit time of the partner job (N+1): the window starts here
         uint64_t readyNs = 0;    // when the result was published
+        int cpuA = -1, cpuB = -1, sibCpu = -1; float sibBusy = -1, selfBusy = -1; uint32_t kernNs = 0; // probes (see CpuLoad)
+        uint64_t startNs = 0, cpuNs = 0; // K2_FIG_E2_TIMING: when the helper began this pair, and its thread CPU time for it
         double scanMs = 0, pairMs = 0, patchMs = 0; // stage times for this pair
     };
 
@@ -120,9 +136,10 @@ namespace kessen2::fighelper
         std::atomic<Job *> jobsReturned_{nullptr};
         std::vector<Job *> jobsLocal_; // acquireJob's list (worker only)
         // Helper-thread state: the previous send's scan and its patch copy, made while idle.
-        figinterp::SendScan prevScan_;
+        figinterp::SendScan prevScan_, spareScan_; // spare: storage recycled into the next scan
         Buf prevBytes_, prevCopy_, prevCopy0_;
         bool controlT0_ = false, logOn_ = false;
+        const bool timingOn_ = [] { const char *e = std::getenv("K2_FIG_E2_TIMING"); return e && std::strtoull(e, nullptr, 10) != 0u; }(); // thread CPU times in each Result
         std::vector<ResultRec> log_;
         uint64_t prevSeq_ = 0;
         bool havePrev_ = false;

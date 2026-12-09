@@ -1557,3 +1557,318 @@ Game-thread ms per frame, 710 attack frames (mean wall 37.1) against 7,658 ordin
 - Not like for like: a shorter session (5.3 against 8.8 min) and the attack count was not matched. The per-send cost
   is comparable; the late-frame share only roughly.
 - User: the picture looked right.
+
+## Solid 60 (open, 2026-12-08; plan only, nothing built or launched)
+User (2026-12-08): "still getting fps drops throughout the game. We need a solid 60fps."
+**Goal reading, awaiting the user:** (A, recommended) 60 pictures/s with the game still at 30 (Smooth 60); (B) native
+60 Hz game logic (parked 2026-12-01; special attacks need 31-37 ms of game thread against a 16.7 ms budget).
+
+### Measured from the four play logs of 12-08 (`work/drops60.py`, `work/drops60_late.py`)
+Only `kessen2.log` (19:31-19:37, 5.2 min) has the VIF1 buffer-pool fix; the logs are different battles and builds.
+- Late game frames, latest log: 49 of 8,772 (0.56%), loads over 80 ms among them. Earlier logs 0.77%, 4.4%, 5.6%.
+- Smooth 60 holds far more often. Latest log, stretches where it is active (7,441 game frames): shown 84.6%; nothing to
+  blend 7.8, finished late 3.1, camera cut 2.0, not attempted (frames not steady) 1.6, other 1.0.
+- All four, active stretches (56,033 frames): shown 80.1; nothing to blend 10.4, late 3.9, not attempted 2.7, cut 2.6.
+- Whole sessions (menus, council, movies included): game frames with an in-between 58-69%.
+- The picture flips between 60 and 30 79-162 times a minute inside active stretches (mostly single misses).
+- Windows without late frames show 85-90%, with late frames 63-76% (correlation: heavy scenes cause both).
+- Late frames in the older log with 239 of them: partly game-thread bound (95), partly waiting on the VU1 worker (146),
+  mostly eftubute / efjoumon / efihasha. Latest log: too few (30) to rank.
+- Monitor: 144 Hz (read from Windows). 60 does not divide 144, so without variable refresh each picture is held 2 or 3
+  refreshes. Whether VRR is active for our window is not known. What reaches the screen has never been measured.
+
+### From the code (read, not measured)
+- `patchSend` (`app/fig_interp.cpp:785`) counts bone matrices only; with 0 bones the in-between is dropped
+  (`vu1_microvu.cpp:751`, `fig_engine2.cpp:146`) although the camera may have been blended. "Nothing to blend" therefore
+  mixes: nothing moved (a hold is no drop), camera moved only (recoverable), figures unpaired (camera-only looks worse,
+  T5). The split is unknown.
+
+### Ranked plan
+| # | Level | Step | Gain (basis) | Cost / risk |
+|---|---|---|---|---|
+| 1 | local, no code | User sets the monitor to 120 Hz and plays a battle | even 2-refresh cadence (inferred) | none |
+| 2 | measure | One instrumented play: split "nothing to blend" (camera delta, `PatchStats` kept counts), a per-present id and time, PresentMon beside it, a Smooth 60 hotkey for in-run A/B | decides 3-6 | small build; 1 launch |
+| 3 | local | Presenter paced to the guest vsync (and monitor refresh) if 2 shows uneven spacing | unknown | window loop, fork; review |
+| 4 | local | Camera-only in-between where the camera moved and nothing else moves by itself (offline clip and eye first; t = 1 identity arm) | part of the 7.8-10.4% | wrong motion on cut-out soldiers/effects |
+| 5 | local | Late in-betweens: shorten the replay or reorder (helper is not the limit) | up to 3-4% | worker timing |
+| 6 | subsystem | Late game frames in attacks: game-thread profile, VU1-worker-bound 12-14 MB sends | the true slowdowns | timing; review |
+| 7 | architecture | In-between built from GPU-side data (no VU1 replay), or native 60 | removes the replay deadline / full 60 | large; not recommended now |
+
+### Pass limits (fixed now; battle stretches, loads over 80 ms and camera cuts excluded)
+- In-between shown >= 95% of game frames in which something moved (now not separable: step 2 gives the baseline).
+- 60/30 switches <= 30 per minute (now 79-162, cuts included).
+- Late game frames <= 2 per minute (latest log about 8).
+- Screen: gaps over 25 ms between new pictures <= 1% (no baseline).
+- Valid run: 60 VBlank/s, 0 underruns, scene labelled, and the user's eye as a separate gate.
+A limit that proves unmeasurable or unreachable is reported as failed, then restated before the next run.
+
+### Fable challenge (2026-12-08)
+Accepted: shown share alone is the wrong metric (use switches and gaps); count whole sessions; split "nothing to blend"
+before building; presentation is unmeasured; Smooth 60 cannot fix a game frame over 33 ms; Lossless Scaling is no
+per-frame fallback (dropped). Its point that 95% is unreachable with cuts counted: met by excluding cuts. Not taken up
+yet: offline split on `work/figcap` captures (battle-only, a lower bound; do it with step 2's build).
+
+### User's answers (2026-12-08) and the reordering they cause
+Goal = **A, 60 pictures/s with the game at 30**. Drops are seen as **counter dips**, in **special attacks**. (The F2
+counter has three lines: Game, Interpolated, Display; which dips was not asked.)
+Latest log by effect overlay (an overlay stays loaded longer than its attack, so shares are diluted):
+| overlay | in-between shown | main holds | lowest 5 s game fps |
+|---|---|---|---|
+| eftubute | 68.2% | finished late 16.5, nothing to blend 9.7 | 29.2 |
+| efkakyu | 85.6% | frames not steady 7.0, nothing to blend 4.3 | 28.4 |
+| efenran | 95.1% | - | 30.0 |
+| efthund | 98.7% | - | 25.4 |
+
+Order now: **(i)** late in-betweens in heavy sends (step 5; first read-only: replay ms against send MB and the deadline
+in the existing logs and `work/stage5` data, then name the cut or reorder); **(ii)** late game frames in attacks
+(step 6); **(iii)** the "nothing to blend" split (step 2's counters, same build, so one play covers all three).
+Steps 1 and 3 (120 Hz, presenter pacing) wait: the user did not report judder.
+Pass, special-attack stretches with the same overlay before and after: Interpolated counter's source figure (shown
+share) in eftubute >= 90% (now 68), "finished late" <= 4% (now 16.5), late game frames <= 2 per minute, 60 VBlank/s,
+0 underruns, picture unchanged by the user's eye. Different battles are not like for like and will be said so.
+Nothing is built until the user agrees.
+
+### Late in-betweens: what is on the critical path (2026-12-08, user "Yes, start"; no game run)
+- Late ones miss by median 2.6 ms (latest log, 228: 87 within 2 ms, 161 within 4; `work/late_mid.py`).
+- With the second engine the replay waits for the helper (`fig_engine2.cpp:121`): scan N+1, pair, patch N, then replay.
+  Live helper means 4.7-5.2 ms job-to-result, max 20-24 (`[fighelper]` exit line). The 12-07 "helper never holds up the
+  replay" was about the older worker replay and no longer applies.
+- Offline split on 5-6 MB captured sends (`work/stage5/helperbench`): scan 1.5, pair 1.6-2.1, patch 1.5-1.8 ms. The
+  diagnostic figure count inside `patchSend` (on whenever PS2X_PERF_LOG is, so in the user's play) adds 0.4-0.8.
+First cuts, output unchanged: (1) the figure count behind its own switch `K2_FIG_BONES`; (2) `patchSend`'s
+unordered_map replaced by a flat table. Limits fixed before measuring: patched bytes and return value identical to HEAD's
+on every captured pair; helper total down at least 0.8 ms against HEAD with PS2X_PERF_LOG set.
+Not yet: pairing on several threads (about 1 ms, estimate); replay starting while the patch is still being written
+(about 3 ms, changes the engine DLL).
+
+#### First helper cuts: built (2026-12-08 19:53; not committed, not played)
+- Done: both cuts. Offline, HEAD against new: bytes and return identical on 690 captured pairs, all stats identical with
+  the count on (599 pairs), control (t = 0.4) differs. Helper total with PS2X_PERF_LOG set: 6.30 -> 4.66 and 4.79 ->
+  3.79 ms (limit 0.8: PASS; separate runs, not ABBA). Patch alone about 2.4 -> 1.2.
+- Fable review: no correctness findings; its doc finding (symptoms row) fixed. Its optional further cuts (no Entry
+  copies, reused scratch vectors) not done.
+- Previous exe: `work/build/kessen2-prehelpercut.exe`.
+- Estimate, not measured: 1-1.6 ms earlier should rescue roughly a third of late in-betweens (lateness distribution
+  above); the 4% limit for eftubute likely needs the further cuts too.
+- Play test (user, any special attacks, normal shortcut): `work/drops60.py` and `work/late_mid.py` on the new log.
+  Pass: eftubute "finished late" down from 16.5% (target <= 4), 60 VBlank/s, 0 underruns, picture unchanged by eye.
+
+#### Play test of the first helper cuts (user, 2026-12-08 19:56-20:01, `kessen2.log`): limit FAILED
+- 60 VBlank/s, 0 underruns, engine2 checks 96 ok / 0 bad, no fallbacks. Picture: no report from the user yet.
+- eftubute "finished late" 16.5 -> 18.4% (limit 4); shown 68.2 -> 63.3%. All active stretches: late 3.1 -> 3.2%.
+- The cut itself shows live: helper patch mean 2.15 -> 0.98 ms, job-to-result 5.17 -> 4.27.
+- Not like for like: this session's attack was heavier (slow frames in eftubute 43 against 9, sends 14.3 against
+  12.4 MB, `work/load_cmp.py`), so neither a gain nor a loss is shown for the late share.
+- Late in-betweens sit in two 5 s windows (the attack itself: 119 of 149 and 84 of 141 frames late), by p90 over 10 ms.
+  A 1 ms saving does not reach them. Inferred: at 14 MB, helper (about 10 ms) plus replay (up to 24) does not fit the
+  frame beside a 27 ms worker and 30 ms game thread.
+
+#### Fable challenge of the overlap design (2026-12-08, user: "check with fable first"): measure before designing
+Its numbers (from the logs; budget at 14 MB inferred): the in-between has about 25 ms from submit, not a frame
+(heavy frames push about 8 ms after frame start). Best case threaded scan/pair 3-4 ms + replay 17-24 = 20-28: marginal.
+At the peak the live VU1 worker (27 ms, from +8) overruns and the game waits (vu1wait 5.7), so the game itself misses 30.
+Replay and helper times at 14 MB have never been measured.
+- Accepted: no design until measured; the live worker's cost is the bigger target (its gain counts twice); replace
+  engine2's yield spin if the design goes ahead; do not start the helper from the game thread's push (no gain).
+- Held back: a size gate (steady 30 in peaks) is an interim for flicker, not the goal; one-frame-delayed presentation
+  (budget about 58 ms, but +33 ms latency and GS buffering) parked; camera-only when heavy rejected.
+- Correction to its plan: the frame log does not time engine2's replay (jobs show only "handed over"), so measurement
+  (a) needs a small instrumentation build.
+Measurement, limits fixed before it (not run): per heavy job (>= 13 MB) deadline, submit, helper ready, replay start and
+end; send dump (`K2_FIG_SENDDUMP_MIN=13000000`) for offline solo and side-by-side timing; a second pass of the same
+attack with Smooth 60 off. Kill the overlap design if: median budget < 24 ms, or replay alone > 20 ms, or offline
+threaded scan+pair + replay > 22 ms, or live-like work slows > 5% beside the replay. If Smooth 60 off clearly improves
+the worker's time or late game frames, Smooth 60 is costing the game its 30 and that comes first. The send dump needs a
+hash of every send (`K2_FIG_SHADOW_HASH_EVERY=1`), which perturbs live time: take timings from a pass without it.
+
+#### Ready for the morning play test (2026-12-08 20:10; not committed)
+- Exe 20:10: the helper cuts plus `K2_FIG_E2_TIMING` (`[e2t]` lines: helper ready, replay start/end, deadline). Previous
+  exes in `work/build` (`kessen2-prehelpercut.exe`, `kessen2-pre-e2t.exe`). Compiles; not run. `threadtest` and `e2test`
+  need send dumps that no longer exist, so engine2's thread test was not re-run.
+- Desktop shortcuts "Kessen II test 1 - on / 2 - off / 3 - capture" (`work/play-pass.cmd`; saves the log as
+  `work/pass-*.log`, restores kessen2.ini). Same heavy special attack in each; close the game normally.
+- Then: `python -I work/e2t_stats.py`; offline timing of `work/heavy.dump` (local only, game data).
+- Offline "nothing to blend" split on `work/figcap` (691 pairs): none occur there, so it says nothing; needs live counters.
+
+#### Morning play test result (2026-12-09; pass 1 on, pass 2 off, pass 3 capture; not like for like: attacks differ)
+- `e2t_stats.py`: sends >=13 MB (123 jobs): budget p50 29.4 ms (p10 26.9), helper ready p50 15.1, replay p50 13.1 (p90 13.7),
+  finished late 39/123 (32%). >=11 MB: late 66/278. Whole session: Smooth 60 on late game frames 34/8590 (0.40%), off 21/9208 (0.23%).
+- Kill limits: budget p50 29.3 >= 24 (not killed); replay alone 13.1 <= 20 (not killed). Helper 15.1 + replay 13.1 = 28.2 against
+  a 29.3 budget: sequential work has ~1 ms slack, hence the late ones; overlap would recover ~5-8 ms. Not yet measured: offline
+  threaded scan+pair+replay (<= 22 ms) and the live slowdown beside the replay (<= 5%).
+- Smooth 60 off did not clearly improve the game's own speed (late game frames 0.23% vs 0.40%, different attacks): the 30 comes
+  second, the late in-betweens first. `work/heavy.dump` (749 MB, game data, local only) captured for the offline timing.
+- Next: offline timing of the overlap design on heavy.dump, then decide whether to build it.
+
+#### Offline chain timing on work/heavy.dump (2026-12-09; `work/stage5/e2/e2test.exe`, rebuilt from current sources, BelowNormal)
+- 60 records, first 12.2 MB. Identity: engine A 60/60, engine B 60/60, B output equal to A 60/60.
+- Alone A 11.34 / B 11.44 ms; side by side 10.98 / 11.05 (no slowdown, limit 5%: PASS).
+- Chain (submit next send, helper scan+pair+patch, then replay in-between, while engine A replays the next frame):
+  p50 21.09, p90 22.32, max 22.95 ms, all 59 within 28 ms. No gaps, no nothing-to-blend, none late.
+- Live, same size class (>=13 MB): helper ready p50 15.1, replay p50 13.1 = 28.2 ms, 32% late. Offline: helper ~9.7 + replay 11.4 = 21.1.
+  So the serial chain already meets the 22 ms limit offline; the live excess (~5 ms helper, ~2 ms replay) is contention
+  (game thread, VU1 worker, GS and audio threads, spin of engine2), not work. Overlap would save at most the ~3-5 ms of
+  scan+pair that could run before the patch; the first lever is the live contention.
+- Next: find the live contention (helper thread priority/affinity, engine2 spin-yield burning a core, core count) before building overlap.
+
+#### Fable challenge of the "contention" conclusion (2026-12-09; accepted)
+- "Contention" is not shown and as worded unfalsifiable: it is the residual of a non-equivalent comparison. Live [e2t] helper-ready is
+  timed from `figengine2::submit` (vu1_microvu.cpp:562), BEFORE takeSnap, the 13 MB `g_bytes->assign` and the helper submit (~602);
+  offline t0 sits at the helper submit with bytes in memory. Part of the ~5 ms "helper excess" may be that serial pre-submit work.
+  Also: live >=13 MB (to 14.3) vs offline 12.2 MB (replay +15% by size alone); helper idle-time 13 MB copy and queueing
+  (`drainForTest` offline only); memory-bandwidth sharing; the 0.40% vs 0.23% late frames must not be cited either way.
+- Pass-1 summary line (all sizes, not heavy): helper scan 1.38 + pair 1.67 + patch 1.07 ms, job-to-result 4.14 ms (max 22.6), patch copy missed 0, displaced 0.
+  It has no per-job split for heavy sends.
+- Predeclared reading, medians, jobs >=13 MB, split helper-ready into (a) engine2 submit -> helper submit, (b) helper submit -> ready minus
+  scan+pair+patch (queue/wake), (c) scan+pair+patch vs offline at matched size:
+  contention supported only if (c) >= 1.25x offline AND wall minus thread-CPU time >= 2 ms per job (or CPU time itself inflated);
+  rejected if (a)+(b) >= 3 ms AND (c) within 10% of offline -> lever is ordering (submit the helper job before takeSnap/copy, or hand over the buffer without the copy).
+- Needs one instrumented play pass (frame log with H lines + e2t, thread CPU times); not run.
+
+#### Per-job split, play pass 2026-12-09 07:15 (build 06:51; `work/pass-on.log`, script `work/e2t_split.py`; earlier log kept as `work/pass-on-0933.log`)
+- Meteor Shower once per run; this run's sends peaked at 11.4 MB (the 13-14 MB of the first pass did not recur), so the set is
+  229 jobs >= 10.5 MB (mean 10.5 MB). Late: 11/228 (4.8%).
+- Medians (p90) ms: (a) engine2 submit -> helper submit 0.84 (1.06); (b) helper submit -> start 0.01 (0.02);
+  helper start -> ready wall 12.44 (13.47), thread CPU 12.30 (13.32), wall - CPU 0.32; replay wall 11.81 (12.70), CPU 11.72, wall - CPU 0.11;
+  helper ready 13.27, middle vsync 28.82.
+- Offline same exe sources, work/heavy.dump, mean 12.4 MB, engine A concurrent: helper 9.37 (p90 10.59), replay 11.3; chain p50 20.67, max 23.07.
+  Scaled to 10.5 MB by size: helper ~7.9 offline vs 12.3 live (~1.55x), replay ~9.6 vs 11.8 (~1.2x).
+- Predeclared reading: ordering/queueing REJECTED ((a)+(b) = 0.85 < 3 ms). Preemption REJECTED (wall - CPU 0.3 and 0.1 ms < 2).
+  What remains is the "CPU time itself inflated" branch: the helper does the same work ~1.5x slower live than offline while running
+  the whole time (cache, memory bandwidth, SMT sibling or frequency; thread priority and affinity will not fix that). Not separated: which
+  of cache/bandwidth/SMT/frequency. Calibration of the cycle counter is a 20 ms spin; wall, measured independently, agrees with it.
+- Consequence: the lever is less helper work (the helper is 12.3 ms of CPU, ~60% of the chain), not scheduling. Candidates: the scan (~1.4 ms mean)
+  and pair (~1.7) and patch (~1.1) are all-size means; split by stage for heavy sends first.
+
+#### Fable challenge of the per-job split (2026-12-09; accepted)
+- Rejection of queueing/preemption stands (cycle counter = scheduled TSC time on Zen 3, so wall~CPU rules out waiting only). "CPU inflated 1.5x by
+  shared resources" is NOT shown: the size scaling compares two different attacks by bytes only, and pass-on.log itself is non-linear
+  (8 MB jobs hcpu ~6 ms = 0.74 ms/MB; 10.5 MB jobs 12.3 ms = 1.17 ms/MB). Per-job scan/pair/patch are not in [e2t].
+  Replay (11.8 ms, as large as the helper) is unexamined. CPU: Ryzen 7 5700X, 8 cores / 16 threads.
+- The 8 late jobs of 143 (>=10.5 MB with both times known): 3 replay spikes (21.0, 16.1, 16.4 ms; rcpu equals wall), 3 helper spikes
+  (16.1, 18.4, 21.8 ms; hcpu equals wall), 2 only ~0.3-0.5 ms late. Tails are CPU-time spikes in either thread, not waits.
+- Next, predeclared: add hscan/hpair/hpatch to [e2t] and log cyclesPerNs once; re-capture a heavy attack with the send dump
+  (aim for the 13-14 MB case, which had 32% late and is unmeasured with this instrumentation); run e2test idle on that same capture; ratio of
+  live/offline helper median per matched job, jobs >= 10.5 MB: <= 1.15 no inflation (cut work), >= 1.30 real inflation (controls, one
+  variable each: SMT pinning, 64 MB memcpy streamer, per-core MHz), between: repeat once. Do not optimise before this.
+
+#### Matched pass prepared (2026-12-09; build 07:20, not run)
+- `[e2t]` lines now also carry `seq`, `hscan`, `hpair`, `hpatch` (helper stage times for that pair); `[e2t] cycles_per_ns=` printed once.
+  `e2test.exe` prints `[e2off] seq= kb= hscan= hpair= hpatch=` per chain job; match live and offline jobs by `seq`.
+- Shortcut "Kessen II test 4 - matched" (`work/play-pass.cmd matched`): K2_FIG_E2_TIMING + send dump `work/heavy2.dump` (sends >= 10 MB) +
+  SHADOW_HASH_EVERY=1. Hashing every send perturbs the live game thread (not the helper); pass-on.log (no hashing) stays the unperturbed
+  live reference. Predeclared ratios: see the Fable challenge above (<= 1.15 / >= 1.30 / between).
+
+#### Opus review of the 07:20 build (2026-12-09): no bugs; fixes taken, build 07:24
+- Flat patch table: cannot fill (cap >= 2 x bones, full 64-byte key compared, no rehash), flags as the old map, output identical; g_midAt seqlock
+  pattern is correct. Taken: cycle-rate calibration is now the best of three 7 ms spins (a preemption only lowers a rate); all K2_FIG_E2_TIMING
+  gates now mean "set and non-zero"; helper startNs only under timingOn_. Left: g_midAt stores run every middle vsync (3 atomic stores,
+  negligible), the C4456 shadow at fig_interp.cpp:810/903 and a possibly unused <unordered_map> include (nits).
+
+#### Matched result (2026-12-09 07:33; build 07:24; `work/pass-matched.log`, `work/heavy2.dump`, `work/e2t_match.py`; cycles_per_ns 3.39)
+- 58 jobs matched by seq (same send sizes, 11.6 MB mean; the dump holds 60 records). Offline idle (engine A concurrent): helper 8.09 ms,
+  replay ~10.8, chain p50 18.96, max 20.83, identity 60/60.
+- Live helper scan+pair+patch: median 10.79 vs offline 8.09: ratio of medians 1.33, median per-job ratio 1.31 (limits: <= 1.15 none, >= 1.30 real, between repeat).
+  By stage (live/offline): scan 1.20, pair 1.28, patch 1.30; live medians scan 3.25 / pair 4.21 / patch 2.50, offline 2.71 / 3.33 / 1.85.
+- Reading: just over the 1.30 line, and uniform across stages (Fable: uniform points to frequency or SMT, concentrated to cache). Marginal; this pass had
+  every-send hashing and the 1 GB dump writing on, which adds load of its own, so the ratio may overstate the unperturbed game.
+- Next (controls, offline, one variable each, only now justified): helper on an SMT sibling of a busy core vs its own physical core; a 64 MB memcpy
+  streamer on another core; per-core MHz during a live pass.
+
+#### Offline controls (2026-12-09; `work/stage5/e2/controls.ps1`, e2test with E2_CHAIN_ONLY, heavy2.dump 11.6 MB, Ryzen 7 5700X 8c/16t, BelowNormal; logs ctl-*.log)
+Helper scan+pair+patch p50 (ms): own physical cores (CPUs 0,2) 8.00 / 8.08 (ABBA); free (all CPUs) 8.06; SMT siblings of ONE core (CPUs 0,1) 11.21 / 10.87;
+own cores + a 64 MB memcpy streamer on another core 12.23. Chain p50: 19.9 / 20.1, free 18.9, siblings 26.5 / 26.6, streamer 24.3.
+- Live/offline ratio 1.31-1.33 is reproduced by either control: an SMT sibling busy beside the helper (+37%) or heavy memory traffic (+53%, an extreme load).
+  With nothing else running the helper keeps 8.0 even when free to move: so live, the helper is probably landing beside a busy thread. Not separated live which of the two it is.
+- Candidate lever (cost small, risk low): reserve physical cores for the chain: pin the helper and engine2 threads to two physical cores whose SMT siblings are
+  excluded from the process affinity (derive from GetLogicalProcessorInformationEx, no-op when < 8 logical CPUs or on any doubt), off by default, setting + CLI flag.
+  Also catches CPU-bound game threads sharing one core. Expected: helper 10.8 -> ~8 ms, chain 28 -> ~25 ms live against a 29 ms budget.
+  Test: live ABBA (pin on/off, same attack, same session) with K2_FIG_E2_TIMING; limits to state before: helper median <= 9.0 ms and late share
+  down by >= half; a fall in the game's own vsync rate (guest_vps < 60) or in other threads' speed fails it.
+
+#### Fable on the pinning proposal (2026-12-09; accepted) and the logging build 07:41
+- The controls show two loads that can each give ~1.3x; they do not identify the live one. Per-job live/offline ratio is not constant: 0.98-2.22
+  (p10 1.08, p25 1.17, p75 1.45, p90 1.57), ~10 jobs <= 1.16, while the offline SMT arm is a tight ~1.35x: live is an intermittent slowdown.
+  Removing sibling CPUs from process affinity does not reserve cores (CPU sets would), and takes 4 of 16 CPUs from the EE/VU1/GS/audio threads.
+  Absolute 9.0 ms limit is invalid across attacks (0.74 ms/MB at 8 MB, 1.17 at 10.5): use the per-job ratio to offline on the same sends.
+  ABBA by pass cannot work (Meteor Shower once per run, differs): toggle inside one run in blocks of ~8 jobs. Decision: log first, build no pin option yet.
+- Build 07:41 (zero behaviour change, only with K2_FIG_E2_TIMING): `[e2t]` adds hcpuA/hcpuB (logical CPU at helper start/end), sibcpu, sibbusy and selfbusy (busy
+  share of the sibling and own CPU during the pair, NtQuerySystemInformation class 8), kern (a fixed 150000-step integer spin in ns at helper job start),
+  rcpuA/rcpuB (replay CPUs). Offline check with K2_FIG_E2_TIMING=1 (chain only): own cores helper 8.08 ms sibbusy 0.00; SMT siblings 11.06 ms sibbusy 1.00;
+  free 8.12 ms sibbusy 0.00. The kernel (193.6 us vs 195.2 us in the SMT arm) does NOT see SMT (latency-bound chain), so it reads frequency only.
+- Predeclared reading (from Fable), one play pass without hashing or dump, per matched job vs offline ctl-sep1 / p-sep: SMT placement if jobs with sibbusy >= 0.5
+  have median ratio >= 1.25 and the rest <= 1.12; frequency if kern is uniformly 8-15% over offline regardless of sibling; memory/cache if neither
+  explains the slow jobs (then no pin option; cut or copy less); otherwise mixed and no pin justified.
+
+#### Probe pass 2026-12-09 07:48 (build 07:41, `work/pass-on.log`, no hashing, no dump; analysis inline, 204 jobs >= 9.5 MB, mean 10.1 MB)
+- SMT sibling: busy for 39 jobs (sibbusy >= 0.5), idle for 165. Helper median 12.84 ms (busy) vs 12.23 (idle), at 10.0 vs 10.3 MB: +5% only
+  (by size bin 9.5-10.5 MB: 12.81 vs 12.18; 10.5-11.5 MB: 12.89 vs 12.23). Offline the same placement cost +37%. Own-CPU busy 1.0; the helper migrated between CPUs in 135 of 204 jobs.
+- Spin kernel at job start: two levels, 242 us (80%) and 194 us (20%, the offline value 193.6). Helper median 12.40 ms at the 242 us level vs 11.94 at the 194 us
+  level (+4%) at equal size. So neither a busy sibling nor the start-of-job clock level explains a 1.3-1.5x helper time. (The two levels may be a wake-up ramp after
+  idle rather than the sustained clock; not separated.)
+- Rejected by the predeclared reading: the SMT-sibling pin/core-reservation option (the busy-sibling effect is 5%, limit for support was >= 25%).
+  Remaining: memory/cache traffic from the other game threads, a sustained clock/power effect during the job, or attack-specific work (no offline reference for
+  this attack). Next lever by the plan's own rule: cut or copy less (the helper is ~12 ms CPU of the chain).
+
+#### Helper work cut (2026-12-09; build 07:57, not yet played; not committed)
+- Profile on heavy2.dump (11.6 MB, 5,616 parts/send): scan 2.85 / world 0.13 / pair 3.11 / patch 1.80 ms = 7.89 (`work/stage5/helperbench/bench2.cpp`).
+  Pair: 149,478 grid lookups per send (27 per part) of which only 7,381 hit a cell; each lookup hashed 12 bytes byte-wise with FNV.
+- Changes (app/fig_interp.cpp/.h, fig_helper.cpp/.h): (1) pairPartsFlat: a multiply-mix cell key and a 64 Kbit occupancy filter in front of the table
+  (pair 3.11 -> 1.9 ms; hash only addresses the table, candidates are still visited in cell and index order); (2) scanSendInto reuses the SendScan storage
+  (helper keeps a spare, no gain measurable offline, kept for page faults live); (3) the 0x800-byte program hash is taken only when an MPG upload may have changed
+  the code (progStale): 1,508 runs a send, 3 recomputes (~0.15 ms; the scan is mostly the 350k-code walk, ~7 ns a code).
+- Identity: `pairsame.exe` (HEAD's scanSend, pairPartsFlat and patchSend compiled beside the new ones) on both captures (117 consecutive pairs / 120 sends): scans equal
+  in every Part and camera field, pairs and PairStats equal, patched bytes equal; e2test identity 60/60 live-hash, B equal to A 60/60.
+- Result offline (e2test chain, same machine): helper 8.09 -> 7.05 ms p50 (p90 8.00), chain p50 20.67 -> 18.00 ms, max 20.98. About -13% on the helper, -1 ms; the live
+  helper at ~1.3x offline would gain ~1.3 ms of the ~28 ms. Not enough on its own; the replay (10.9 ms, half the chain) is unexamined.
+- Review: not yet (Fable stands in for Codex; change is ~70 lines of fig_interp/fig_helper with an identity harness).
+
+#### Codex review of the helper changes (2026-12-09, first Codex run on the new subscription; result `work/codex-helper-result.md`)
+- Confirmed by Codex: scan reuse resets every field; MPG invalidation covers all writes incl. wraparound; no new race; occupancy filter has no false negatives.
+- Taken (build 08:20): K2_FIG_BONES now means set, non-empty and not "0"; zero cycle calibration returns 0 instead of an undefined conversion; NtQuery length checked.
+- Rejected, with reasons: (a) hash collision merging cells: a 64-bit key, same exposure as the old FNV key (collision odds ~n^2/2^64 for ~6k cells); exact (label, program, x, y, z)
+  equality would cost on every probe; (b) float->int UB on non-finite centroids and the n_ counter race are pre-existing, outside this change; (c) group-relative CPU ids
+  (one processor group here), readyNs stamp order and 2 KiB CpuLoad zero-init (diagnostics only, microseconds); (d) patch table sizing: a small allocation saving, not a bottleneck.
+- Second Codex round on the final diff: not run (the fixes are diagnostics-only).
+
+#### Replay profile and what a cut would buy (2026-12-09; `work/stage5/e2/replaybench.cpp`, heavy2.dump 10.0 MB sends, engine A only)
+- Replay 10.7 ms per send: VU1 execution (execTicks) 7.7, kick copies 0.6, parse + unpack + clear 2.4. 26,564 programs and 26,614 kicks per send (~290 ns per program).
+- Sampler (every ~150 us, 360 sends): JIT code 46%; Engine::unpack 10.7%; onKick 6.9%; processSend 6.1%; kzvuExecute 5.0%; runProgram 3.8%; FPControlRegister::GetCurrent 2.7%
+  (twice per kick: GifDeliver saves and restores MXCSR, KzvuShims.cpp:218); _NLG_Return2 2.3%; mVUexecute 1.9%; GetGSPacketSize 1.5%; mVUcleanUpVU1/XGKICK ~2%; vector inserts ~3%.
+  Real VU1 work is about half of the replay; per-program and per-kick overhead is the other cut-able part (~1 ms at most, in vendored kzvu and our onKick/unpack).
+- Projection from the 13-14 MB pass (122 heavy jobs, 32.8% late): shifting every job's end earlier by 1.3 ms (the helper cut live, 1.0 ms offline x 1.3) gives 16.4% late;
+  2.3 ms gives 6.6%; 3.5 ms gives 1.6%. A shift model (middle vsync fixed), an estimate, not a measurement.
+
+#### Replay overhead: MXCSR switch per kick tried and dropped (2026-12-09)
+- Skipping the host MXCSR save/switch/restore around each XGKICK callback (KzvuConfig::xgkickKeepVuFpcr, vendored kzvu patch; our onKick copies bytes) ABBA on
+  heavy2.dump (240 sends per arm): base 11.11 / 11.15 ms, keep 10.99 / 10.94 ms: -0.17 ms (1.5%), under the 5% noise bar and not worth diverging the vendored kzvu.
+  Reverted. The sampler's 2.7% for FPControlRegister::GetCurrent overstated the saving.
+- Remaining replay overhead is per-program (~100 ns x 26.5k programs in kzvuExecute/mVUexecute/cleanup, ~2.6 ms) and the 2.4 ms parse/unpack/clear; neither has a cheap local cut. Unpack
+  is already direct stores for the common formats. A further cut means batching programs inside kzvu, a deeper change.
+
+#### Play test of the helper cut (2026-12-09 08:26; build 08:14; `work/pass-on-helpercut.log` vs `work/pass-on-0933.log`; different sessions and attacks, not ABBA)
+- Max send 11.9 MB this time (the 13-14 MB case did not recur). Size bands: 11.5-12.5 MB: late 7/137 (5.1%) vs 25/146 (17.1%) before; helper-ready p50 11.62 vs 15.00 ms
+  (-3.4 ms, more than the ~1.3 ms projected: sessions differ); end p50 24.47 vs 27.26. 10.5-11.5 MB: late 6/122 (4.9%) vs 1/45 (2.2%), helper p50 10.53 vs 13.30 (small n).
+  >= 11 MB overall: 11/170 (6.5%) vs 66/270 (24.4%), mid-vsync margin p10 +0.90 vs -1.38 ms. guest_vps 59.9-60.1 throughout, no audio underruns.
+- Reading: consistent with the projection (late share falls to ~5% where the old build had ~17-33%), but not an ABBA, so the size of the gain is not established; the 13+ MB case is untested.
+  The user's eye test of the picture is still pending. Nothing committed.
+
+#### Hand-over for the next Solid 60 session (2026-12-09)
+- State: uncommitted, built 08:14 (`out/kessen2/Release/kessen2.exe`): helper speedup (fig_interp.cpp pair hash + occupancy filter, scanSendInto, progStale; flat patch table),
+  K2_FIG_E2_TIMING diagnostics (fig_engine2.cpp, fig_helper.cpp/.h, fig_present.cpp/.h), K2_FIG_BONES switch. Verified identical to HEAD offline (`work/stage5/helperbench/pairsame.exe`),
+  Codex reviewed (work/codex-helper-result.md), play test: late in-betweens 17% -> 5% at 11.5-12.5 MB (not ABBA). Not committed: the user decides (a commit is the natural cut).
+- Open: (1) the user's eye test of the special attacks; (2) the 13-14 MB Meteor Shower case never recurred, re-test it with test 1 (shortcut) and compare with `work/pass-on-0933.log`
+  (`work/e2t_split.py`, `work/e2t_match.py`); (3) levers left: overlap of helper and replay (Fable: marginal), batching programs inside kzvu (~2.6 ms per-program overhead, deep),
+  later presentation of the in-between (parked); (4) the "nothing to blend" and cut categories (7.8% + 2.0% of active frames) are unexplained live.
+- Tools: shortcuts "Kessen II test 1 - on / 2 - off / 3 - capture / 4 - matched" (`work/play-pass.cmd`); offline `work/stage5/e2/e2test.exe`, `replaybench.exe`, `controls.ps1`.
+
+#### Eye test of build 08:14 (user, 2026-12-09, shortcut "Kessen II 60fps")
+- "Slight improvement, I think." No picture problems reported. Next: test 1 (Meteor Shower, 13+ MB case).
+
+#### Test 1 re-run on build 08:14 (user, 2026-12-09 08:37; `work/pass-on.log`; `work/e2t_bands.py` bands by send size; not ABBA, different sessions)
+- Max send 12.4 MB: the 13-14 MB case did NOT recur a third time, so the 13+ MB late share stays unmeasured on the new build. 60 VBlank/s (59.8-60.1), 0 underruns.
+- Late in-betweens by send size, new build (this run / earlier 08:26 run) against the old build (`pass-on-0933.log`):
+  11-12 MB 7.3% (8/110) / 5.8% against 13.8% (18/130); 12-13 MB 10.3% (15/146) against 31.0% (13/42); 13-15 MB none on the new build against 35.1% (34/97).
+  Helper-ready p50 at 12-13 MB: 12.2 against 15.4 ms; in-between end p50 25.5 against 28.3 ms (budget ~29).
+- Reading: late share falls roughly 3x at 12-13 MB, but 10% is still above the 5% bar there; the trend with size means 13+ MB would probably still be over it. Smaller sends (<11 MB) are at 0-1%.
+- Eye test (above): slight improvement.

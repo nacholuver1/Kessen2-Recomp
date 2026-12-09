@@ -31,6 +31,10 @@ namespace kessen2::figpresent
     // h helper late, x replay stopped by live work.
     void note(uint64_t frame, char why);
 
+    // Diagnostics, any thread: steady-clock ns of frame's middle vsync (its in-between's deadline), 0 if it has not run
+    // or is more than 64 frames old.
+    uint64_t middleVsyncNs(uint64_t frame);
+
     // VU1 worker or second engine: newest wins.
     void publish(std::unique_ptr<Mid> mid);
 

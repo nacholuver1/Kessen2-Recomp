@@ -187,6 +187,10 @@ namespace kessen2::figpresent
         char g_out[64];                  // outcome by frame, game thread
         char g_outcome = '.';
         uint64_t g_midNs[64];  // when frame's middle vsync ran
+        struct MidAt
+        {
+            std::atomic<uint64_t> frame{~0ull}, ns{0};
+        } g_midAt[64]; // the same, for other threads (middleVsyncNs)
         std::string g_lateList; // ms past it, one value per L in g_seq, same order
         void setWhy(uint64_t frame, char why)
         {
@@ -322,6 +326,15 @@ namespace kessen2::figpresent
         return v;
     }
 
+    uint64_t middleVsyncNs(uint64_t frame)
+    {
+        const MidAt &m = g_midAt[frame % 64u];
+        if (m.frame.load(std::memory_order_acquire) != frame)
+            return 0u;
+        const uint64_t ns = m.ns.load(std::memory_order_acquire);
+        return m.frame.load(std::memory_order_acquire) == frame ? ns : 0u;
+    }
+
     void note(uint64_t frame, char why)
     {
         setWhy(frame, why);
@@ -417,6 +430,15 @@ namespace kessen2::figpresent
             g_livePath3.store(0u, std::memory_order_release); // first: a packet between the two is lost, not misclassed
             g_livePackets.store(0u, std::memory_order_release);
             return false; // the normal path presents the real frame, undelayed
+        }
+        // Recorded for every middle vsync, attempted or not: slow frames are the ones the timing is for.
+        if (g_sinceFlip == 1u && g_tracker.flips() >= 2u)
+        {
+            const uint64_t frame = g_tracker.flips() - 2u;
+            MidAt &m = g_midAt[frame % 64u];
+            m.frame.store(~0ull, std::memory_order_release);
+            m.ns.store(nowNs(), std::memory_order_release);
+            m.frame.store(frame, std::memory_order_release);
         }
         // Only after two 2-vsync frames in a row (not in menus, movies, loading or slow frames).
         return g_sinceFlip == 1u && g_goodGaps >= 2u && inject(host, privRegs, field);

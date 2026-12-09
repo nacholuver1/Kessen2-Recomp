@@ -53,6 +53,8 @@ namespace kessen2::figinterp
     // Walks one flattened VIF1 send. `code` (16 KB) is VU1 micro memory at the start of the send; MPG uploads in the
     // send update a private copy, so program hashes follow the stream as VU1 sees it.
     SendScan scanSend(const uint8_t *bytes, size_t size, const uint8_t *code);
+    // Same scan into an existing SendScan, keeping its vectors' capacity (the helper cycles two of them).
+    void scanSendInto(SendScan &out, const uint8_t *bytes, size_t size, const uint8_t *code);
 
     void computeWorld(Part &part);
 

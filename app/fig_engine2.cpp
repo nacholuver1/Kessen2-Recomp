@@ -5,6 +5,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -35,6 +37,58 @@ namespace kessen2::figengine2
             figreplay::Snapshot pre;
             fighelper::Buf bytes;
         };
+
+        // K2_FIG_E2_TIMING=<bytes> (diagnostic, off by default): one line per job whose send is at least that big. Times
+        // are ms after the submit ('-' = that step did not happen). A line waits for its deadline, the frame's middle
+        // vsync: mid '-' = none ran by two jobs later, or by the exit or a fallback. Engine thread only.
+        struct Timing
+        {
+            bool open = false;
+            uint64_t frame = 0, bytes = 0, submitNs = 0, helperNs = 0, startNs = 0, endNs = 0, job = 0;
+            uint64_t hSubNs = 0, hStartNs = 0, hCpuNs = 0, rCpuNs = 0, seq = 0;
+            double hScan = -1, hPair = -1, hPatch = -1, hSib = -1, hSelf = -1; int hCpuA = -1, hCpuB = -1, hSibCpu = -1; uint32_t hKern = 0, rCpuA = 0, rCpuB = 0; // helper probes, replay CPUs // the helper's stage times for this pair // helper job submit and start, helper and replay thread CPU
+        };
+        Timing g_timing[4]; // by job number; g_now is the running job's record
+        Timing *g_now = nullptr;
+        uint64_t timingMin()
+        {
+            static const uint64_t v = []
+            {
+                const char *e = std::getenv("K2_FIG_E2_TIMING");
+                return e ? std::strtoull(e, nullptr, 10) : 0ull;
+            }();
+            return v;
+        }
+        // Prints the records whose deadline is known or at least two jobs old; all of them when `all`.
+        void printTimings(uint64_t job, bool all)
+        {
+            for (Timing &t : g_timing)
+            {
+                if (!t.open)
+                    continue;
+                const uint64_t mid = figpresent::middleVsyncNs(t.frame);
+                if (!all && mid == 0u && job < t.job + 2u)
+                    continue;
+                t.open = false;
+                char v[4][24];
+                const uint64_t ns[4] = {t.helperNs, t.startNs, t.endNs, mid};
+                for (int i = 0; i < 4; ++i)
+                    if (ns[i])
+                        std::snprintf(v[i], sizeof v[i], "%.2f", (double(ns[i]) - double(t.submitNs)) / 1e6);
+                    else
+                        std::snprintf(v[i], sizeof v[i], "-");
+                char line[600];
+                // hsub/hstart: helper job submitted / begun, ms after the engine2 submit; hcpu, rcpu: thread CPU ms of the
+                // helper's pair and of the replay (wall minus these = not running).
+                std::snprintf(line, sizeof line,
+                              "[e2t] frame=%llu kb=%llu helper=%s start=%s end=%s mid=%s hsub=%.2f hstart=%.2f hcpu=%.2f rcpu=%.2f seq=%llu hscan=%.2f hpair=%.2f hpatch=%.2f hcpuA=%d hcpuB=%d sibcpu=%d sibbusy=%.2f selfbusy=%.2f kern=%u rcpuA=%u rcpuB=%u",
+                              (unsigned long long)t.frame, (unsigned long long)(t.bytes / 1024u), v[0], v[1], v[2], v[3],
+                              t.hSubNs ? (double(t.hSubNs) - double(t.submitNs)) / 1e6 : -1.0,
+                              t.hStartNs ? (double(t.hStartNs) - double(t.submitNs)) / 1e6 : -1.0, double(t.hCpuNs) / 1e6,
+                              double(t.rCpuNs) / 1e6, (unsigned long long)t.seq, t.hScan, t.hPair, t.hPatch, t.hCpuA, t.hCpuB, t.hSibCpu, t.hSib, t.hSelf, t.hKern, t.rCpuA, t.rCpuB);
+                std::cerr << line << std::endl;
+            }
+        }
 
         // All state is leaked on purpose: a stuck engine thread must stay valid at exit.
         struct State
@@ -117,6 +171,17 @@ namespace kessen2::figengine2
         void process(Job &job, std::unique_ptr<fighelper::Result> &held)
         {
             ++g->jobs;
+            g_now = nullptr;
+            if (timingMin() != 0u)
+            {
+                const uint64_t n = g->jobs;
+                printTimings(n, false);
+                if (job.bytes->size() >= timingMin())
+                {
+                    g_now = &g_timing[n % 4u];
+                    *g_now = {true, job.frame, job.bytes->size(), job.submitNs, 0, 0, 0, n};
+                }
+            }
             // The helper's patched copy for this send. A result for a newer send is kept for its job.
             const uint64_t until = fighelper::nowNs() + 25000000ull; // the next send's helper job follows the hand-over
             for (;;)
@@ -142,6 +207,23 @@ namespace kessen2::figengine2
                 return;
             }
             const std::unique_ptr<fighelper::Result> r = std::move(held);
+            if (g_now)
+            {
+                g_now->helperNs = r->readyNs;
+                g_now->hSubNs = r->submitNs; // the partner job's submit (N+1), the same call that submitted this e2 job
+                g_now->hStartNs = r->startNs;
+                g_now->hCpuNs = r->cpuNs;
+                g_now->seq = r->seq;
+                g_now->hScan = r->scanMs;
+                g_now->hPair = r->pairMs;
+                g_now->hPatch = r->patchMs;
+                g_now->hSib = r->sibBusy;
+                g_now->hSelf = r->selfBusy;
+                g_now->hCpuA = r->cpuA;
+                g_now->hCpuB = r->cpuB;
+                g_now->hSibCpu = r->sibCpu;
+                g_now->hKern = r->kernNs;
+            }
             if (r->patch.cut || r->written == 0u)
             {
                 ++g->noBlend;
@@ -150,10 +232,19 @@ namespace kessen2::figengine2
                 return;
             }
             bool done = false;
-            const uint64_t r0 = fighelper::nowNs();
+            const uint64_t r0 = fighelper::nowNs(), rc0 = g_now ? fighelper::threadCpuNs() : 0u;
+            const uint32_t rcpuA = g_now ? uint32_t(fighelper::currentCpu()) : 0u;
             const figreplay::Engine *e = g->replay(&job.pre, r->patched->data(), static_cast<uint32_t>(r->patched->size()),
                                                    job.fbrst, &g->stopJob, &done);
             const uint64_t replayNs = fighelper::nowNs() - r0;
+            if (g_now)
+            {
+                g_now->startNs = r0;
+                g_now->rCpuNs = fighelper::threadCpuNs() - rc0;
+                g_now->rCpuA = rcpuA;
+                g_now->rCpuB = uint32_t(fighelper::currentCpu());
+                g_now->endNs = done ? r0 + replayNs : 0u;
+            }
             if (replayNs > g->maxNs)
                 g->maxNs = replayNs;
             if (replayNs > kJobLimitNs && g->drawn >= kWarmupDraws)
@@ -240,7 +331,10 @@ namespace kessen2::figengine2
                     g->stopJob.store(false);
                 }
                 if (g->failed.load())
+                {
+                    printTimings(g->jobs, true); // includes the job that caused the fallback
                     ++g->dropped;
+                }
                 else
                 {
                     g->runningSince.store(fighelper::nowNs()); // heartbeat for the stall watchdog, report included
@@ -261,6 +355,7 @@ namespace kessen2::figengine2
                         break;
                     }
             }
+            printTimings(g->jobs, true);
             held.reset();
             std::lock_guard<std::mutex> lock(g->m);
             g->exited = true;

@@ -242,10 +242,10 @@ namespace kessen2::figinterp
             return p.matCount != 3 || m != 1;
         }
 
-        // The counters below cost time, so they run only with diagnostics on.
+        // The counters below cost 0.4-0.8 ms of every in-between's deadline, so they have their own switch.
         bool boneCountsOn()
         {
-            static const bool on = std::getenv("PS2X_PERF_LOG") != nullptr;
+            static const bool on = [] { const char *e = std::getenv("K2_FIG_BONES"); return e && *e && *e != '0'; }();
             return on;
         }
 
@@ -266,13 +266,28 @@ namespace kessen2::figinterp
     SendScan scanSend(const uint8_t *b, size_t size, const uint8_t *codeIn)
     {
         SendScan out;
+        scanSendInto(out, b, size, codeIn);
+        return out;
+    }
+
+    // Reuses `out`'s storage: a fresh 7-8 MB parts vector per send cost ~1 ms of page faults on the helper thread.
+    void scanSendInto(SendScan &out, const uint8_t *b, size_t size, const uint8_t *codeIn)
+    {
+        out.parts.clear();
+        out.cameras.clear();
+        out.zeroBlocks.clear();
+        out.entry0Runs = 0;
+        out.unknownCodes = 0;
+        out.truncated = false;
         std::vector<uint8_t> code(codeIn, codeIn + 0x4000);
         uint32_t cl = 1, wl = 1, mode = 0;
-        uint64_t prog = 0;
+        uint64_t prog = 0, progHash = 0;
+        bool progStale = true;  // `code` changed (or was never hashed) since progHash was taken
         int part = -1;          // index in out.parts of the part being filled
         uint32_t lastDest = 0, nuv = 0;
         std::vector<uint64_t> countHash; // per part: running hash of the vertex block counts
-        out.parts.reserve(size / 1024u); // Part is large: avoid regrowth copies in big sends
+        if (out.parts.capacity() < size / 1024u)
+            out.parts.reserve(size / 1024u); // Part is large: avoid regrowth copies in big sends
         size_t p = 0;
         while (p + 4 <= size)
         {
@@ -303,11 +318,18 @@ namespace kessen2::figinterp
                 const uint32_t at = imm * 8u, n = static_cast<uint32_t>(sz);
                 for (uint32_t i = 0; i < n; ++i)
                     code[(at + i) & 0x3FFFu] = pay[i];
+                if (at < 0x800u || at + n > 0x4000u)
+                    progStale = true; // (conservative) the bytes the program hash covers may have changed
             }
             else if (op == 0x14 || op == 0x15)
             {
                 const uint32_t e = imm * 8u;
-                prog = e == 0u ? fnv(kFnvBasis, code.data(), 0x800) | 1u : 0u;
+                if (e == 0u && progStale) // the hash of 0x800 bytes costs ~2 us: 1,500 runs a send were ~all of the scan
+                {
+                    progHash = fnv(kFnvBasis, code.data(), 0x800) | 1u;
+                    progStale = false;
+                }
+                prog = e == 0u ? progHash : 0u;
                 if (prog)
                     ++out.entry0Runs;
                 part = -1;
@@ -397,7 +419,6 @@ namespace kessen2::figinterp
             h = fnv(h, pt.model, sizeof(float) * 3u * pt.modelCount);
             pt.label = h;
         }
-        return out;
     }
 
     void computeWorld(Part &pt)
@@ -541,7 +562,16 @@ namespace kessen2::figinterp
     {
         auto cellOf = [reach](float v) { return static_cast<int32_t>(std::floor(v / reach)); };
         auto sigOf = [](const Part &q) { return fnvv(fnvv(kFnvBasis, q.label), q.program); };
-        auto cellKey = [](uint64_t sig, int32_t x, int32_t y, int32_t z) { return fnvv(fnvv(fnvv(sig, x), y), z); };
+        // One multiply-mix per coordinate (the byte-wise FNV over 12 bytes was ~2/3 of this function: 27 lookups per part). The key
+        // only addresses the table: candidates are visited in cell order and index order, so the choice of hash cannot change a result.
+        auto cellKey = [](uint64_t sig, int32_t x, int32_t y, int32_t z)
+        {
+            uint64_t h = sig ^ (static_cast<uint64_t>(static_cast<uint32_t>(x)) * 0x9E3779B97F4A7C15ull);
+            h = (h ^ (h >> 32)) * 0xBF58476D1CE4E5B9ull ^ (static_cast<uint64_t>(static_cast<uint32_t>(y)) * 0x94D049BB133111EBull);
+            h = (h ^ (h >> 29)) * 0xD6E8FEB86659FD93ull ^ (static_cast<uint64_t>(static_cast<uint32_t>(z)) * 0x9E3779B97F4A7C15ull);
+            h = (h ^ (h >> 32)) * 0xBF58476D1CE4E5B9ull;
+            return h ^ (h >> 29);
+        };
         struct Slot
         {
             uint64_t key = 0;
@@ -562,6 +592,9 @@ namespace kessen2::figinterp
         };
         std::vector<uint64_t> keyOf(a.size(), 0);
         std::vector<char> inGrid(a.size(), 0);
+        // 95% of the 27 neighbour lookups find no cell: a 64 Kbit filter (8 KB, stays in L1) answers those without touching the table.
+        std::vector<uint64_t> occupied(1024, 0);
+        auto filterBit = [](uint64_t key) { return static_cast<uint32_t>(key >> 48); };
         for (int j = 0; j < static_cast<int>(a.size()); ++j)
         {
             const Part &q = a[j];
@@ -573,6 +606,7 @@ namespace kessen2::figinterp
             sl.used = true;
             sl.key = keyOf[j];
             ++sl.count;
+            occupied[filterBit(keyOf[j]) >> 6] |= 1ull << (filterBit(keyOf[j]) & 63u);
         }
         uint32_t next = 0;
         for (Slot &sl : table)
@@ -620,6 +654,8 @@ namespace kessen2::figinterp
                     for (int dz = -1; dz <= 1; ++dz)
                     {
                         const uint64_t key = cellKey(sig, cx + dx, cy + dy, cz + dz);
+                        if (!(occupied[filterBit(key) >> 6] >> (filterBit(key) & 63u) & 1u))
+                            continue;
                         size_t h = static_cast<size_t>(key ^ (key >> 29)) & mask;
                         while (table[h].used && table[h].key != key)
                             h = (h + 1) & mask;
@@ -798,23 +834,40 @@ namespace kessen2::figinterp
         // Every write is checked against the buffer (a scan of another send, or a resized buffer, writes nothing there).
         auto fits = [&bytes](uint32_t off, size_t len) { return off <= bytes.size() && bytes.size() - off >= len; };
         // Keyed by B's full 64 matrix bytes (a bone shared by several parts, rigid and skinned, gets one result).
-        struct Key
-        {
-            std::array<uint8_t, 64> b;
-            bool operator==(const Key &o) const { return b == o.b; }
-        };
-        struct KeyHash
-        {
-            size_t operator()(const Key &k) const { return static_cast<size_t>(fnv(kFnvBasis, k.b.data(), 64)); }
-        };
+        // A flat table, not std::unordered_map: this runs between the next send and the in-between's deadline.
+        using Key = std::array<uint8_t, 64>;
         auto keyOf = [](const float m[16])
         {
             Key k;
-            std::memcpy(k.b.data(), m, 64);
+            std::memcpy(k.data(), m, 64);
             return k;
         };
-        struct Entry { float m[16]; std::array<uint8_t, 64> from; bool conflict, failed; };
-        std::unordered_map<Key, Entry, KeyHash> byBytes;
+        struct Entry { float m[16]; Key key, from; bool conflict, failed; };
+        size_t bones = 0;
+        for (const Part &pt : b.parts)
+            bones += static_cast<size_t>(pt.matCount);
+        size_t cap = 16;
+        while (cap < bones * 2u)
+            cap <<= 1;
+        std::vector<uint32_t> slots(cap, 0u); // entry index + 1; 0 = empty
+        std::vector<Entry> entries;
+        entries.reserve(bones);
+        // The slot holding k, or the empty one where it goes. The table is never more than half full.
+        auto slotOf = [&](const Key &k) -> uint32_t &
+        {
+            uint64_t h = kFnvBasis;
+            for (int w = 0; w < 8; ++w)
+            {
+                uint64_t v;
+                std::memcpy(&v, k.data() + w * 8, 8);
+                h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+                h ^= h >> 29;
+            }
+            size_t i = static_cast<size_t>(h) & (cap - 1u);
+            while (slots[i] != 0u && entries[slots[i] - 1u].key != k)
+                i = (i + 1u) & (cap - 1u);
+            return slots[i];
+        };
         for (size_t i = 0; i < b.parts.size() && i < pairs.size(); ++i)
         {
             if (pairs[i] < 0 || static_cast<size_t>(pairs[i]) >= a.parts.size())
@@ -825,17 +878,20 @@ namespace kessen2::figinterp
                 if (!isBone(pb, m))
                     continue; // a constant bind
                 const Key k = keyOf(pb.mat[m]), from = keyOf(pa.mat[m]);
-                auto it = byBytes.find(k);
-                if (it != byBytes.end())
+                uint32_t &slot = slotOf(k);
+                if (slot != 0u)
                 {
-                    if (it->second.from != from.b)
-                        it->second.conflict = true;
+                    Entry &seen = entries[slot - 1u];
+                    if (seen.from != from)
+                        seen.conflict = true;
                     continue;
                 }
                 Entry e{};
-                e.from = from.b;
+                e.key = k;
+                e.from = from;
                 e.failed = !blendMatrix(pa.mat[m], pb.mat[m], t, e.m);
-                byBytes.emplace(k, e);
+                entries.push_back(e);
+                slot = static_cast<uint32_t>(entries.size());
             }
         }
         size_t written = 0;
@@ -844,18 +900,19 @@ namespace kessen2::figinterp
             {
                 if (!isBone(pb, m))
                     continue;
-                auto it = byBytes.find(keyOf(pb.mat[m]));
-                if (it == byBytes.end())
+                const uint32_t slot = slotOf(keyOf(pb.mat[m]));
+                const Entry *e = slot != 0u ? &entries[slot - 1u] : nullptr;
+                if (!e)
                     ++st.keptUnpaired;
-                else if (it->second.conflict)
+                else if (e->conflict)
                     ++st.keptConflict;
-                else if (it->second.failed)
+                else if (e->failed)
                     ++st.keptBlendFailed;
                 else if (!pb.patchable || !fits(pb.matOffset[m], 64))
                     ++st.keptNotPatchable;
                 else
                 {
-                    std::memcpy(bytes.data() + pb.matOffset[m], it->second.m, 64);
+                    std::memcpy(bytes.data() + pb.matOffset[m], e->m, 64);
                     ++written;
                 }
             }
@@ -873,7 +930,8 @@ namespace kessen2::figinterp
                     i = root[i] = root[root[i]];
                 return i;
             };
-            std::unordered_map<Key, int, KeyHash> owner;
+            std::vector<int> owner(entries.size(), -1); // by entry; bones without one are joined below
+            std::map<Key, int> loose;
             std::vector<uint8_t> partial(b.parts.size(), 0);
             for (size_t i = 0; i < b.parts.size(); ++i)
             {
@@ -885,13 +943,15 @@ namespace kessen2::figinterp
                         continue;
                     ++bones;
                     const Key k = keyOf(pb.mat[m]);
-                    const auto it = byBytes.find(k);
-                    if (it != byBytes.end() && !it->second.conflict && !it->second.failed && pb.patchable &&
-                        fits(pb.matOffset[m], 64))
+                    const uint32_t slot = slotOf(k);
+                    const Entry *e = slot != 0u ? &entries[slot - 1u] : nullptr;
+                    if (e && !e->conflict && !e->failed && pb.patchable && fits(pb.matOffset[m], 64))
                         ++done;
-                    const auto o = owner.emplace(k, static_cast<int>(i));
-                    if (!o.second)
-                        root[find(static_cast<int>(i))] = find(o.first->second);
+                    int &first = e ? owner[slot - 1u] : loose.emplace(k, -1).first->second;
+                    if (first < 0)
+                        first = static_cast<int>(i);
+                    else
+                        root[find(static_cast<int>(i))] = find(first);
                 }
                 if (done != 0 && done != bones)
                     ++st.mixedParts;
