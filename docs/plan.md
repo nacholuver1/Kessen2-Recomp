@@ -1295,10 +1295,30 @@ insert near 3% of samples.
    movies as original / current / candidates (e.g. a blend of the model output with a plain Lanczos upscale) for the
    user to pick from.
 
-6. (2026-12-07, user: add to the to-do list; not investigated) Widescreen HUD, menus and portraits are stretched (about
+6. (2026-12-07, user: add to the to-do list; investigated 2026-12-09, findings at the end of this item) Widescreen HUD, menus and portraits are stretched (about
    a third wider at 16:9); the 3D view is not (Hor+). Keep the 2D in proportion: tell 2D draws from 3D without breaking
    screen effects (draws that sample render targets) or markers that follow units, and check what the Smooth 60
    in-betweens do with the same draws.
+   Built 2026-12-09, not yet seen in a game run. Setting `wide_2d` (launcher "Widescreen HUD & Menus", `--wide-2d`),
+   off by default; `app/wide2d.cpp`, applied in `onGifPacket` (pcsx2 GS only; no fork change, no regen). The 3D world is
+   GIF PATH1 and the flat 2D is PATH2 REGLIST (in the logs checked); PATH2 X and narrow SCISSOR rectangles are scaled
+   by (4/3)/shown aspect: battle HUD to the corners (rectangles in `anchorFor`: banner, tutorial label, minimap, button
+   bar), the rest to the centre; screen-wide draws and frame-buffer textures untouched; background tiles past the
+   screen are cut at its edge. User, 2026-12-09: HUD pinned to the corners. Checked on offline renders
+   (`work/ws/`, title, council map, tutorial HUD, order screen, name plate; no mid-battle 3D frame) and Codex, 3 rounds
+   to "no issues". Release build compiles.
+   Play test 2026-12-09: every 2D object flickered in battle with Smooth 60 (the in-between's PATH2 packets reach the
+   GS through `figTransfer`, which now rewrites them too; user: flicker gone). The taller minimap panel of one
+   battlefield stayed centred while its dots went left (corner rule widened; numeric test `work/ws/test_wide2d.cpp`;
+   seen together in play). A map label ("Yi") was then pinned by that wider rule: nothing goes to a corner unless the
+   battle's unit banner was drawn in the last 8 VBlanks, so menu button hints now stay centred with their menu.
+   Then the battle orders menu, which hides the banner, sent the minimap to the centre: the minimap panel marks a
+   battle too (fixed 2026-12-09, confirmed by the user).
+   True 16:9 map screens (asked 2026-12-09): the campaign map checked in the GS log is one still picture, 640x512
+   (640x448 shown), so there is nothing to show at the sides; only decoration could fill them (blurred copy, black).
+   To check in play: minimap and HUD in a real battle; any menu text near a corner being pulled outward (no
+   battle-state test); unit markers (none seen in the samples); movies; Smooth 60 (the in-betweens get the rewritten
+   packets); effects at the sides of the council screen (a faint gradient remains on the right).
 
 7. (2026-12-07, seen once by the user, not easily repeated; cause unknown) Face broken in a letterboxed charge scene:
    the gold-armoured general's face skin is torn and displaced, eyeballs and teeth stand out; other faces fine. Same

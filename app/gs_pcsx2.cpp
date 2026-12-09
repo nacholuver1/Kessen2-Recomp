@@ -18,6 +18,7 @@
 // The register layout, the NTSC SMODE1/SYNCV fallbacks and the skip-unchanged-frames rule follow
 // KillzoneRecomp's src/kz_gs.cpp (drakolordx7, MIT), written again for this runtime.
 #include "gs_pcsx2.h"
+#include "wide2d.h"
 #include "fig_present.h"
 #include "flip_counter.h"
 #include "timeline_log.h"
@@ -233,6 +234,7 @@ namespace kessen2
                 return;
             if (g_trace)
                 tracePacketWithMark(path, data, sizeBytes);
+            data = wide2d::rewrite(path, data, sizeBytes); // widescreen 2D; the trace keeps the game's packet
             if (figpresent::on()) // experimental in-between pictures (fig_present.h)
                 figpresent::onPacket(path, data, sizeBytes);
             if (flipcount::enabled()) // K2_FLIP_COUNT=1: at the trace's record point, before the transfer
@@ -256,6 +258,9 @@ namespace kessen2
         // K2_FIG_PRESENT (experimental): the presenter's way into the GS. Game thread only.
         void figTransfer(int path, const uint8_t *data, uint32_t bytes)
         {
+            // The in-between's PATH2 packets are the game's own, recorded in front of onGifPacket: place their 2D as
+            // the real frame's, or it jumps between the two positions at 60 Hz.
+            data = wide2d::rewrite(path, data, bytes);
             kzgsGifTransfer(path, data, bytes / 16u);
         }
         bool figPresent(int field)
@@ -318,6 +323,7 @@ namespace kessen2
 
         void onVsync(void *, uint64_t, int field)
         {
+            wide2d::vsync();
             g_vsyncs.fetch_add(1u, std::memory_order_relaxed);
             g_gameThread.store(std::this_thread::get_id(), std::memory_order_relaxed); // the guest thread (trace marks)
             snapshotPrivRegs();

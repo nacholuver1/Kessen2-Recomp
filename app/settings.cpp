@@ -244,6 +244,7 @@ namespace kessen2
                 s.eeLoopCycles = n;
             else if (k == "movies" && (v == "4:3" || v == "zoom" || v == "stretch"))
                 s.movies = v == "zoom" ? "zoom" : "4:3"; // stretch is gone (players dislike stretched video): 4:3
+            else if (k == "wide_2d" && parseBool(v, b)) s.wide2d = b;
             else if (k == "ai_movies" && parseBool(v, b)) s.aiMovies = b;
             else if (k == "fps_counter" && parseBool(v, b)) s.fpsCounter = b;
             else if (k == "smooth_60" && parseBool(v, b)) s.smooth60 = b;
@@ -288,6 +289,7 @@ namespace kessen2
           << "volume = " << s.volume << "              # 0 to 100\n"
           << "sound_engine = " << s.soundEngine << "     # pcsx2 (the PS2's reverb and noise effects), standard (older engine)\n"
           << "movies = " << s.movies << "              # 4:3 (black bars) or zoom (fills the width, top and bottom cut)\n"
+          << "wide_2d = " << (s.wide2d ? "on" : "off") << "          # wider than 4:3: menus and portraits keep their shape, the battle HUD sits in the corners\n"
           << "ai_movies = " << (s.aiMovies ? "on" : "off") << "          # AI-upscaled movies (made in the launcher or with --make-ai-movies)\n"
           << "fps_counter = " << (s.fpsCounter ? "on" : "off") << "          # F1 in game\n"
           << "smooth_60 = " << (s.smooth60 ? "on" : "off") << "          # extra in-between pictures for smoother motion; the game itself still runs at 30\n"

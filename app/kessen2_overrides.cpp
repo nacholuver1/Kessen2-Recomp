@@ -3,6 +3,7 @@
 //
 // Rule: an override must behave like the guest code it replaces. Addresses, no game code.
 #include "kessen2_overrides.h"
+#include "wide2d.h"
 #include "overlay_manager.h"
 #include "frame_stats.h"
 #include "timeline_log.h"
@@ -838,6 +839,7 @@ namespace kessen2
         g_aspect = aspect;
         g_xScale = (4.0f / 3.0f) / aspect;
         ps2SetDisplayAspect(aspect);
+        wide2d::setShownAspect(aspect);
     }
 
     Stats stats()

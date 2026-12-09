@@ -171,7 +171,7 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx };
-        enum MainRow { kStart, kAspect, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController,
+        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gFineDepth, gBack, kGfxRows };
 
@@ -284,6 +284,7 @@ namespace kessen2
             {
             case kStart: return "Start Game";
             case kAspect: return "Aspect Ratio";
+            case kWide2d: return "Widescreen HUD & Menus";
             case kDisplay: return "Display Mode";
             case kResolution: return "Resolution";
             case kGraphics: return "Graphics";
@@ -332,6 +333,7 @@ namespace kessen2
                 if (!aiMoviesMade())
                     return "Not made";
                 return s.aiMovies ? "On" : "Off";
+            case kWide2d: return s.wide2d ? "On" : "Off";
             case kFps: return s.fpsCounter ? "On" : "Off";
             case kSmooth60: return s.smooth60 ? "On" : "Off";
             case kDiag: return s.diagnostics ? "On" : "Off";
@@ -349,7 +351,8 @@ namespace kessen2
             switch (r)
             {
             case kStart: return "Begin the campaign with these settings.";
-            case kAspect: return "Auto matches the screen. Wider than 4:3 widens the battlefield (Hor+); menus and portraits stretch.";
+            case kAspect: return "Auto matches the screen. Wider than 4:3 widens the battlefield (Hor+).";
+            case kWide2d: return "Wider than 4:3: menus and portraits keep their shape instead of stretching; the battle HUD sits in the corners.";
             case kDisplay: return "Borderless fills the screen as a window; Fullscreen takes the display. Alt+Enter switches in game.";
             case kResolution:
                 return s.display == DisplayMode::Fullscreen ? "The display mode Fullscreen switches to."
@@ -436,6 +439,7 @@ namespace kessen2
                 }
                 s.aiMovies = !s.aiMovies;
                 break;
+            case kWide2d: s.wide2d = !s.wide2d; break;
             case kFps: s.fpsCounter = !s.fpsCounter; break;
             case kSmooth60: s.smooth60 = !s.smooth60; break;
             case kDiag: s.diagnostics = !s.diagnostics; break;

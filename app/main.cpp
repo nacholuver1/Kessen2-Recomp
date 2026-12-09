@@ -26,12 +26,13 @@
 //                  4:3 widens the 3D view (Hor+, as PCSX2's 16:9 patch) and the window
 // Player options (a normal start; ignored by test runs with --seconds, --replay, --input or --selftest): they
 // override kessen2.ini for one run. --launcher / --no-launcher, --display borderless|fullscreen|windowed,
-// --resolution desktop|WIDTHxHEIGHT, --internal-res 1-6, --movies 4:3|stretch, --fps-counter on|off, --rumble on|off,
+// --resolution desktop|WIDTHxHEIGHT, --internal-res 1-6, --movies 4:3|stretch, --wide-2d on|off, --fps-counter on|off, --rumble on|off,
 // --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --fine-depth on|off, --smooth-60 on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
 #include "gs_pcsx2.h"
+#include "wide2d.h"
 #include "input_record.h"
 #include "input_script.h"
 #include "kessen2_overrides.h"
@@ -81,7 +82,7 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, spu2Set = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60;
+        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60, wide2d;
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
         int eeLoopCycles = 0;              // 0: not given
@@ -130,7 +131,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--smooth-60" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--smooth-60" || a == "--wide-2d" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -149,6 +150,8 @@ namespace
                     ok = onOff(opt.presentNewOnly);
                 else if (a == "--smooth-60")
                     ok = onOff(opt.smooth60);
+                else if (a == "--wide-2d")
+                    ok = onOff(opt.wide2d);
                 else if (a == "--fine-depth")
                     ok = onOff(opt.fineDepth);
                 else if (a == "--rumble")
@@ -471,6 +474,9 @@ int main(int argc, char *argv[])
             s.fineDepth = opt.fineDepth == "on";
         if (!opt.smooth60.empty())
             s.smooth60 = opt.smooth60 == "on";
+        if (!opt.wide2d.empty())
+            s.wide2d = opt.wide2d == "on";
+        kessen2::wide2d::setEnabled(s.wide2d);
         kessen2::activeSettings() = s;
         // --aspect with a number (1.85) wins; otherwise the setting's aspect ("auto": the screen's shape).
         if (opt.aspect <= 0.0f || kessen2::validAspect(opt.aspectText))
@@ -523,7 +529,7 @@ int main(int argc, char *argv[])
         kessen2::playerConfigure(opt.aspect);
         std::cout << "[kessen2] player mode: ee_loop_cycles " << (std::getenv("PS2X_LOOP_CYCLES") ? std::getenv("PS2X_LOOP_CYCLES") : "?")
                   << ", aspect " << s.aspect << ", display " << int(s.display) << ", internal resolution "
-                  << s.upscale << "x, fine depth " << (s.fineDepth ? "on" : "off") << ", smooth 60 " << (smoothOn ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off")
+                  << s.upscale << "x, fine depth " << (s.fineDepth ? "on" : "off") << ", smooth 60 " << (smoothOn ? "on" : "off") << ", wide 2d " << (s.wide2d ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off")
                   << std::endl;
         if (s.cardBackup)
             kessen2::backupMemoryCard(std::filesystem::absolute(opt.elf).parent_path() / "mc0");
@@ -532,6 +538,8 @@ int main(int argc, char *argv[])
     try
     {
         kessen2::setIdleSkip(opt.idleSkip);
+        if (!opt.wide2d.empty()) // test runs; player mode has set it from the settings
+            kessen2::wide2d::setEnabled(opt.wide2d == "on");
         if (opt.aspect > 0.0f)
             kessen2::setAspect(opt.aspect); // before initialize() (window shape) and loadELF (overrides)
         // Before the runtime exists: its IOP emulator looks for the host SPU2 when it starts.

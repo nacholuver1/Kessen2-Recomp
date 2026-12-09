@@ -7,6 +7,7 @@
 #include "input_record.h"
 #include "kessen2_overrides.h"
 #include "settings.h"
+#include "wide2d.h"
 #include "ai_movies.h"
 #include "win_platform.h"
 
@@ -280,6 +281,7 @@ namespace kessen2
             g_shownAspect = shown;
             g_shownCrop = crop;
             ps2SetDisplayAspect(shown); // from the next presented frame
+            wide2d::setShownAspect(shown);
             ps2SetDisplayCrop(crop);
         }
         aiMoviesDraw(movie);
