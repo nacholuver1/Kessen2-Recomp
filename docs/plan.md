@@ -1872,3 +1872,9 @@ own cores + a 64 MB memcpy streamer on another core 12.23. Chain p50: 19.9 / 20.
   Helper-ready p50 at 12-13 MB: 12.2 against 15.4 ms; in-between end p50 25.5 against 28.3 ms (budget ~29).
 - Reading: late share falls roughly 3x at 12-13 MB, but 10% is still above the 5% bar there; the trend with size means 13+ MB would probably still be over it. Smaller sends (<11 MB) are at 0-1%.
 - Eye test (above): slight improvement.
+
+#### Meteor Shower: one clear game hitch near the end of the attack (user report 2026-12-09; read from the existing logs, nothing run)
+- User: "one clear slowdown in meteor, fps drops to ~28". In `pass-on.log` the 5 s window at vsync 10882 reads 28.8 game fps: one frame of 136.9 ms (frame 5043), one of 82.7 (5059), one of 42.9 (5090).
+- It follows the heavy part (sends 12 MB, windows before are 30.0). The slow frames are small: sends 0.9 MB, vu1wait 1.6 ms, blocked 0, worker 1.6 ms; game_ms 135 for guest_mcyc 18 (ns_per_cyc 7.5, normal ~3.4), so the game thread itself is slow, not the VU1 worker, helper or in-between.
+- Same place in every Meteor pass: `pass-on-helpercut` frame 5437 114.7 ms, `pass-on-0933` frames 5487 197.1 and 5503 111.5, and **`pass-off` (Smooth 60 off)** frames 6148 220.4 and 6164 66.2, all sends 0.83-0.90 MB. So Smooth 60 does not cause it and the helper work does not touch it.
+- `[stall]` samples of the game thread during these frames show guest pc 0x66c338 / 0x66c534 / 0x66c644 (4-6 hits per log), a spot not yet identified. Hypothesis, not tested: effect teardown or a load at the end of the attack. Next, cheapest first: `--probe` on the function around 0x66c3xx for counts and arguments, or the in-process sampler on a replay to the same spot.
