@@ -161,6 +161,18 @@ bool kzgsReadback(std::vector<uint8_t>& rgba, int& width, int& height, int prese
 // correction and no borders: the caller draws it into the same box as the full-size frame. Keeps its own textures.
 bool kzgsReadbackScaled(std::vector<uint8_t>& rgba, int& width, int& height, int maxWidth, int maxHeight);
 
+// Picture ring (Kessen II picture queue): with slots > 0 every vsync's output frame is also GPU-copied, scaled to at most
+// width x height, into ring[n % slots] where n counts the Vsync commands the GS thread has processed since kzgsOpen (the
+// first is 0). kzgsRingReadback downloads the slot of vsync number n: 1 ok, 0 not captured yet, -1 evicted by a newer
+// picture, -2 unavailable (ring off, allocation failed, device changed since it was built). slots = 0 turns it off and frees it. Thread-safe; blocks like kzgsReadbackScaled.
+void kzgsRingConfigure(int slots, int width, int height);
+int kzgsRingReadback(unsigned long long vsyncNumber, std::vector<uint8_t>& rgba, int& width, int& height);
+void kzgsRingStats(unsigned long long* captures, unsigned long long* overwrites);
+// The readable range of the current ring build: vsync numbers firstValid .. newestPlusOne-1 (firstValid = ~0 while no
+// build exists or after a reconfigure until its first capture; numbers above are still queued behind the GS thread, numbers
+// below belong to an earlier build). Evicted numbers inside the range answer -1 from kzgsRingReadback.
+void kzgsRingRange(unsigned long long* firstValid, unsigned long long* newestPlusOne);
+
 // Optional sink for GS log lines (device info, warnings, errors). Called from the GS thread. nullptr = OutputDebugString.
 using KzgsLogFn = void (*)(int level /*0 error, 1 warning, 2 info*/, const char* msg);
 void kzgsSetLogCallback(KzgsLogFn fn);

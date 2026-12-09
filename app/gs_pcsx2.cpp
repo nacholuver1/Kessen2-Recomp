@@ -33,12 +33,16 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <mutex>
 #include <sstream>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -46,6 +50,8 @@
 // Defined in the fork's ps2_runtime.cpp (declared here: runtime headers are an ABI).
 void ps2SetPresentSeqSource(uint64_t (*source)());
 bool ps2PresentedFrame(const uint8_t **rgba, uint32_t *w, uint32_t *h, float *src4, float *dst4);
+
+int64_t ps2xLastVblankDeadlineNs() noexcept; // fork: EeScheduler.cpp (picture-queue P0; INT64_MIN = run-ahead off)
 
 namespace kessen2
 {
@@ -84,8 +90,44 @@ namespace kessen2
         uint32_t g_frameWidth = 0u;
         uint32_t g_frameHeight = 0u;
         uint64_t g_frameSeq = ~0ull;
+        int g_picqW = 0, g_picqH = 0;
         std::pair<int, int> g_frameTarget{0, 0}; // scaled readback size of g_frame, {0, 0} = full
         uint64_t g_readbacks = 0u;
+
+        // Picture queue (PS2X_PICTURE_QUEUE=1, needs PS2X_RUN_AHEAD_MS > 0; 2026-12-09, prototype, off by default).
+        // The guest thread stamps every vsync it queues with the VBlank's nominal host deadline; the host window thread shows the
+        // newest ring picture whose deadline (minus a presenter budget) has passed, so a host hitch shorter than the lead is
+        // not seen. kzgs's vsync numbering = the order of successful kzgsVsyncTry calls here.
+        constexpr uint64_t kStampN = 128u;
+        std::atomic<int64_t> g_stampDeadline[kStampN];
+        std::atomic<uint64_t> g_stampSeq[kStampN]; // vsync number + 1
+        std::atomic<uint64_t> g_pushed{0u};        // vsyncs queued to kzgs so far
+        long long picqRunAheadMs()
+        {
+            static const long long v = []
+            {
+                const char *e = std::getenv("PS2X_RUN_AHEAD_MS");
+                return e && *e ? std::clamp<long long>(std::strtoll(e, nullptr, 10), 0ll, 2000ll) : 0ll;
+            }();
+            return v;
+        }
+        bool picqOn()
+        {
+            static const bool on = [] { const char *e = std::getenv("PS2X_PICTURE_QUEUE"); return e && std::string(e) == "1" && picqRunAheadMs() > 0; }();
+            return on;
+        }
+        void notePush() // guest thread only, after a successful kzgsVsyncTry
+        {
+            const uint64_t n = g_pushed.load(std::memory_order_relaxed);
+            int64_t deadline = ps2xLastVblankDeadlineNs();
+            if (deadline == std::numeric_limits<int64_t>::min())
+                deadline = std::chrono::steady_clock::now().time_since_epoch().count();
+            g_stampSeq[n % kStampN].store(0u, std::memory_order_relaxed); // slot being rewritten: readers skip it
+            std::atomic_thread_fence(std::memory_order_release);
+            g_stampDeadline[n % kStampN].store(deadline, std::memory_order_relaxed);
+            g_stampSeq[n % kStampN].store(n + 1u, std::memory_order_release);
+            g_pushed.store(n + 1u, std::memory_order_release);
+        }
         double g_readbackSeconds = 0.0;
 
         void put64(uint32_t offset, uint64_t value)
@@ -221,6 +263,8 @@ namespace kessen2
             const bool ok = kzgsVsyncTry(field, true);
             if (ok)
             {
+                if (picqOn() && kzgsIsOpen())
+                    notePush();
                 g_presentedOnce = true;
                 g_presented.fetch_add(1u, std::memory_order_relaxed);
                 g_presentedSeq.fetch_add(1u, std::memory_order_release);
@@ -236,6 +280,40 @@ namespace kessen2
         bool figRealShown()
         {
             return g_realVsync + 1u == g_vsyncs.load(std::memory_order_relaxed);
+        }
+
+        // Picture-queue P0 (2026-12-09, diagnostics, PS2X_RUN_AHEAD_MS > 0 and PS2X_PERF_LOG): the lead of each real present
+        // (time its nominal moment is still ahead of the host clock = how long a queue could have held it), per 300 VBlanks.
+        void presentLeadStat(bool presented)
+        {
+            static int64_t minUs = std::numeric_limits<int64_t>::max(), sumUs = 0;
+            static uint32_t vblanks = 0, presents = 0, neg = 0, skipped = 0;
+            static const bool perf = std::getenv("PS2X_PERF_LOG") != nullptr;
+            if (!perf)
+                return;
+            const int64_t deadline = ps2xLastVblankDeadlineNs();
+            if (deadline == std::numeric_limits<int64_t>::min())
+                return;
+            const int64_t lead = (deadline - std::chrono::steady_clock::now().time_since_epoch().count()) / 1000; // us, at submission
+            ++vblanks;
+            if (presented)
+            {
+                ++presents;
+                minUs = std::min(minUs, lead);
+                sumUs += lead;
+                if (lead < 0)
+                    ++neg;
+            }
+            else
+                ++skipped;
+            if (vblanks >= 300)
+            {
+                std::fprintf(stderr, "[picq] pres+busyskip=%u presents=%u skipped_busy=%u lead_at_present_ms min=%.1f avg=%.1f late(lead<0)=%u\n",
+                             vblanks, presents, skipped, presents ? minUs / 1000.0 : 0.0, presents ? sumUs / 1000.0 / presents : 0.0, neg);
+                minUs = std::numeric_limits<int64_t>::max();
+                sumUs = 0;
+                vblanks = presents = neg = skipped = 0;
+            }
         }
 
         void onVsync(void *, uint64_t, int field)
@@ -298,10 +376,13 @@ namespace kessen2
             if (!kzgsVsyncTry(field, regsChanged || !g_presentedOnce))
             {
                 g_skippedBusy.fetch_add(1u, std::memory_order_relaxed);
+                presentLeadStat(false);
                 if (flipcount::enabled())
                     flipcount::onPresentDropped();
                 return;
             }
+            if (picqOn() && kzgsIsOpen())
+                notePush();
             g_packetsSinceVsync.store(0u, std::memory_order_relaxed);
             g_presentKinds = g_presentKinds.load() << 1;
             g_realVsync = g_vsyncs.load(std::memory_order_relaxed);
@@ -309,6 +390,7 @@ namespace kessen2
             g_presentedOnce = true;
             g_presented.fetch_add(1u, std::memory_order_relaxed);
             g_presentedSeq.fetch_add(1u, std::memory_order_release);
+            presentLeadStat(true);
         }
 
         // K2_FRAME_TIMING=1: host-side cost of a frame, averaged over 5 s (window thread only).
@@ -367,9 +449,193 @@ namespace kessen2
             return size;
         }
 
+        // Picture queue, host window thread, g_frameMutex held. false = not usable (the caller shows the current frame as before).
+        bool picqCopyFrame(std::vector<uint8_t> &rgba, uint32_t &width, uint32_t &height)
+        {
+            using clock = std::chrono::steady_clock;
+            static const int64_t budgetNs = []
+            {
+                const char *e = std::getenv("PS2X_PICQ_BUDGET_MS");
+                const double ms = e && *e ? std::atof(e) : 12.0;
+                return static_cast<int64_t>((std::isfinite(ms) ? std::clamp(ms, 0.0, 100.0) : 12.0) * 1e6);
+            }();
+            static std::pair<int, int> cfgTarget{-1, -1};
+            static bool picqDisabled = false;
+            static int64_t shownSeq = -1;
+            static bool everShown = false; // g_frame holds a queue picture (kept across a resize: hold, not black)
+            static std::vector<uint8_t> readbackBuf;
+            static clock::time_point lastNew{}, statSince = clock::now();
+            static uint64_t watchdogs = 0, calls = 0, shown = 0, repeats = 0, skippedSlots = 0, missing = 0, evicted = 0, noneDue = 0, over25 = 0, over50 = 0;
+            static double rbSum = 0, rbMax = 0, ageAfterMax = -1e9, ageMin = 1e9, ageSum = 0, ageMax = -1e9, occSum = 0, occMin = 1e9, intervalMax = 0;
+            const std::pair<int, int> target = readbackSize();
+            if (picqDisabled)
+                return false;
+            if (target.first <= 0)
+            {
+                shownSeq = -1; // the legacy path will overwrite g_frame
+                everShown = false;
+                if (cfgTarget.first > 0)
+                    kzgsRingConfigure(0, 0, 0); // stop capturing while the legacy path is in use
+                cfgTarget = {-1, -1};
+                return false;
+            }
+            if (target != cfgTarget)
+            {
+                const long long slots = (picqRunAheadMs() * 1000 + 16666) / 16667 + 8;
+                if (slots > 64)
+                {
+                    picqDisabled = true;
+                    kzgsRingConfigure(0, 0, 0);
+                    std::fprintf(stderr, "[picq1] run-ahead %lld ms needs %lld slots (> 64): picture queue off\n", picqRunAheadMs(), slots);
+                    return false;
+                }
+                kzgsRingConfigure(static_cast<int>(slots), target.first, target.second);
+                cfgTarget = target;
+                shownSeq = -1; // the ring was rebuilt: its old pictures are gone
+                std::fprintf(stderr, "[picq1] ring %lld slots, box %dx%d, run-ahead %lld ms, budget %.1f ms\n", slots, target.first, target.second,
+                             picqRunAheadMs(), budgetNs / 1e6);
+            }
+            const uint64_t pushed = g_pushed.load(std::memory_order_acquire);
+            if (pushed == 0u)
+                return false;
+            ++calls;
+            const int64_t nowNs = clock::now().time_since_epoch().count();
+            int64_t chosen = -1;
+            int64_t chosenDeadline = 0;
+            unsigned long long ringFirst = ~0ull, captured = 0; // readable range of the current ring build (vsync numbers)
+            kzgsRingRange(&ringFirst, &captured);
+            for (uint64_t back = 1; back <= kStampN && back <= pushed; ++back)
+            {
+                const uint64_t k = pushed - back;
+                if (ringFirst == ~0ull || k < ringFirst || k + 1u > captured || g_stampSeq[k % kStampN].load(std::memory_order_acquire) != k + 1u)
+                    continue;
+                const int64_t d = g_stampDeadline[k % kStampN].load(std::memory_order_relaxed);
+                std::atomic_thread_fence(std::memory_order_acquire);
+                if (g_stampSeq[k % kStampN].load(std::memory_order_relaxed) != k + 1u) // rewritten while read
+                    continue;
+                if (d - budgetNs <= nowNs)
+                {
+                    chosen = static_cast<int64_t>(k);
+                    chosenDeadline = d;
+                    break;
+                }
+            }
+            if (chosen < 0)
+            {
+                ++noneDue;
+                // Nothing readable although the guest keeps queuing (ring rebuilt and never captured, allocation failed): after 1 s
+                // overdue let the legacy path show the current frame rather than hold forever.
+                const uint64_t lastK = pushed - 1u;
+                if (g_stampSeq[lastK % kStampN].load(std::memory_order_acquire) == lastK + 1u &&
+                    nowNs - g_stampDeadline[lastK % kStampN].load(std::memory_order_relaxed) > 1000000000ll && captured <= lastK)
+                {
+                    shownSeq = -1;
+                    everShown = false;
+                    return false;
+                }
+            }
+            else if (chosen <= shownSeq)
+                ++repeats; // also never steps back to an older picture
+            else
+            {
+                const auto rb0 = clock::now();
+                const int rc = kzgsRingReadback(static_cast<unsigned long long>(chosen), readbackBuf, g_picqW, g_picqH);
+                if (rc == 1)
+                {
+                    const auto t = clock::now();
+                    const double rbMs = std::chrono::duration<double, std::milli>(t - rb0).count();
+                    rbSum += rbMs;
+                    rbMax = std::max(rbMax, rbMs);
+                    ageAfterMax = std::max(ageAfterMax, static_cast<double>(t.time_since_epoch().count() - chosenDeadline) / 1e6);
+                    if (lastNew.time_since_epoch().count() != 0)
+                    {
+                        const double ms = std::chrono::duration<double, std::milli>(t - lastNew).count();
+                        intervalMax = std::max(intervalMax, ms);
+                        over25 += ms > 25.0;
+                        over50 += ms > 50.0;
+                    }
+                    lastNew = t;
+                    if (shownSeq >= 0 && chosen > shownSeq + 1)
+                        skippedSlots += static_cast<uint64_t>(chosen - shownSeq - 1);
+                    shownSeq = chosen;
+                    everShown = true;
+                    g_frame.swap(readbackBuf);
+                    ++shown;
+                    const double ageMs = static_cast<double>(nowNs - chosenDeadline) / 1e6;
+                    ageMin = std::min(ageMin, ageMs);
+                    ageMax = std::max(ageMax, ageMs);
+                    ageSum += ageMs;
+                    const double occ = static_cast<double>(pushed - 1u - static_cast<uint64_t>(chosen));
+                    occSum += occ;
+                    occMin = std::min(occMin, occ);
+                    g_frameWidth = static_cast<uint32_t>(g_picqW);
+                    g_frameHeight = static_cast<uint32_t>(g_picqH);
+                    g_frameSeq = ~0ull; // the old path must read again if it is used later
+                }
+                else if (rc == -2)
+                {
+                    picqDisabled = true; // ring unavailable: the legacy path from now on
+                    kzgsRingConfigure(0, 0, 0);
+                    std::fprintf(stderr, "[picq1] ring unavailable: picture queue off, showing the current frame\n");
+                    shownSeq = -1;
+                    everShown = false;
+                    return false;
+                }
+                else
+                {
+                    (rc == 0 ? missing : evicted)++;
+                    // The first pictures can predate the ring (captured before it was configured) and a still screen sends no more:
+                    // after 300 ms overdue with nothing shown yet, fall back to the current frame instead of black.
+                    if (!everShown && nowNs - chosenDeadline > 300000000ll)
+                        return false;
+                }
+            }
+            // Watchdog: the guest keeps queuing (> 1.5 s of vsyncs beyond the shown picture) but no new picture came for 1.5 s (ring
+            // rebuilt and silent, repeated map failures): leave the queue path for this tick and show the current frame.
+            if (everShown && shownSeq >= 0 && static_cast<int64_t>(pushed) - 1 - shownSeq > 90 && lastNew.time_since_epoch().count() != 0 &&
+                clock::now() - lastNew > std::chrono::milliseconds(1500))
+            {
+                ++watchdogs;
+                shownSeq = -1;
+                everShown = false;
+                return false;
+            }
+            if (clock::now() - statSince >= std::chrono::seconds(5))
+            {
+                unsigned long long caps = 0, over = 0;
+                kzgsRingStats(&caps, &over);
+                std::fprintf(stderr,
+                             "[picq1] calls=%llu new=%llu repeat=%llu none_due=%llu skipped_slots=%llu missing=%llu evicted=%llu interval_max_ms=%.1f >25ms=%llu >50ms=%llu "
+                             "age_before_readback_ms min=%.1f avg=%.1f max=%.1f age_after_max_ms=%.1f readback_ms avg=%.1f max=%.1f watchdog=%llu queue_frames min=%.1f avg=%.1f ring_captures=%llu ring_read_evicted=%llu\n",
+                             static_cast<unsigned long long>(calls), static_cast<unsigned long long>(shown), static_cast<unsigned long long>(repeats),
+                             static_cast<unsigned long long>(noneDue), static_cast<unsigned long long>(skippedSlots), static_cast<unsigned long long>(missing),
+                             static_cast<unsigned long long>(evicted), intervalMax, static_cast<unsigned long long>(over25), static_cast<unsigned long long>(over50),
+                             shown ? ageMin : 0.0, shown ? ageSum / static_cast<double>(shown) : 0.0, shown ? ageMax : 0.0, shown ? ageAfterMax : 0.0, shown ? rbSum / static_cast<double>(shown) : 0.0, rbMax, static_cast<unsigned long long>(watchdogs), shown ? occMin : 0.0,
+                             shown ? occSum / static_cast<double>(shown) : 0.0, caps, over);
+                calls = shown = repeats = skippedSlots = missing = evicted = noneDue = over25 = over50 = 0;
+                rbSum = rbMax = 0, ageAfterMax = -1e9;
+                ageMin = 1e9, ageSum = 0, ageMax = -1e9, occSum = 0, occMin = 1e9, intervalMax = 0;
+                statSince = clock::now();
+            }
+            if (g_frame.empty() || !everShown)
+            {
+                // warm-up: nothing due yet. Black, not the current frame (that is up to the lead early and would step back).
+                width = static_cast<uint32_t>(std::min(target.first, 8192));
+                height = static_cast<uint32_t>(std::min(target.second, 8192));
+                rgba.assign(static_cast<size_t>(width) * height * 4u, 0u);
+                return true;
+            }
+            rgba = g_frame;
+            width = g_frameWidth;
+            height = g_frameHeight;
+            return true;
+        }
+
         bool onCopyFrame(void *, std::vector<uint8_t> &rgba, uint32_t &width, uint32_t &height)
         {
             std::lock_guard<std::mutex> lock(g_frameMutex);
+            if (picqOn() && picqCopyFrame(rgba, width, height))
+                return true;
             const uint64_t seq = g_presentedSeq.load(std::memory_order_acquire);
             if (seq == 0u)
             {

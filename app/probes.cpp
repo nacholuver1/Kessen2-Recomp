@@ -3,6 +3,8 @@
 // --probe is given, and a probe never changes guest state.
 #include "probes.h"
 
+#include "frame_stats.h"
+
 #include "ps2_runtime.h"
 
 #include <array>
@@ -61,7 +63,7 @@ namespace
         if (shouldLog(n))
         {
             std::ostringstream o;
-            o << "[probe] 0x" << std::hex << p.address << " call#" << std::dec << n << std::hex
+            o << "[probe] 0x" << std::hex << p.address << " call#" << std::dec << n << " frame=" << kessen2::frameStatsCurrentFrame() << std::hex
               << " a0=0x" << getRegU32(ctx, 4) << " a1=0x" << getRegU32(ctx, 5)
               << " a0hi=0x" << hiWord(ctx, 4) << " a1hi=0x" << hiWord(ctx, 5)
               << " a2=0x" << getRegU32(ctx, 6) << " a3=0x" << getRegU32(ctx, 7) << " ra=0x" << ra << "\n";
@@ -133,6 +135,17 @@ namespace kessen2
             std::cout << "[probe] 0x" << std::hex << address << std::dec << " installed" << std::endl;
             ++g_probeCount;
         }
+    }
+
+    int probeSnapshot(uint64_t *calls, uint32_t *addresses)
+    {
+        for (int i = 0; i < g_probeCount; ++i)
+        {
+            calls[i] = g_probes[i].calls.load(std::memory_order_relaxed);
+            if (addresses)
+                addresses[i] = g_probes[i].address;
+        }
+        return g_probeCount;
     }
 
     void printProbeTotals()

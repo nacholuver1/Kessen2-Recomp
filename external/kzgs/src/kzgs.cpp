@@ -95,6 +95,8 @@ namespace
 		int scale_w = 0, scale_h = 0; // >0: the whole frame scaled to at most this size (kzgsReadbackScaled)
 		bool ok = false;
 		long long push_ns = 0; // K2_FRAME_TIMING
+		long long ring_seq = -1; // >= 0: read the picture-ring slot of this vsync number instead of the current frame
+		int ring_status = 0; // kzgsRingReadback result: 1 ok, 0 not captured (yet), -1 evicted, -2 unavailable
 	};
 
 	struct CallRequest
@@ -545,13 +547,141 @@ namespace
 		return true;
 	}
 
+	// Picture ring (Kessen II picture queue, 2026-12-09). Each Vsync command, right after GSvsync, GPU-copies the current output
+	// frame (scaled to the configured box) into ring[seq % slots]; kzgsRingReadback reads a slot later. All of this runs on the GS
+	// thread (the readback is a queued command, so it is ordered after the captures pushed before it). Configured through three
+	// atomics that the GS thread picks up at the next capture.
+	static std::atomic<unsigned long long> s_ring_cfg{0}; // slots << 40 | width << 20 | height (one word: no mixed configurations)
+	static std::vector<std::unique_ptr<GSTexture>> s_ring_rt;
+	static std::vector<long long> s_ring_seq; // vsync number + 1 held by each slot, 0 = empty
+	static std::unique_ptr<GSDownloadTexture> s_ring_dl;
+	static u32 s_ring_w, s_ring_h;
+	static unsigned s_ring_generation;
+	static std::atomic<unsigned long long> s_ring_captures{0}, s_ring_overwrites{0};
+	static std::atomic<unsigned long long> s_ring_newest{0}; // vsync number + 1 of the newest picture captured (0 = none)
+	static std::atomic<unsigned long long> s_ring_first{~0ull}; // vsync number of the first picture of the current ring build (~0 = none)
+	static std::atomic<unsigned> s_ring_epoch{0}, s_ring_built_epoch{0}; // bumped by every kzgsRingConfigure: a reconfigure always rebuilds
+
+	static void ReleaseRing()
+	{
+		if (s_ring_generation != kzgs::WindowGeneration())
+		{
+			// as ReleaseScaled: after a device change the old textures are let go without deleting them
+			for (auto& t : s_ring_rt)
+				(void)t.release();
+			(void)s_ring_dl.release();
+		}
+		s_ring_rt.clear();
+		s_ring_seq.clear();
+		s_ring_dl.reset();
+		s_ring_w = s_ring_h = 0;
+	}
+
+	static void RingCapture(u64 seq)
+	{
+		const unsigned epoch = s_ring_epoch.load(std::memory_order_acquire);
+		const unsigned long long cfg = s_ring_cfg.load(std::memory_order_acquire);
+		const int slots = static_cast<int>(cfg >> 40);
+		if (slots <= 0)
+		{
+			if (!s_ring_rt.empty())
+				ReleaseRing();
+			s_ring_first.store(~0ull, std::memory_order_release);
+			s_ring_built_epoch.store(epoch, std::memory_order_relaxed);
+			return;
+		}
+		GSTexture* const current = g_gs_device ? g_gs_device->GetCurrent() : nullptr; // null: a blank frame (display off), captured as black
+		// The configured box exactly (a source size change must not rebuild the ring and drop pictures that are still due).
+		const u32 w = static_cast<u32>(std::max(1ull, (cfg >> 20) & 0xFFFFFull));
+		const u32 h = static_cast<u32>(std::max(1ull, cfg & 0xFFFFFull));
+		const unsigned generation = kzgs::WindowGeneration();
+		if (s_ring_rt.size() != static_cast<size_t>(slots) || s_ring_w != w || s_ring_h != h || s_ring_generation != generation ||
+			s_ring_built_epoch.load(std::memory_order_relaxed) != epoch)
+		{
+			ReleaseRing();
+			s_ring_first.store(~0ull, std::memory_order_release); // nothing readable until this build's first capture
+			s_ring_generation = generation; // before the first allocation: a partial failure then deletes what it made
+			for (int i = 0; i < slots; ++i)
+			{
+				std::unique_ptr<GSTexture> t(g_gs_device->CreateRenderTarget(w, h, GSTexture::Format::Color, false));
+				if (!t)
+				{
+					ReleaseRing();
+					{ unsigned long long expected = cfg; if (s_ring_epoch.load(std::memory_order_acquire) == epoch) s_ring_cfg.compare_exchange_strong(expected, 0ull, std::memory_order_acq_rel); } // allocation failed: off, unless a newer request was posted meanwhile
+					return;
+				}
+				s_ring_rt.push_back(std::move(t));
+			}
+			s_ring_dl = g_gs_device->CreateDownloadTexture(w, h, GSTexture::Format::Color);
+			if (!s_ring_dl)
+			{
+				ReleaseRing();
+				{ unsigned long long expected = cfg; if (s_ring_epoch.load(std::memory_order_acquire) == epoch) s_ring_cfg.compare_exchange_strong(expected, 0ull, std::memory_order_acq_rel); }
+				return;
+			}
+			s_ring_seq.assign(static_cast<size_t>(slots), 0);
+			s_ring_built_epoch.store(epoch, std::memory_order_relaxed);
+			s_ring_first.store(seq, std::memory_order_release);
+			s_ring_w = w;
+			s_ring_h = h;
+			s_ring_generation = generation;
+		}
+		const size_t slot = static_cast<size_t>(seq % static_cast<u64>(slots));
+		const GSVector4i rc(0, 0, static_cast<int>(w), static_cast<int>(h));
+		if (current)
+			g_gs_device->StretchRect(current, GSVector4(0.0f, 0.0f, 1.0f, 1.0f), s_ring_rt[slot].get(), GSVector4(rc),
+				ShaderConvert::TRANSPARENCY_FILTER, Biln);
+		else
+			g_gs_device->ClearRenderTarget(s_ring_rt[slot].get(), 0xFF000000u);
+		s_ring_seq[slot] = static_cast<long long>(seq) + 1;
+		s_ring_newest.store(seq + 1u, std::memory_order_release);
+		s_ring_captures.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	static bool ReadbackRing(long long seq, std::vector<u32>& pixels, u32& w, u32& h, int& status)
+	{
+		if ((s_ring_cfg.load(std::memory_order_acquire) >> 40) == 0)
+		{
+			status = -2; // off, or the allocation failed
+			return false;
+		}
+		status = 0; // configured: not built yet (first capture pending) or rebuilt after a device change
+		if (s_ring_rt.empty() || !s_ring_dl || s_ring_generation != kzgs::WindowGeneration() ||
+			s_ring_built_epoch.load(std::memory_order_acquire) != s_ring_epoch.load(std::memory_order_acquire))
+			return false;
+		const size_t slots = s_ring_rt.size();
+		const size_t slot = static_cast<size_t>(static_cast<unsigned long long>(seq) % slots);
+		const long long held = s_ring_seq[slot];
+		if (held != seq + 1)
+		{
+			status = held > seq + 1 ? -1 : 0; // a newer picture took the slot (evicted) / not captured yet
+			if (status == -1)
+				s_ring_overwrites.fetch_add(1, std::memory_order_relaxed);
+			return false;
+		}
+		w = s_ring_w;
+		h = s_ring_h;
+		const GSVector4i rc(0, 0, static_cast<int>(w), static_cast<int>(h));
+		s_ring_dl->CopyFromTexture(rc, s_ring_rt[slot].get(), rc, 0);
+		s_ring_dl->Flush();
+		if (!s_ring_dl->Map(rc))
+			return false;
+		pixels.resize(static_cast<size_t>(w) * h);
+		StringUtil::StrideMemCpy(pixels.data(), w * sizeof(u32), s_ring_dl->GetMapPointer(), s_ring_dl->GetMapPitch(), w * sizeof(u32), h);
+		s_ring_dl->Unmap();
+		status = 1;
+		return true;
+	}
+
 	static void DoReadback(ReadbackRequest* req)
 	{
 		u32 w = 0, h = 0;
 		std::vector<u32> pixels;
 		if (s_rb_timing && req->push_ns)
 			s_rb_queue += RbNowNs() - req->push_ns;
-		if (req->present_w > 0 && req->present_h > 0)
+		if (req->ring_seq >= 0)
+			req->ok = ReadbackRing(req->ring_seq, pixels, w, h, req->ring_status) && w > 0 && h > 0;
+		else if (req->present_w > 0 && req->present_h > 0)
 			req->ok = GSSaveSnapshotToMemory(static_cast<u32>(req->present_w), static_cast<u32>(req->present_h), true, false, &w, &h, &pixels) && w > 0 && h > 0;
 		else if (req->scale_w > 0 && req->scale_h > 0)
 			req->ok = ReadbackScaled(pixels, w, h, static_cast<u32>(req->scale_w), static_cast<u32>(req->scale_h)) && w > 0 && h > 0;
@@ -804,6 +934,7 @@ namespace
 							s_stat_lat_max = 0;
 						}
 					}
+					RingCapture(s_vsync_seq); // picture ring: vsync number = index of this Vsync command
 					++s_vsync_seq;
 					if (s_burst_pw >= 0 && s_burst_left.load(std::memory_order_acquire) > 0)
 						BurstCaptureAfterVsync(static_cast<int>(hdr.a));
@@ -930,6 +1061,7 @@ namespace
 		GSThreadLoop();
 
 		ReleaseScaled();
+		ReleaseRing(); // on the GS thread, before the device goes
 		GSclose();
 	}
 } // namespace
@@ -1161,6 +1293,44 @@ bool kzgsReadbackScaled(std::vector<uint8_t>& rgba, int& width, int& height, int
 	PushPtr(Cmd::Readback, &req);
 	req.sync.Wait();
 	return req.ok;
+}
+
+void kzgsRingConfigure(int slots, int width, int height)
+{
+	const unsigned long long sl = static_cast<unsigned long long>(std::clamp(slots, 0, 255));
+	const unsigned long long cfg = sl == 0 ? 0ull : (sl << 40) | (static_cast<unsigned long long>(std::clamp(width, 1, 0xFFFFF)) << 20) | static_cast<unsigned long long>(std::clamp(height, 1, 0xFFFFF));
+	s_ring_cfg.store(cfg, std::memory_order_release);
+	s_ring_epoch.fetch_add(1u, std::memory_order_acq_rel); // after the cfg: the GS thread rebuilds (and forgets old pictures) at its next capture
+}
+
+int kzgsRingReadback(unsigned long long vsyncNumber, std::vector<uint8_t>& rgba, int& width, int& height)
+{
+	if (!s_open.load(std::memory_order_relaxed))
+		return -2;
+	ReadbackRequest req;
+	req.rgba = &rgba;
+	req.width = &width;
+	req.height = &height;
+	req.ring_seq = static_cast<long long>(vsyncNumber);
+	if (s_rb_timing)
+		req.push_ns = RbNowNs();
+	PushPtr(Cmd::Readback, &req);
+	req.sync.Wait();
+	return req.ok ? 1 : req.ring_status; // 1 ok, 0 not captured yet, -1 evicted, -2 unavailable
+}
+
+void kzgsRingRange(unsigned long long* firstValid, unsigned long long* newestPlusOne)
+{
+	*newestPlusOne = s_ring_newest.load(std::memory_order_acquire);
+	*firstValid = s_ring_first.load(std::memory_order_acquire);
+	if (s_ring_built_epoch.load(std::memory_order_acquire) != s_ring_epoch.load(std::memory_order_acquire))
+		*firstValid = ~0ull; // a reconfigure is pending: the old build is not readable
+}
+
+void kzgsRingStats(unsigned long long* captures, unsigned long long* overwrites)
+{
+	*captures = s_ring_captures.load(std::memory_order_relaxed);
+	*overwrites = s_ring_overwrites.load(std::memory_order_relaxed);
 }
 
 void kzgs::RunOnGSThread(std::function<void()> fn)

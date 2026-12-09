@@ -6,6 +6,7 @@
 //   vu1wait = waiting for the VU1 worker at sync points; iop = the inline IOP interpreter; dma = DMA sends.
 // One "[perf:frame]" line per 5 s, printed by the perf reporter thread.
 #include "frame_stats.h"
+#include "probes.h"
 
 #include "ps2_runtime.h"
 #include "runtime/ee_scheduler.h"
@@ -30,6 +31,7 @@
 
 void ps2xIopPerfCounters(uint64_t out[4]) noexcept;     // fork: ps2xIOP iop_emulator.cpp (out[0] host ns)
 uint64_t ps2xDmaPerfNs() noexcept;                      // fork: ps2_memory.cpp
+void ps2xEeCheckpointCounts(uint64_t &dispatches, uint64_t &others) noexcept; // fork: EeScheduler.cpp (diagnostics)
 uint64_t ps2xEeExecutedCycles() noexcept;          // fork: EeScheduler.cpp (cycles run, no catch-up)
 void ps2xEeSchedPerfCounters(uint64_t out[3]) noexcept; // fork: EeScheduler.cpp (out[2] idle ns)
 void ps2xCdPerfCounters(uint64_t out[5]) noexcept;      // fork: Stubs/CD.cpp (reads, sectors, stream reads/waits/VBlanks)
@@ -127,6 +129,7 @@ namespace kessen2
         Acc g_acc;
         bool g_inFrame = false;
         Snap g_start;
+        uint64_t g_startDisp = 0, g_startOther = 0, g_startProbe[16] = {};
 
         // ---- stall trace (team meeting 23b): what the guest threads wait on while a frame runs long ----
         // The game thread publishes the current frame's start; a watcher thread looks every 5 ms and, at 40 ms and
@@ -239,6 +242,8 @@ namespace kessen2
             return;
         g_start = snap();
         vu1WorkerQueueMaxTake();
+        ps2xEeCheckpointCounts(g_startDisp, g_startOther);
+        kessen2::probeSnapshot(g_startProbe, nullptr);
         g_inFrame = true;
         g_startBlocked.store(g_start.blocked, std::memory_order_relaxed);
         for (int i = 0; i < 5; ++i)
@@ -319,6 +324,42 @@ namespace kessen2
                          vu1WorkerLastCpus() >> 16, vu1WorkerLastCpus() & 0xFFFFu,
                          // from 40 ms before the release, so the previous frame's send and job show too
                          vu1TimelineSince(g_start.t > 40000000u ? g_start.t - 40000000u : 0u, g_start.t, e.t).c_str());
+        }
+        {
+            // Every game frame, for the run-ahead model (2026-12-09): K2_FRAME_LOG=<file> writes "frame wall_ms game_ms guest_mcyc".
+            static std::FILE *s_frameLog = []() -> std::FILE *
+            {
+                const char *path = std::getenv("K2_FRAME_LOG");
+                return path != nullptr && *path != 0 ? std::fopen(path, "w") : nullptr;
+            }();
+            if (s_frameLog != nullptr)
+            {
+                std::fprintf(s_frameLog, "%llu %.2f %.2f %.2f\n", (unsigned long long)g_frameNo.load(std::memory_order_relaxed), ms,
+                             cpuNs / 1e6, guest / 1e6);
+                std::fflush(s_frameLog);
+            }
+        }
+        if (ms >= 60.0)
+        {
+            // Hitch frames (2026-12-09): checkpoints charged per call dispatch (8 cycles) and per backward branch etc. (32),
+            // and the --probe functions' calls in this frame, to tell call-dominated frames from loop-dominated ones.
+            uint64_t disp = 0, other = 0, pc[16] = {};
+            uint32_t pa[16] = {};
+            ps2xEeCheckpointCounts(disp, other);
+            const int np = kessen2::probeSnapshot(pc, pa);
+            std::string pr;
+            for (int i = 0; i < np; ++i)
+            {
+                char t[48];
+                std::snprintf(t, sizeof t, " 0x%X=%llu", pa[i], (unsigned long long)(pc[i] - g_startProbe[i]));
+                pr += t;
+            }
+            std::fprintf(stderr,
+                         "[perf:hitch] frame=%llu wall_ms=%.1f game_ms=%.1f guest_mcyc=%.2f dispatches=%llu other_checkpoints=%llu"
+                         " ns_per_dispatch=%.1f probes:%s\n",
+                         (unsigned long long)g_frameNo.load(std::memory_order_relaxed), ms, cpuNs / 1e6, guest / 1e6,
+                         (unsigned long long)(disp - g_startDisp), (unsigned long long)(other - g_startOther),
+                         disp > g_startDisp ? double(cpuNs) / double(disp - g_startDisp) : 0.0, pr.c_str());
         }
         if (ms >= 40.0)
             std::fprintf(stderr, "[stall:end] frame=%llu wall_ms=%.1f blocked=%.1f vu1wait=%.1f iop=%.1f dma=%.1f %s\n",
