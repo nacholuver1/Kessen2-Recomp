@@ -1921,3 +1921,16 @@ own cores + a 64 MB memcpy streamer on another core 12.23. Chain p50: 19.9 / 20.
 - Consequence for B1: guest cycles were only 18 M for 135 ms, so a tree walk of that size alone does not explain the time; the host side (allocator 0x634D10/0x634CC0 reaching host
   memory, page faults, a first-touch of a big arena) is still the lead. Next: `--probe 0x66c280,0x66bd50,0x66bd80,0x634d10,0x634cc0` counts per frame plus per-frame page-fault delta in the
   slow frames (needs a small diagnostics build and one Meteor run; ask the user first).
+
+#### B1 sampler run (user, 2026-12-09 08:55, shortcut "Kessen II test 5 - hitch" = `work/play-pass.cmd hitch`, build 08:14, no new code; `work/pass-hitch.log`, `work/hitch-report.txt(.raw)`)
+- Hitch reproduced: frame 4203 270 ms (game_ms) and 4219 164 ms, sends 0.9 MB, vu1wait 1.6 / 0. In-process sampler (2 ms period, 94 and 56 samples in those frames).
+- Not a stall: no waiting leaf, no page-fault or lock wait; the game thread is running guest code the whole time, spread over many functions. Tree family (FUN_0066c/0066b/0067) is on the
+  stack in 23 of 94 (24%) and 16 of 56 (29%) samples; runtime overhead leaf (PS2Memory::advanceEeTimers, EeScheduler::advanceGuestCycles/checkpointDue/run) 26 of 94 and 14 of 56 (28% / 25%).
+- Numbers: 4203 = 30.4 M guest cycles at 8.88 ns/cycle; 4219 = 15.7 M at 10.4 ns/cycle (normal frames ~3.4). At the console's 294.5 MHz, 30.4 M cycles = **103 ms**. So the game itself
+  needs about 3 frames of EE time at this point on real hardware: the hitch is guest work volume (about 3x the 33 ms budget) times our per-cycle slowdown (2.6x). The cost per cycle is high because
+  recursion = call/return dispatch, and every `dispatchGuestBranch` calls `checkpointDue(8)` -> `advanceGuestCycles` -> `advanceEeTimers` (ps2_runtime.cpp:1652, EeScheduler.cpp:482-540).
+- Bound on any fix: removing ALL runtime overhead (25-28%) takes 270 ms to ~195 ms, still ~6 frames; the console's own 103 ms is the floor without changing what the game does. So a runtime-only
+  speed-up cannot make this frame hold 30; it could only shorten it. A fix that reaches 33 ms would have to skip or shrink the game's own work (a patch to the tree rebuild at its trigger), which is
+  game-logic risk and needs the trigger understood first (what the tree holds, why it is rebuilt at the end of Meteor Shower).
+- Candidate (not built): batch the per-dispatch timer/IOP accounting (accumulate cycles, run advanceEeTimers only when the next timer deadline or a cycle threshold is reached). Touches timing
+  in the fork core: Codex review mandatory + numeric timing assertion; expected gain at most ~15-20% of this frame, and a small gain on every recursion-heavy scene. Needs a decision.
