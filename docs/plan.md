@@ -2193,3 +2193,29 @@ SOP: Fable trigger (d) again (a reading questioned); Codex as planner. Nothing l
   (3) hide behind fades: not possible without changing what is drawn; (4) accept.
 - Cheapest next steps (no game launch): (a) rerun the model with exact per-frame game times (needs a per-frame time log for every game frame: a diagnostics counter in `frame_stats.cpp`, one more play session) and with the heaviest windows' real compute (to test the refill assumption); (b) read how the scheduler paces VBlanks (is a run-ahead cap a few lines in `processDueDeadlines` or a rewrite?);
   (c) a prototype switch `--run-ahead-ms N` that only lets the game thread run ahead (no queue yet) and counts how far it gets, to measure the refill rate without changing what is presented. Needs team meeting (major architecture / direction-setting, Fable trigger a, b) and the user's decision on the latency trade-off.
+
+## Fable: feasibility of the run-ahead frame queue (2026-12-09; brief `work/runahead-brief.md`; read-only, nothing built or run)
+Consulted alone (Fable triggers a, b: direction-setting architecture). **Verdict: feasible with conditions; large.**
+- (a) **Scheduler pacing: small.** Events fire when the cycle deadline and the host deadline are both reached; idle is `wait_until(pacingDeadline)` (EeScheduler.cpp:2043-2046, 2056-2060); comparing against `hostDeadline - lead` there is the run-ahead cap.
+  `catchUpToHostTime` (568-595) must stay on the unshifted deadline.
+- (b) **Pictures: medium.** Readback is pull-based into one slot (`g_frame`, gs_pcsx2.cpp:372-414): a producer running ahead overwrites unpulled frames. It needs push capture at each present (`figPresent` / `kzgsVsyncTry`, gs_pcsx2.cpp:219-229) into a ring stamped by guest time, plus a host presenter clock.
+- (c) **Audio:** the SPU2 advances with EE cycles (EeScheduler.cpp:550-551, 598-606), so audio arrives L early; the ring discards above `m_maxLatency` and speeds up 5% when long (ps2_audio_stream.cpp:59-77): target and max must rise by L, or it skips. (d) input: pad read site not read; sampled at guest time it adds +L. (e) movies, F2 counters, record/replay: not checked.
+- **Premise correction (measured, pass-bstart.log:1381-1427):** VBlanks fire on time inside the hitch frames (`reanchored=0`, `max_late_ms <= 2.4`), i.e. one game frame spans several guest VBlanks: guest time is virtual, but a frame still *takes* its modelled cycles.
+  The queue converts host stalls into smooth presentation but cannot remove the modelled-cycle length of a frame: audio for those VBlanks arrives with little picture time (A/V drift of up to ~60-80 ms per hitch, recoverable through the ring's 5% speed-up), or pictures stamped by guest time keep a residual gap.
+- **Step 0 result (no launch, from `pass-bstart.log`; VBlank = 4.915 Mcyc; residual gap if pictures are stamped by guest time = (guest VBlanks - 2) x 16.7 ms):**
+  | frame | wall ms | Mcyc | guest VBlanks | residual gap ms |
+  |---|---|---|---|---|
+  | 7252 | 239 | 27.2 | 5.5 | 59 |
+  | 7268 | 134 | 13.4 | 2.7 | 12 |
+  | 7442 | 154 | 15.4 | 3.1 | 19 |
+  | 7592 / 7793 / 9984 | 88 / 83 / 79 | 7.6-7.8 | 1.5-1.6 | 0 |
+  | 9369 | 122 | 15.8 | 3.2 | 20 |
+  | 9624 | 271 | 29.0 | 5.9 | 65 |
+  | 9640 | 121 | 13.5 | 2.7 | 12 |
+  **Fable's pass limit (fail if most hitches leave > 50 ms): 2 of 9 exceed it, so the queue is not ruled out.** With a ~300 ms lead, the 9 hitches in this session would show as at most a ~60 ms stutter (two of them) and none longer than 20 ms otherwise, instead of freezes of 80-270 ms (inferred; the model uses assumed ordinary frame times).
+  The loading frames (10, 1127, 1415: 8.1 s, 1.19 s, 1.14 s; 1416: 338 ms) always underrun: define what the display does there (hold, fade).
+- **Weak points to test:** refill rate in the heaviest windows (the 8.8% idle windows: do hitches coincide with them? near the Meteor cluster idle was 61-63%); ordinary frame times are assumed, not measured; menu and cursor feel at +300 ms (an adaptive lead only in heavy scenes changes game speed visibly when it grows or shrinks);
+  audio ring behaviour under a varying lead; shortening the hitches (halving them ~150 ms estimated lead) is a prerequisite that helps in every case, not an alternative.
+- **Cheapest decisive experiments:** (1) per-frame time log of every game frame (diagnostics) to replace the assumed ordinary times, plus idle% per frame, then rerun the model; (2) the latency-only prototype: shift the pacing wait by L (EeScheduler.cpp:2043/2060), raise the audio ring limits, log the lead depth per frame (informative for refill and side effects, not for the picture).
+  **Pass for the prototype:** lead never reaches 0 outside loads, refills within 2 s, `reanchored=0`, `audio_dropped_frames=0`, replay stays on course. Needs the user's OK (an edit in the fork's scheduler, review mandatory: timing and concurrency).
+- **Top 3 risks (Fable):** (1) hitch frames are also long in guest time (the queue hides host stalls, not modelled-cycle length); (2) A/V sync and ring behaviour under a varying lead; (3) latency feel, and lead changes being visible as speed-ups/slow-downs.
