@@ -17,12 +17,12 @@
   "prepare": {
     "program": ["kessen2.exe"],
     "args": ["--prepare", "--iso", "{input:game}"],
-    "label": "AI movies",
+    "label": "Sharper movies",
     "options": [
       {
         "id": "ai_movies",
-        "label": "AI-upscaled movies",
-        "note": "Downloads Real-ESRGAN (45 MB) and upscales the game's 85 movies on your graphics card: about 2 hours and 6 GB of disk.",
+        "label": "Sharper movies",
+        "note": "Makes sharpened copies of the game's 85 movies from your disc: about 15 minutes and 6 GB of disk.",
         "args": ["--make-ai-movies"],
         "default": false
       }
@@ -46,8 +46,8 @@
       "defaults": { "movies": "4:3" }
     },
     {
-      "id": "ai_movies", "label": "AI-upscaled movies", "group": "Display",
-      "help": "Shows the movies upscaled on this PC (made by the AI movies build step). Off shows the originals.",
+      "id": "ai_movies", "label": "Sharper movies", "group": "Display",
+      "help": "Shows sharpened copies of the movies (made by the Sharper movies build step). Off shows the originals.",
       "choices": [
         { "label": "Off", "set": { "ai_movies": "off" } },
         { "label": "On", "set": { "ai_movies": "on" } }
@@ -71,6 +71,15 @@
         { "label": "On", "set": { "present_new_only": "on" } }
       ],
       "defaults": { "present_new_only": "off" }
+    },
+    {
+      "id": "sharpening", "label": "Sharpening", "group": "Display",
+      "help": "A little extra crispness for the game picture.",
+      "choices": [
+        { "label": "Off", "set": { "sharpening": "off" } },
+        { "label": "On", "set": { "sharpening": "on" } }
+      ],
+      "defaults": { "sharpening": "off" }
     },
     {
       "id": "fine_depth", "label": "Fine depth", "group": "Display",

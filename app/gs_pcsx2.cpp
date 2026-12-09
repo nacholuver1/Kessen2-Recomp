@@ -752,7 +752,7 @@ namespace kessen2
             std::cout << "[gs] trace " << (g_trace ? "recording to " : "could not open ") << v << std::endl;
         }
         // Player settings (main.cpp sets these from kessen2.ini): K2_GS_FILTER ps2|forced|forced_sprites|nearest,
-        // K2_GS_ANISO 0|2|4|8|16, K2_GS_AA off|fxaa|smaa, K2_GS_EDGEAA 0|1.
+        // K2_GS_ANISO 0|2|4|8|16, K2_GS_AA off|fxaa|smaa, K2_GS_EDGEAA 0|1, K2_GS_SHARPEN 0..100.
         if (const char *v = std::getenv("K2_GS_FILTER"))
         {
             const std::string f = v;
@@ -769,6 +769,11 @@ namespace kessen2
         {
             config.fxaa = std::string(v) == "fxaa";
             config.smaa = std::string(v) == "smaa";
+        }
+        if (const char *v = std::getenv("K2_GS_SHARPEN"))
+        {
+            config.casSharpness = std::max(0, std::min(100, std::atoi(v)));
+            config.casReadback = true; // this window shows read-back frames, never the GS's own present
         }
         if (const char *v = std::getenv("K2_GS_EDGEAA"))
             config.edgeAA = std::atoi(v) != 0;
@@ -805,7 +810,7 @@ namespace kessen2
                   << (config.renderer == KzgsRenderer::D3D12 ? "D3D12" : config.renderer == KzgsRenderer::Vulkan ? "Vulkan"
                       : config.renderer == KzgsRenderer::Software ? "software" : "D3D11")
                   << ", upscale " << config.upscale << ", filter " << int(config.textureFiltering) << ", aniso "
-                  << config.anisotropy << ", aa " << (config.smaa ? "smaa" : config.fxaa ? "fxaa" : "off") << ", edge_aa "
+                  << config.anisotropy << ", aa " << (config.smaa ? "smaa" : config.fxaa ? "fxaa" : "off") << ", sharpen " << config.casSharpness << ", edge_aa "
                   << (config.edgeAA ? 1 : 0) << ", "
                   << (hooks.exclusive ? "exclusive" : "CPU GS kept") << ")" << std::endl;
         return true;

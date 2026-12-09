@@ -311,6 +311,7 @@ int main(int argc, char** argv)
 		else if (a == "--sharp" && i + 1 < argc) cfg.sharpPresent = std::atoi(argv[++i]) != 0;
 		else if (a == "--bilinear" && i + 1 < argc) cfg.bilinearPresent = std::atoi(argv[++i]) != 0;
 		else if (a == "--cas" && i + 1 < argc) cfg.casSharpness = std::atoi(argv[++i]);
+		else if (a == "--cas-readback") cfg.casReadback = true; // with --cas: sharpen the read-back frames instead of the presented one
 		else if (a == "--filter" && i + 1 < argc) cfg.textureFiltering = static_cast<KzgsTextureFilter>(std::atoi(argv[++i]));
 		else if (a == "--smaa") cfg.smaa = true;
 		else if (a == "--dump-textures") cfg.dumpTextures = true;

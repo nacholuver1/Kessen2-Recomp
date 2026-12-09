@@ -1,8 +1,9 @@
-// AI-upscaled movies (opt-in): the player's own PC upscales the game's pre-rendered movies, and the game shows them
-// in place of the originals. Nothing upscaled is shipped or committed (derived game data).
-//   Making them (ai_movies.cpp): `kessen2 --make-ai-movies --iso <disc>`, or the launcher's AI Movies row, which runs
-//   that as a child process. Downloads Real-ESRGAN (pinned SHA-256), decodes each movie off the disc image with the
-//   FFmpeg shipped next to the exe, upscales x2 with realesr-animevideov3, encodes H.264 (h264_mf) into movies\ai.
+// Sharper movies (opt-in): the player's own PC makes sharpened 2x copies of the game's pre-rendered movies, and the
+// game shows them in place of the originals. Nothing made is shipped or committed (derived game data). "AI" in the
+// names is from the first recipe, an AI upscaler.
+//   Making them (ai_movies.cpp): `kessen2 --make-ai-movies --iso <disc>`, or the launcher's Sharper Movies row, which
+//   runs that as a child process. Each movie off the disc image goes through the FFmpeg shipped next to the exe
+//   (see kFilter) into movies\ai as H.264 (h264_mf).
 //   Playing them (ai_movies_play.cpp): see aiMoviesDraw.
 #pragma once
 
@@ -14,6 +15,7 @@ namespace kessen2
     std::filesystem::path aiMoviesDir();                      // exeDir()/movies/ai: <start LBN>.mp4 per movie
     int aiMoviesMake(const std::filesystem::path &iso);       // the step itself; "progress <0-1> <text>" lines; exit code
     bool aiMoviesMade();                                      // every movie made with the current recipe
+    bool aiMoviesCurrent();                                   // the folder holds the current recipe's movies (maybe not all)
 
     // The launcher runs the step as a child process of this exe.
     void aiMoviesSetIso(const std::filesystem::path &iso);    // the disc image this run uses

@@ -1294,6 +1294,14 @@ insert near 3% of samples.
    x2, h264_mf 8M (app/ai_movies.cpp kRecipe; change the string with the recipe). First step: a few frames from several
    movies as original / current / candidates (e.g. a blend of the model output with a plain Lanczos upscale) for the
    user to pick from.
+   **Done 2026-12-09, user liked the test video.** The movie step (`app/ai_movies.cpp`, recipe 2) is FFmpeg only:
+   `deblock=filter=weak:block=8,scale=iw*2:ih*2:flags=lanczos,cas=0.6`, h264_mf 8M, straight from the disc stream; the
+   Real-ESRGAN download is gone. All 85 remade in 14 min, 6.2 GB; the AI copies are kept in
+   `out/kessen2/Release/movies/ai_old_realesrgan/` until the new ones have been seen in game. Test files: `work/aiv2/`.
+   Same request: setting `sharpening` (off by default; PCSX2 CAS on the read-back frames, strength 1 = its lowest step,
+   which already measures as crisp as the movies' cas 0.6). SMAA turned on in the user's settings. Not added: sky
+   de-banding (hardly visible on two frames), mipmaps (shimmer not seen; needs a battle recording). Not yet seen in a
+   game run.
 
 6. **Done (user, 2026-12-09: "Widescreen looks good")**, commit 31d4206; the side bars on map screens stay as they are.
    (2026-12-07, user: add to the to-do list; investigated 2026-12-09, findings at the end of this item) Widescreen HUD, menus and portraits are stretched (about

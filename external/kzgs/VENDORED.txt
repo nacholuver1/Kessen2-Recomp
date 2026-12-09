@@ -14,5 +14,7 @@ Copied unmodified except:
 - include/kzgs.h, src/kzgs.cpp, shim/HostShim.cpp, shim/include/kzgs_internal.h, tools/kzgs_replay.cpp (2026-12-02):
   kzgsReadbackScaled (GPU downscale before readback, own textures, rebuilt after a device change) and its replay
   check (--scaled); K2_FRAME_TIMING readback timers; KZGS_FRAME_DELAY_MS/KZGS_FRAME_JITTER_MS test delay.
+- include/kzgs.h, src/kzgs.cpp, tools/kzgs_replay.cpp (2026-12-09): KzgsConfig::casReadback, PCSX2's CAS applied to the
+  read-back frames (the host shows those; the present path is never seen).
 It compiles PCSX2 source from external/pcsx2 (PCSX2 commit 646df006a4688063e56c0826e7ea4b8bb0c112c4, GPL-3.0+), which is
 fetched, not committed, and needs PCSX2's Windows dependency bundle (tools/fetch-pcsx2-deps.sh, never committed).

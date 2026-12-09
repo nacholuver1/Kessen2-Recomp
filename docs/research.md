@@ -899,8 +899,9 @@ are invisible to it as well.
   no GitHub digest: we pin our own SHA-256 (same as Crimson Skies).
 - **Movie aspect:** `movies = 4:3` (default, pillarbox) or `zoom` (fork `ps2SetDisplayCrop`: the 4:3 frame fills the
   width, top and bottom cut; at 16:9 that removes just the letterbox bars). `stretch` is gone and reads as 4:3.
-- **AI movies:** `--make-ai-movies` (`app/ai_movies.cpp`) scans the ISO for the streams, decodes with the ffmpeg.exe
-  of the LGPL FFmpeg package the runtime already ships, upscales `realesr-animevideov3` x2 in 300-frame chunks,
+- **Sharper movies** ("AI movies" in names; the AI recipe was replaced 2026-12-09, see plan.md item 5):
+  `--make-ai-movies` (`app/ai_movies.cpp`) scans the ISO for the streams and filters each with the ffmpeg.exe of the
+  LGPL FFmpeg package the runtime already ships (weak deblock, Lanczos x2, CAS 0.6), then
   encodes `h264_mf` 8M into `movies\ai\<lbn>.mp4` (temp + rename; `done.txt` only when all succeed). In game
   (`app/ai_movies_play.cpp`) the MP4 is decoded ahead on a thread; the fork's `ps2MpegLastPicture` (picture number
   from PTS) picks candidates and a 48x27 brightness grid against the presented frame (`ps2PresentedFrame`) confirms

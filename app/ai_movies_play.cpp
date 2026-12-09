@@ -285,7 +285,7 @@ namespace kessen2
             g_lbn = ps2CdStreamStartLbn();
             const std::filesystem::path p = aiMoviesDir() / (std::to_string(g_lbn) + ".mp4");
             std::error_code ec;
-            if (std::filesystem::is_regular_file(p, ec))
+            if (std::filesystem::is_regular_file(p, ec) && aiMoviesCurrent()) // an older recipe's copy is not shown
             {
                 const auto u8 = p.u8string();
                 g_dec = std::make_unique<Decoder>(std::string(reinterpret_cast<const char *>(u8.c_str())));

@@ -269,7 +269,8 @@ namespace
 		o.VsyncEnable = cfg.vsync;
 		o.LinearPresent = !cfg.bilinearPresent ? GSPostBilinearMode::Off
 		                : cfg.sharpPresent ? GSPostBilinearMode::BilinearSharp : GSPostBilinearMode::BilinearSmooth;
-		o.CASMode = cfg.casSharpness > 0 ? GSCASMode::SharpenOnly : GSCASMode::Disabled;
+		// With casReadback the present path (surfaceless: never seen) stays unsharpened; Sharpened() does the work.
+		o.CASMode = (cfg.casSharpness > 0 && !cfg.casReadback) ? GSCASMode::SharpenOnly : GSCASMode::Disabled;
 		o.CAS_Sharpness = static_cast<u8>(std::clamp(cfg.casSharpness, 0, 100));
 		o.UserHacks_HalfPixelOffset = static_cast<GSHalfPixelOffset>(
 			std::clamp(cfg.halfPixelOffset, 0, static_cast<int>(GSHalfPixelOffset::MaxCount) - 1));
@@ -323,6 +324,8 @@ namespace
 		return o;
 	}
 
+	static std::atomic<bool> s_cas_readback{false};
+
 	static void ApplyGlobals(const KzgsConfig& cfg, const Pcsx2Config::GSOptions& opts)
 	{
 		EmuConfig.GS = opts;
@@ -330,6 +333,7 @@ namespace
 		s_max_queued_frames = std::max(1, cfg.maxQueuedFrames);
 		s_self_contained_packets = cfg.selfContainedGifPackets;
 		kzgs::SmaaSetEnabled(cfg.smaa);
+		s_cas_readback = cfg.casReadback && cfg.casSharpness > 0;
 	}
 
 	static void SetupFolders(const KzgsConfig& cfg)
@@ -455,9 +459,21 @@ namespace
 	}
 	static long long s_rb_queue, s_rb_create, s_rb_map, s_rb_copy, s_rb_n, s_rb_since;
 
+	// KzgsConfig::casReadback: the picture sharpened (PCSX2 CAS, same size), or the picture itself when off, not
+	// supported or failed. The result is the device's CAS texture, valid until the next call (GS thread only).
+	static GSTexture* Sharpened(GSTexture* tex)
+	{
+		if (!s_cas_readback || !g_gs_device->Features().cas_sharpening)
+			return tex;
+		GSVector4i src(0, 0, tex->GetWidth(), tex->GetHeight());
+		GSVector4 uv(0.0f, 0.0f, 1.0f, 1.0f);
+		g_gs_device->CAS(tex, src, uv, GSVector4(src), true);
+		return tex;
+	}
+
 	static bool ReadbackCurrent(std::vector<u32>& pixels, u32& w, u32& h)
 	{
-		GSTexture* const current = g_gs_device ? g_gs_device->GetCurrent() : nullptr;
+		GSTexture* current = g_gs_device ? g_gs_device->GetCurrent() : nullptr;
 		if (!current || current->GetFormat() != GSTexture::Format::Color)
 			return false;
 		w = static_cast<u32>(current->GetWidth());
@@ -468,6 +484,7 @@ namespace
 			return false;
 		const GSVector4i rc(0, 0, static_cast<int>(w), static_cast<int>(h));
 		const long long t1 = s_rb_timing ? RbNowNs() : 0;
+		current = Sharpened(current);
 		dl->CopyFromTexture(rc, current, rc, 0);
 		dl->Flush();
 		if (!dl->Map(rc))
@@ -530,7 +547,7 @@ namespace
 		const long long t1 = s_rb_timing ? RbNowNs() : 0;
 		g_gs_device->StretchRect(current, GSVector4(0.0f, 0.0f, 1.0f, 1.0f), s_scale_rt.get(), GSVector4(rc),
 			ShaderConvert::TRANSPARENCY_FILTER, Biln);
-		s_scale_dl->CopyFromTexture(rc, s_scale_rt.get(), rc, 0);
+		s_scale_dl->CopyFromTexture(rc, Sharpened(s_scale_rt.get()), rc, 0); // sharpened at the size shown
 		s_scale_dl->Flush();
 		if (!s_scale_dl->Map(rc))
 			return false;
@@ -633,6 +650,12 @@ namespace
 				ShaderConvert::TRANSPARENCY_FILTER, Biln);
 		else
 			g_gs_device->ClearRenderTarget(s_ring_rt[slot].get(), 0xFF000000u);
+		if (current)
+		{
+			GSTexture* const sharp = Sharpened(s_ring_rt[slot].get());
+			if (sharp != s_ring_rt[slot].get())
+				g_gs_device->CopyRect(sharp, s_ring_rt[slot].get(), rc, 0, 0);
+		}
 		s_ring_seq[slot] = static_cast<long long>(seq) + 1;
 		s_ring_newest.store(seq + 1u, std::memory_order_release);
 		s_ring_captures.fetch_add(1, std::memory_order_relaxed);

@@ -173,7 +173,7 @@ namespace kessen2
         enum Page { kMain, kKeys, kPad, kGfx };
         enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
-        enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gFineDepth, gBack, kGfxRows };
+        enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gBack, kGfxRows };
 
         const char *const kRenderers[] = {"d3d11", "d3d12", "vulkan"};
         const char *const kAAs[] = {"off", "fxaa", "smaa"};
@@ -201,6 +201,7 @@ namespace kessen2
             case gFilter: return "Texture Filtering";
             case gAniso: return "Anisotropic Filtering";
             case gEdgeAA: return "Edge Anti-Aliasing";
+            case gSharpen: return "Sharpening";
             case gFineDepth: return "Fine Depth";
             default: return "Back";
             }
@@ -218,6 +219,7 @@ namespace kessen2
                        : s.textureFilter == "nearest" ? "Nearest" : "As the PS2 (default)";
             case gAniso: return s.anisotropy ? std::to_string(s.anisotropy) + "x" : "Off";
             case gEdgeAA: return s.edgeAA ? "On" : "Off";
+            case gSharpen: return s.sharpening ? "On" : "Off";
             case gFineDepth: return s.fineDepth ? "On" : "Off";
             default: return "";
             }
@@ -235,6 +237,7 @@ namespace kessen2
             case gFilter: return "Smoothing of textures. As the PS2 is accurate; Forced smooths everything; Nearest is crisp.";
             case gAniso: return "Keeps the battlefield ground sharp at low viewing angles.";
             case gEdgeAA: return "The PS2's own edge smoothing (AA1), where the game asks for it.";
+            case gSharpen: return "A little extra crispness for the game picture. Off draws it as before.";
             case gFineDepth: return "Stops armour and clothing flickering. Off draws depth as the PS2 did.";
             default: return "Back to the main page.";
             }
@@ -251,6 +254,7 @@ namespace kessen2
             case gFilter: s.textureFilter = kFilters[cycle(indexIn(kFilters, s.textureFilter), 4)]; break;
             case gAniso: s.anisotropy = kAnisos[cycle(indexIn(kAnisos, s.anisotropy), 5)]; break;
             case gEdgeAA: s.edgeAA = !s.edgeAA; break;
+            case gSharpen: s.sharpening = !s.sharpening; break;
             case gFineDepth: s.fineDepth = !s.fineDepth; break;
             default: return;
             }
@@ -291,7 +295,7 @@ namespace kessen2
             case kVolume: return "Volume";
             case kSoundEngine: return "Sound Engine";
             case kMovies: return "Movies";
-            case kAiMovies: return "AI Upscaled Movies";
+            case kAiMovies: return "Sharper Movies";
             case kFps: return "FPS Counter";
             case kSmooth60: return "Smooth 60 Pictures";
             case kDiag: return "Diagnostics";
@@ -368,8 +372,8 @@ namespace kessen2
                 if (aiMoviesJobFailed() && !aiMoviesJobMessage().empty())
                 { static std::string m; m = aiMoviesJobMessage(); return m.c_str(); }
                 if (!aiMoviesMade())
-                    return "Enter makes them on this PC: downloads Real-ESRGAN (45 MB), then about 2 hours on the graphics card and 6 GB of disk.";
-                return "Sharper movies, upscaled on this PC with Real-ESRGAN. Off shows the originals.";
+                    return "Enter makes them on this PC from your disc: about 15 minutes and 6 GB of disk.";
+                return "Sharpened copies of the movies, made on this PC. Off shows the originals.";
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
             case kSmooth60: return "Adds an in-between picture for smoother motion. The game still runs at 30. Direct3D 11 only.";
             case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";

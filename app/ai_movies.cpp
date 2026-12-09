@@ -1,12 +1,13 @@
-// AI-upscaled movies: the making step and the launcher's child-process job (see ai_movies.h). Windows only: it runs
-// tools as processes. After Crimson Skies PC's src/common/ai_movies.cpp (our own MIT code, same author team).
+// Sharper movies: the making step and the launcher's child-process job (see ai_movies.h). Windows only: it runs
+// FFmpeg as a process. After Crimson Skies PC's src/common/ai_movies.cpp (our own MIT code, same author team).
+// The names say "AI" because the first recipe was an AI upscaler (2026-12-01); the settings key, the option and the
+// folder keep them.
 #include "ai_movies.h"
 #include "settings.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#include <bcrypt.h>
 
 #include <algorithm>
 #include <atomic>
@@ -14,12 +15,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <functional>
 #include <mutex>
 #include <thread>
 #include <vector>
-
-#pragma comment(lib, "bcrypt.lib")
 
 namespace fs = std::filesystem;
 
@@ -27,13 +25,11 @@ namespace kessen2
 {
     namespace
     {
-        // Real-ESRGAN ncnn Vulkan v0.2.5.0 (program MIT; ncnn BSD-3-Clause). The hash is our own pin of the
-        // release asset (GitHub shows none for it), the same file Crimson Skies PC pins.
-        constexpr const char *kEsrganUrl =
-            "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
-        constexpr const char *kEsrganSha256 = "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d";
-        constexpr const char *kRecipe = "1: realesr-animevideov3 x2, h264_mf 8M";
-        constexpr uint32_t kChunk = 300; // frames upscaled at a time: bounds the disk the step needs
+        // Faithful to the disc (user, 2026-12-09: sharper, not modern): MPEG block edges softened a little, a clean resize
+        // to twice the size and moderate contrast-adaptive sharpening. No model, no denoising: grain and texture stay.
+        // The source is progressive (checked on the opening movie). Change kRecipe with the filter.
+        constexpr const char *kRecipe = "2: deblock weak, lanczos x2, cas 0.6, h264_mf 8M";
+        constexpr const wchar_t *kFilter = L"deblock=filter=weak:block=8,scale=iw*2:ih*2:flags=lanczos,cas=0.6";
         constexpr uint32_t kSector = 2048;
 
         struct Movie
@@ -118,22 +114,7 @@ namespace kessen2
             return movies;
         }
 
-        std::wstring wide(const std::string &s)
-        {
-            const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), nullptr, 0);
-            std::wstring w(size_t(n), L'\0');
-            MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), w.data(), n);
-            return w;
-        }
-
         std::wstring q(const fs::path &p) { return L"\"" + p.wstring() + L"\""; }
-
-        fs::path systemTool(const wchar_t *name)
-        {
-            wchar_t dir[MAX_PATH];
-            const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
-            return n ? fs::path(std::wstring(dir, n)) / name : fs::path(name);
-        }
 
         // A program run hidden at low priority, its output thrown away; killed with this process (job object).
         bool runTool(const fs::path &exe, const std::wstring &args, const fs::path &cwd)
@@ -143,8 +124,11 @@ namespace kessen2
                 HANDLE j = CreateJobObjectW(nullptr, nullptr);
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
                 li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                if (j)
-                    SetInformationJobObject(j, JobObjectExtendedLimitInformation, &li, sizeof li);
+                if (j && !SetInformationJobObject(j, JobObjectExtendedLimitInformation, &li, sizeof li))
+                {
+                    CloseHandle(j);
+                    j = nullptr;
+                }
                 return j;
             }();
             std::wstring cmd = L"\"" + exe.wstring() + L"\" " + args;
@@ -163,8 +147,14 @@ namespace kessen2
                 CloseHandle(nul);
             if (!ok)
                 return false;
-            if (job)
-                AssignProcessToJobObject(job, pi.hProcess);
+            // Only run it if it dies with us: otherwise it could write movies\work after the lock is released.
+            if (!job || !AssignProcessToJobObject(job, pi.hProcess))
+            {
+                TerminateProcess(pi.hProcess, 1); // still suspended: it never runs
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                return false;
+            }
             ResumeThread(pi.hThread);
             WaitForSingleObject(pi.hProcess, INFINITE);
             DWORD code = 1;
@@ -172,74 +162,6 @@ namespace kessen2
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
             return code == 0;
-        }
-
-        std::string sha256File(const fs::path &p)
-        {
-            std::ifstream f(p, std::ios::binary);
-            BCRYPT_ALG_HANDLE alg = nullptr;
-            BCRYPT_HASH_HANDLE h = nullptr;
-            if (!f || BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
-                return {};
-            std::string hex;
-            if (BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0) == 0)
-            {
-                std::vector<char> buf(1 << 20);
-                while (f.read(buf.data(), std::streamsize(buf.size())) || f.gcount() > 0)
-                    BCryptHashData(h, reinterpret_cast<PUCHAR>(buf.data()), ULONG(f.gcount()), 0);
-                uint8_t d[32];
-                if (BCryptFinishHash(h, d, sizeof d, 0) == 0)
-                    for (uint8_t b : d)
-                    {
-                        char x[3];
-                        std::snprintf(x, sizeof x, "%02x", b);
-                        hex += x;
-                    }
-                BCryptDestroyHash(h);
-            }
-            BCryptCloseAlgorithmProvider(alg, 0);
-            return hex;
-        }
-
-        // Real-ESRGAN's program, downloaded (Windows' own curl) and unpacked (Windows' own tar) when missing.
-        fs::path getUpscaler()
-        {
-            const fs::path exe = toolsDir() / "realesrgan-ncnn-vulkan.exe";
-            std::error_code ec;
-            if (fs::exists(exe, ec))
-                return exe;
-            fs::create_directories(toolsDir(), ec);
-            const fs::path zip = toolsDir().parent_path() / "realesrgan.zip";
-            progress(0.0, "Downloading Real-ESRGAN (45 MB)");
-            if (!runTool(systemTool(L"curl.exe"), L"-L --fail --silent -o " + q(zip) + L" " + wide(kEsrganUrl), exeDir()))
-            {
-                say("Could not download Real-ESRGAN (no internet connection?).");
-                fs::remove(zip, ec);
-                return {};
-            }
-            if (sha256File(zip) != kEsrganSha256)
-            {
-                say("The Real-ESRGAN download did not match its checksum: not used.");
-                fs::remove(zip, ec);
-                return {};
-            }
-            const bool ok = runTool(systemTool(L"tar.exe"), L"-xf " + q(zip) + L" -C " + q(toolsDir()), exeDir());
-            fs::remove(zip, ec);
-            if (!ok || !fs::exists(exe, ec))
-            {
-                say("Could not unpack Real-ESRGAN.");
-                return {};
-            }
-            return exe;
-        }
-
-        size_t countFiles(const fs::path &dir)
-        {
-            std::error_code ec;
-            size_t n = 0;
-            for (auto &e : fs::directory_iterator(dir, ec))
-                n += e.is_regular_file();
-            return n;
         }
 
         bool copyMovie(const fs::path &iso, const Movie &m, const fs::path &out)
@@ -260,81 +182,28 @@ namespace kessen2
             return bool(o);
         }
 
-        // One movie: frames out of the disc's stream, upscaled a chunk at a time into H.264 parts, the parts joined,
-        // renamed into movies\ai only when whole.
-        bool makeMovie(const fs::path &iso, const Movie &m, const fs::path &ffmpeg, const fs::path &upscaler,
-                       const std::function<void(double)> &part)
+        // One movie: out of the disc's stream, filtered and encoded in one pass (every frame kept: the player counts
+        // them), renamed into movies\ai only when whole.
+        bool makeMovie(const fs::path &iso, const Movie &m, const fs::path &ffmpeg)
         {
             std::error_code ec;
             fs::remove_all(workDir(), ec);
-            const fs::path in = workDir() / "in", chunk = workDir() / "chunk", up = workDir() / "up";
-            for (const fs::path &d : {in, chunk, up})
-                fs::create_directories(d, ec);
-            const fs::path pss = workDir() / "movie.pss";
+            fs::create_directories(workDir(), ec);
+            const fs::path pss = workDir() / "movie.pss", out = workDir() / "movie.mp4";
             if (!copyMovie(iso, m, pss))
             {
                 say("Could not read movie %u from the disc image.", m.lbn);
                 return false;
             }
-            if (!runTool(ffmpeg, L"-v error -i " + q(pss) + L" -an -fps_mode passthrough " + q(in / "%06d.png"), workDir()))
+            if (!runTool(ffmpeg, L"-v error -xerror -abort_on empty_output -y -i " + q(pss) + L" -an -fps_mode passthrough -vf " + kFilter +
+                                     L" -c:v h264_mf -b:v 8M -rate_control quality -quality 80 -pix_fmt nv12 " + q(out),
+                         workDir()))
             {
-                say("FFmpeg could not decode movie %u.", m.lbn);
-                return false;
-            }
-            fs::remove(pss, ec);
-            const uint32_t frames = uint32_t(countFiles(in));
-            if (!frames)
-            {
-                say("Movie %u gave no frames.", m.lbn);
-                return false;
-            }
-            part(0.05);
-            std::ofstream list(workDir() / "parts.txt", std::ios::trunc);
-            for (uint32_t first = 1, n = 0; first <= frames; first += kChunk, ++n)
-            {
-                const uint32_t last = std::min(frames, first + kChunk - 1);
-                fs::remove_all(chunk, ec);
-                fs::remove_all(up, ec);
-                fs::create_directories(chunk, ec);
-                fs::create_directories(up, ec);
-                for (uint32_t i = first; i <= last; ++i)
-                {
-                    wchar_t name[16];
-                    std::swprintf(name, 16, L"%06u.png", i);
-                    fs::rename(in / name, chunk / name, ec);
-                    if (ec)
-                        return false;
-                }
-                if (!runTool(upscaler, L"-i " + q(chunk) + L" -o " + q(up) + L" -n realesr-animevideov3 -s 2 -f png",
-                             upscaler.parent_path()) ||
-                    countFiles(up) != last - first + 1)
-                {
-                    say("Real-ESRGAN failed on movie %u (it needs a Vulkan graphics driver).", m.lbn);
-                    return false;
-                }
-                wchar_t name[32];
-                std::swprintf(name, 32, L"part%04u.mp4", n);
-                if (!runTool(ffmpeg, L"-v error -y -framerate 30 -start_number " + std::to_wstring(first) + L" -i " +
-                                         q(up / "%06d.png") +
-                                         L" -c:v h264_mf -b:v 8M -rate_control quality -quality 80 -pix_fmt nv12 " +
-                                         q(workDir() / name),
-                             workDir()))
-                {
-                    say("FFmpeg could not encode movie %u (Windows' H.264 encoder, Media Foundation, is needed).", m.lbn);
-                    return false;
-                }
-                list << "file '" << fs::path(name).string() << "'\n";
-                part(0.05 + 0.95 * double(last) / frames);
-            }
-            list.close();
-            const fs::path joined = workDir() / "joined.mp4";
-            if (!runTool(ffmpeg, L"-v error -y -f concat -safe 0 -i parts.txt -c copy " + q(joined), workDir()))
-            {
-                say("FFmpeg could not join the parts of movie %u.", m.lbn);
+                say("FFmpeg could not make movie %u (Windows' H.264 encoder, Media Foundation, is needed).", m.lbn);
                 return false;
             }
             fs::create_directories(aiMoviesDir(), ec);
-            fs::rename(joined, aiMoviesDir() / (std::to_string(m.lbn) + ".mp4"), ec);
+            fs::rename(out, aiMoviesDir() / (std::to_string(m.lbn) + ".mp4"), ec);
             if (ec)
             {
                 say("Could not write movie %u into movies\\ai.", m.lbn);
@@ -399,6 +268,8 @@ namespace kessen2
 
     bool aiMoviesMade() { return readLine(aiMoviesDir() / "done.txt") == kRecipe; }
 
+    bool aiMoviesCurrent() { return readLine(aiMoviesDir() / "recipe.txt") == kRecipe; }
+
     int aiMoviesMake(const fs::path &iso)
     {
         std::error_code ec;
@@ -406,6 +277,15 @@ namespace kessen2
         if (!fs::exists(ffmpeg, ec))
         {
             say("ffmpeg.exe is missing next to kessen2.exe: unpack the release again.");
+            return 1;
+        }
+        // One maker at a time per install (the launcher and --make-ai-movies can overlap): both would use movies\work.
+        // A file nobody else can open while this process holds it; gone when the process ends.
+        fs::create_directories(exeDir() / "movies", ec);
+        if (CreateFileW((exeDir() / "movies" / "make.lock").c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                        FILE_FLAG_DELETE_ON_CLOSE, nullptr) == INVALID_HANDLE_VALUE)
+        {
+            say("The movies are already being made (or the movies folder cannot be written).");
             return 1;
         }
         if (aiMoviesMade())
@@ -424,16 +304,19 @@ namespace kessen2
         // A different recipe makes them all again; made movies are kept, so a stopped run carries on.
         if (readLine(aiMoviesDir() / "recipe.txt") != kRecipe)
         {
+            // An old movie left behind (open elsewhere) would be skipped below as made: stop instead.
             fs::remove_all(aiMoviesDir(), ec);
+            const bool purged = !ec;
             fs::create_directories(aiMoviesDir(), ec);
-            std::ofstream(aiMoviesDir() / "recipe.txt") << kRecipe << "\n";
+            if (!purged || !(std::ofstream(aiMoviesDir() / "recipe.txt") << kRecipe << std::endl))
+            {
+                say("Could not replace the old movies in movies\\ai: close anything using them and try again.");
+                return 1;
+            }
         }
         uint64_t total = 0, done = 0;
         for (const Movie &m : movies)
             total += m.sectors;
-        const fs::path upscaler = getUpscaler();
-        if (upscaler.empty())
-            return 1;
         int failed = 0, index = 0;
         for (const Movie &m : movies)
         {
@@ -443,9 +326,8 @@ namespace kessen2
                 done += m.sectors;
                 continue;
             }
-            const bool ok = makeMovie(iso, m, ffmpeg, upscaler, [&](double f)
-                                      { progress(double(done + uint64_t(f * m.sectors)) / double(total),
-                                                 "Upscaling movie %d of %zu", index, movies.size()); });
+            progress(double(done) / double(total), "Sharpening movie %d of %zu", index, movies.size());
+            const bool ok = makeMovie(iso, m, ffmpeg);
             failed += !ok;
             done += m.sectors;
         }
@@ -455,7 +337,14 @@ namespace kessen2
             say("%d of %zu movies could not be made; run Make again to retry them.", failed, movies.size());
             return 1;
         }
-        std::ofstream(aiMoviesDir() / "done.txt") << kRecipe << "\n";
+        std::ofstream marker(aiMoviesDir() / "done.txt");
+        marker << kRecipe << "\n";
+        marker.close();
+        if (!marker)
+        {
+            say("Could not write movies\\ai\\done.txt: run Make again.");
+            return 1;
+        }
         progress(1.0, "Done: %zu movies", movies.size());
         return 0;
     }
@@ -486,7 +375,7 @@ namespace kessen2
         {
             CloseHandle(read);
             g_failed = true;
-            setMessage("Could not start the AI step.");
+            setMessage("Could not start the movie step.");
             return;
         }
         CloseHandle(pi.hThread);
