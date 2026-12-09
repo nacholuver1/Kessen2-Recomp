@@ -1295,7 +1295,8 @@ insert near 3% of samples.
    movies as original / current / candidates (e.g. a blend of the model output with a plain Lanczos upscale) for the
    user to pick from.
 
-6. (2026-12-07, user: add to the to-do list; investigated 2026-12-09, findings at the end of this item) Widescreen HUD, menus and portraits are stretched (about
+6. **Done (user, 2026-12-09: "Widescreen looks good")**, commit 31d4206; the side bars on map screens stay as they are.
+   (2026-12-07, user: add to the to-do list; investigated 2026-12-09, findings at the end of this item) Widescreen HUD, menus and portraits are stretched (about
    a third wider at 16:9); the 3D view is not (Hor+). Keep the 2D in proportion: tell 2D draws from 3D without breaking
    screen effects (draws that sample render targets) or markers that follow units, and check what the Smooth 60
    in-betweens do with the same draws.
@@ -1320,7 +1321,7 @@ insert near 3% of samples.
    battle-state test); unit markers (none seen in the samples); movies; Smooth 60 (the in-betweens get the rewritten
    packets); effects at the sides of the council screen (a faint gradient remains on the right).
 
-7. (2026-12-07, seen once by the user, not easily repeated; cause unknown) Face broken in a letterboxed charge scene:
+7. **Done (user, 2026-12-09: fixed)**; which change fixed it was not established. (2026-12-07, seen once by the user, not easily repeated; cause unknown) Face broken in a letterboxed charge scene:
    the gold-armoured general's face skin is torn and displaced, eyeballs and teeth stand out; other faces fine. Same
    shape in two screenshots 2 s apart (Release/Screenshots/Kessen2_2026-12-07_17-50-17.png, -19.png), Smooth 60 on.
    Seen again the same day on build 82a535f, no capture.
