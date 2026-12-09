@@ -1341,6 +1341,9 @@ insert near 3% of samples.
    60.0 VBlank/s and 30 game fps, no audio underruns or drops; VU1 programs about doubled and caught_up reached 41%.
    Cause (CPU or GPU) not measured.
 
+9. **Open** (user): save states like the emulator, to troubleshoot from right before a bug. Plan only, nothing built or
+   run: `docs/savestates-plan.md`; start with its step 0, the read-only probe.
+
 - Note 7 follow-up (2026-12-07): blend, apply and rotation sceVu0 functions now run the game's own code
   (app/vu0_ps2.cpp); not shown to be the face bug. With Diagnostics on, a `[vu0ps2]` log line says an old handler would
   have made a NaN. F9 saves a bug capture (Release/bugcaptures); gate or remove it before any release.
