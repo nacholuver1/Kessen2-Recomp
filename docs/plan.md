@@ -1878,3 +1878,46 @@ own cores + a 64 MB memcpy streamer on another core 12.23. Chain p50: 19.9 / 20.
 - It follows the heavy part (sends 12 MB, windows before are 30.0). The slow frames are small: sends 0.9 MB, vu1wait 1.6 ms, blocked 0, worker 1.6 ms; game_ms 135 for guest_mcyc 18 (ns_per_cyc 7.5, normal ~3.4), so the game thread itself is slow, not the VU1 worker, helper or in-between.
 - Same place in every Meteor pass: `pass-on-helpercut` frame 5437 114.7 ms, `pass-on-0933` frames 5487 197.1 and 5503 111.5, and **`pass-off` (Smooth 60 off)** frames 6148 220.4 and 6164 66.2, all sends 0.83-0.90 MB. So Smooth 60 does not cause it and the helper work does not touch it.
 - `[stall]` samples of the game thread during these frames show guest pc 0x66c338 / 0x66c534 / 0x66c644 (4-6 hits per log), a spot not yet identified. Hypothesis, not tested: effect teardown or a load at the end of the attack. Next, cheapest first: `--probe` on the function around 0x66c3xx for counts and arguments, or the in-process sampler on a replay to the same spot.
+
+## Next direction after the helper cut: Meteor Shower hitch first (2026-12-09; read-only analysis, nothing run or built)
+**Recommendation: (B) first, (A) parked.** Basis is all read from existing logs (`work/pass-on*.log`, `pass-off.log`, `e2t_bands.py`); no new run.
+
+### What each is worth (measured / inferred)
+- (A) Late in-betweens, whole Test-1 passes (measured): new build `pass-on.log` 25 late of 1,106 jobs (2.3%), `pass-on-helpercut.log` 14 of 367 (3.8%), old
+  `pass-on-0933.log` 71 of 1,586 (4.5%). A late in-between costs one picture of 30 fps for one game frame; the user's eye test said "slight improvement" and reported
+  no picture problem. Remaining late ones are concentrated at 12-13 MB (10%). Visible gain left: small (inferred: a handful of single-frame misses per attack).
+  Cost: batching programs inside vendored kzvu (~2.6 ms, deep, regression-prone) or overlap (Fable: marginal). Risk medium, benefit hard to see.
+- (B) Hitch (measured): present in all four Meteor passes including Smooth 60 off (`pass-off` frames 220 and 66 ms), 1-3 frames of 43-220 ms per attack, the user saw it as the
+  one clear dip (~28). A game frame over 33 ms cannot be hidden by Smooth 60 (plan 12-08), so it is the one thing that breaks "solid 60" visibly. Game thread ~2x slow per guest
+  cycle (7.5 vs 3.4 ns/cyc) at 0.9 MB sends, so not VU1/GS/helper. Fix size unknown; diagnosis is cheap.
+- Confounders: sessions and attacks differ between logs, so "same place" rests on frame numbers near the attack's end (5043-5090, 5437, 5487-5503, 6148-6164: different
+  per run because the passes differ in length, not proven same moment). The `[stall]` pc hits (4-6 per log at 0x66c338/534/644) are samples, not a profile; a pc range could also be
+  a generic helper (memcpy/decompress) called from the cause. Hypotheses: effect teardown/overlay unload, a decompress or file read (cd_reads/blocked_ms were 0 in the sample, which argues
+  against I/O), or host-side: allocation/page-fault storm, or a host thread (audio, helper, AI) stealing the core. ns/cyc 2x with blocked 0 favours host contention or cold memory over game logic.
+
+### Ranked options
+1. **B1 diagnose (recommended, ~1 hour, 1 short launch):** identify 0x66c338-0x66c644 offline first (Ghidra headless on `game/`, local only, name function and callers; no launch).
+   Then one Meteor run with `--probe` on that function (counts, args) plus `PS2X_PERF_LOG` and, in the slow frames only, a lightweight time split (ee/dma/rest) to see if
+   the time is in guest code (count of guest cycles high) or host (cycles low, wall high). Guest cycles was 18 M for 135 ms: low, so host/wall is expected. Then check page faults / working set / other threads
+   in that window (Windows ETW or `GetProcessMemoryInfo` page-fault delta sampled per game frame; cheaper than a profiler).
+2. B2 fix whatever B1 names (prefetch/pre-touch memory, move work off the game thread, avoid a Sleep or lock). Size unknown until B1.
+3. A (kzvu program batching / overlap) only if B1 shows the hitch is unfixable or after the user reports remaining visible misses at 12+ MB. Re-measure 13+ MB when it recurs, no special run.
+4. Not now: later presentation of the in-between, native 60 (parked).
+
+### Predeclared test for B1/B2 (fixed before the run)
+- Run: build with the diagnostics only, Meteor Shower via shortcut 1 (Smooth 60 on), same save and attack, 2 runs (one extra if the first has no hitch); user hands off the controller as the existing pass does.
+- Valid run: attack reaches its end, 60 VBlank/s, 0 underruns, the hitch reproduces (>= 1 game frame over 60 ms with send < 2 MB after the heavy part); otherwise the run is unusable, not a pass.
+- B1 passes if the time of a slow frame is split into guest cycles vs wall with a named cause class (guest function / host contention / memory faults) in both runs.
+- B2 (after a fix) passes if, in 2 consecutive Meteor runs, no game frame over 50 ms follows the heavy part (baseline: 1-3 per attack, 43-220 ms) and the lowest 5 s game fps is >= 29.5 (baseline 28.8); a control: a different attack must not regress (late game frames <= 2 per minute, 60 VBlank/s, 0 underruns). A/B in ABBA on Smooth 60 on/off is unnecessary since the hitch exists with it off; compare against the existing logs only for the baseline numbers, and say they are different sessions.
+- Cheapest confirmation that (B) is host-side: the guest-cycle count of the slow frames already logged (18 M cycles for 135 ms) versus normal frames; that is already in `pass-on.log` and is consistent with it.
+- Fable methodology challenge: not triggered (diagnosis of a routine bug); Codex review required for any timing or game-thread change from B2.
+
+#### B1 step 1: what is at 0x66c3xx (2026-12-09; Haiku read of `generated/` headers and call sites, offline, not yet checked by hand)
+- All three sampled pcs are the instruction after a JAL return inside one family of resident (non-overlay) recursive functions: FUN_0066c300 (0x66c300-0x66c37c: visits four child
+  pointers at +0x2C/+0x28/+0x24/+0x20, then tail-calls 0x634CC0; looks like a tree free/visit), FUN_0066c380 (0x66c380-0x66c580: node type word == 1, float bounds work, recurses into
+  children; looks like a per-node update/cull), FUN_0066c580 (0x66c580-0x66c660: float bound compares, allocates a node via 0x634D10 when a child slot is empty; looks like a tree insert).
+  Callers: FUN_0066bd80, FUN_0066bd50, FUN_0066c280. Roles are guesses from control flow. Reading: a spatial tree (4-way) built, updated and freed around the attack; samples are one
+  stack at three depths, consistent with deep recursion at the hitch.
+- Consequence for B1: guest cycles were only 18 M for 135 ms, so a tree walk of that size alone does not explain the time; the host side (allocator 0x634D10/0x634CC0 reaching host
+  memory, page faults, a first-touch of a big arena) is still the lead. Next: `--probe 0x66c280,0x66bd50,0x66bd80,0x634d10,0x634cc0` counts per frame plus per-frame page-fault delta in the
+  slow frames (needs a small diagnostics build and one Meteor run; ask the user first).
