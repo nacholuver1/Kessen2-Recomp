@@ -1976,3 +1976,152 @@ Combined ceiling of 1+2+3 is about 130-150 ms (4-5 frames at 33 ms, from 8): a s
 - Existing tests: the toolkit's `ps2x_tests` 544 of 544 plus the IOP tests, rebuilt fresh; a new unit test that drives both accounting paths with random cycle charges and random timer/IPU register accesses and compares state (fails on a version missing the "flush before MMIO read" rule).
 - Speed (same session, ABBA, build A = HEAD, B = change, 3 Meteor replays each, medians; settled): game-thread ms per accounted megacycle in the hitch window and in a normal battle window; limit stated before running: hitch-frame wall time down >= 20% (270 -> <= 216 ms) and normal-battle game_ms per megacycle down >= 5% with no scene slower; anything less is reported as failed, not relaxed. Sampler on: runtime-overhead share falls from 25-28% to <= 10%.
 - Guard: 60 VBlank/s, 0 underruns, no new `[iop:wait] gave up`; eye test by the user in a battle and Meteor, as a separate gate. Codex review before any play test (timing change in the fork core). Fable methodology challenge: this is the direction-setting "is a faster dispatcher the right lever" question given a ceiling below 33 ms, so consult it before building if step 0 is not done first.
+
+## B1 step 0: what the tree is (2026-12-09; Ghidra headless on the existing project, local output `work/ghidra/tree/*.c`, read by hand; no launch, nothing built)
+Decompiled 0x66bd00-0x66c670 and the allocator 0x634cc0-0x634e00. Words only here (game code stays local).
+- **It is a point quadtree of units, rebuilt per call of FUN_0066bdc0**: that function walks every unit through the game's list iterators (two nested lists, units hold a position vector at +0xE0),
+  averages the positions, splits them into four quadrants around the mean (FUN_0066c040), seeds the tree with up to four mean points (FUN_0066c280, type 2), then inserts every unit again:
+  one point per unit (type 1), or eight points at +0x260 for units whose class check (FUN_00659850) returns 2, skipping units whose state word at +0x224 is 0x4E. FUN_0066c280 / FUN_0066c580 are the
+  insert (recurse to the child slot chosen by comparing x then y with the node's point; allocate where empty). FUN_0066c380 is the range query (bounding-box flags from the node's point, optional
+  filter callback, a result callback, recurse into the quadrants the box touches). FUN_0066bd80 frees the whole tree (post-order recursion into FUN_0066c300, one free per node) and FUN_0066bd50 starts a query.
+- **Nodes come from a fixed pool of 610 (0x262) nodes of 0x30 bytes**; alloc scans a free-flag array from a rotating cursor (worst case 610 steps), free sets one flag. No heap, no host memory: the earlier
+  "allocator reaches host memory / page faults" lead is dead for these functions. If the pool runs out the allocator returns null and the insert then writes through address 0 (harmless on the console,
+  worth knowing: a full pool means the tree silently loses units).
+- **Not balanced.** A point quadtree inserted in list order degenerates to a chain when many points share an x/y ordering (units in a column, or piled at the same spot at the end of an attack):
+  insert cost per unit grows with depth, so the build is O(n^2) in the worst case with 600 units x up to 8 points; each recursion level is one guest call (8 modelled cycles + the host dispatch cost).
+  This explains deep recursion on the stack and the call-dense profile (inferred, not measured: depth and node counts are not logged).
+- **The tree is 24-29% of the frame's samples, not all of it.** The other ~70% is plain guest code over many functions, so even a free tree would leave ~190-205 ms (inferred from the share).
+  Option 5 (skip or defer the tree) therefore cannot reach 33 ms alone; it would need the whole 30 M-cycle frame to shrink to one third. That moves the realistic goal to "shorten the hitch with the
+  dispatch cost cut (options 1+2) and, only if cheap and safe, a faster tree", not "remove it".
+- Not yet known: who calls FUN_0066bdc0 and how often per frame (the callers are above 0x66c280; the sampler stacks name 0x66bd50/bd80/c280 only), whether a query follows every build, and node counts at the hitch.
+- **Cheapest next measurement (needs a launch, so ask first):** per-frame counters in the slow frames only: calls of FUN_0066bdc0/0066c280/0066c580/0066c380 and the maximum recursion depth of 0066c580
+  (a `--probe` on those four addresses plus a depth counter in a diagnostics-only override). If depth per insert is in the hundreds the tree is a real O(n^2) and a native (or depth-bounded, bit-exact) version
+  pays; if depth is shallow the tree share is just 600 units x 8 points and only dispatch cost matters (option 1+2 first, as ranked).
+- Consequence for the ranking above: option 3 (native tree) rises a little only if the depth counter says so; options 1+2 stay first, and they do not depend on this answer.
+
+#### B1 step 0b: who builds and queries the tree (2026-12-09; Ghidra DumpRefs on the existing project, local `work/ghidra/tree/refs.txt`; no launch)
+- Builders: only two callers. FUN_005b8df0 (frees and rebuilds one side's tree, then goes on to per-unit work) and **FUN_005b7a90, which rebuilds the trees of both sides inside a loop of `param_3` iterations**
+  (free, rebuild, then FUN_005b7e50 on each side per iteration). The tree sits at +0xB0 of each side's record. Reading (inferred from the loop shape): an iterative unit push-apart / formation relaxation, so
+  tree cost is multiplied by the iteration count and by units per side; this is the likeliest reason the work spikes when many units are crowded together at the end of the attack.
+- Queriers: 17 call sites (FUN_0066bd50 with a result callback per site: 0x5d4aa0, 0x5d59d0, 0x5da5b0, 0x195b80, 0x5dbda0, 0x5de440, 0x64ef10, 0x64f990, 0x65d490, 0x65e5f0/6c0, 0x5e11a0 ...): hit and
+  range tests for attacks and AI against the opposing side's tree. Each query recurses with the box-flag pruning; many queries against a degenerate tree are the second multiplier.
+- So the 24-29% tree share is build x iterations plus queries x units. Two cheap things to read next, offline, before any launch: the value of `param_3` at the call sites of FUN_005b7a90 (is it a constant like 2-4 or
+  unit-count driven?) and what FUN_005b7e50 changes between rebuilds (if it moves units only a little, a rebuild-free update would be game-logic equivalent only if bit-exact: not recommended).
+- A host-side fast path remains option 3: a native bit-exact insert/query/free over the same 610-node pool, charged the same modelled cycles. Its value is bounded by the 24-29% share; decide after the depth
+  counters (previous section) and the `param_3` read. No change of the ranking above.
+
+#### B1 step 0c: the loop is a one-shot "settle" step (2026-12-09; Ghidra DumpRefs, local; no launch)
+- FUN_005b7a90 has one caller, FUN_00620280, which calls it twice with **30 iterations each** (both side orders): 2 x 30 iterations x (2 frees + 2 rebuilds + 2 FUN_005b7e50 passes) = **~120 tree rebuilds and 120
+  relaxation passes inside a single game frame**. FUN_00620280 has one caller: case 3 of a state machine in FUN_00165000 (a phase counter at +0x84 that advances one step per call, then FUN_00624a60).
+- That shape (a one-frame burst of 60 relaxation iterations) matches "one or two frames of 160-270 ms, then normal" much better than a gradual per-frame cost: a single step of a phase machine, not the steady
+  battle loop. It also fits the sampler: tree 24-29%, the rest relaxation code (FUN_005b7e50 and friends) and general guest code.
+- Hypothesis, now cheap to test: the hitch frame is the frame in which case 3 runs. Predicted by `--probe 0x620280` (or a counter at the entry): exactly 1 hit, in frame 4203-class frames only (and one at the
+  matching 5043/5437/5487/6148-class frames of the other logs); 0 hits elsewhere. Also not yet known: whether this phase machine runs at the end of an attack or at some other point (battle setup, a
+  resumed formation after a special attack); the frame numbers say "end of Meteor" only by the user's description.
+- If confirmed, the options change: the work is one-shot and its result is the settled positions after 60 iterations, so (5) "spread over frames" is plausible without touching the other 70%: run the 30+30
+  iterations as e.g. 6 steps of 10 over 6 phase calls is NOT safe unless the phase machine already tolerates it (the game checks nothing in between; units must not act between iterations); a host-native tree
+  and the dispatch cuts (options 1-3) shorten every one of the 120 rebuilds and are the safe route. A cheaper and safer variant for 60 fps: since the game thread is the only one running, run
+  the frame's 270 ms while the presenter keeps showing the last in-between pair (hide, option 6) so the picture does not look frozen: still a 28 fps counter dip.
+- Next step: one launch with `--probe 0x620280,0x5b7a90,0x66bdc0` on Meteor (counts per frame; the existing `--probe` prints arguments and counts): approval needed from the user first; no code edit.
+
+#### B1 probe run (user, 2026-12-09 09:28, `play-pass.cmd probe` = Smooth 60 on + `--probe 0x620280,0x5b7a90,0x66bdc0`; `work/pass-probe.log`; read by hand)
+- Totals: FUN_00620280 **1 call** (ra 0x165624, the phase machine), FUN_005b7a90 **2 calls** (a2 = 0x1e = 30 iterations each, as read in Ghidra), FUN_0066bdc0 **5,899 calls** (884 returns logged: the probe prints
+  calls 1-12 and powers of two, so per-frame counts are not available from it; only timestamps by log position).
+- The one 620280 call is printed at log line 1131, after the [perf] block of vsync 9666 (game frame ~4833). **No [perf:slow] line follows near it** (previous: frame 4437 at 24 ms; next: 5426 at 34.9 ms):
+  in this run the "settle" step did not produce a visible hitch frame, and the log has no game frame over ~60 ms in the attack's second half. So either the hitch did not reproduce in this run, or step 3 is not the
+  hitch (the user's report on this run decides; not asked yet).
+- What the probe did show: the early burst. Frames 1416 (1,666 ms, 458 M accounted cycles) and 1417 (304.5 ms, 33.4 M cycles, 9.1 ns/cycle: the same signature as the Meteor hitch, 30.4 M at 8.9) sit
+  right beside the first 128 calls of FUN_0066bdc0 (log lines 740-757), i.e. the tree build coincides with the big-frame signature at battle start, not at the end of Meteor.
+- Status of the hypothesis: **not confirmed**. The tree builder is called in bursts and a one-frame burst has the right size elsewhere, but the 620280 step did not coincide with a hitch here. Do not build option 3
+  on this evidence. Next cheapest: ask the user whether this run showed the dip; if yes, find its frame in the log (`work/pass-probe.log` has [perf:slow] only above ~33 ms wall: the hitch would be listed). A per-frame
+  counter (not a print on powers of two) needs a diagnostics edit.
+
+#### B1 probe run: where the dip the user saw is in the log (2026-12-09; user confirmed "yes" he saw it; read by hand)
+- The only 5 s window below 30 near the end is vsync 11479-11781 (game_fps 29.6, right after the heavy part ends at e2t frame ~5840; windows before 30.0, after 29.8/29.7). No `[perf:slow]` line (wall > ~33 ms)
+  after frame 5722 (48.5 ms) and no `[perf:frame]` line with a frame over 66 ms after the loading frames. So in this run the end-of-attack dip is at most a few frames of 35-50 ms, **not** the 137-270 ms
+  hitches of `pass-on` (frame 5043) and `pass-hitch` (4203, 4219). The hitch therefore varies between runs (different battle/attack state), and the settle call (vsync ~9666, mid-attack) is not at the dip.
+- So "settle step = the Meteor hitch" is not supported by this run; the big-frame signature (33 M cycles at 9 ns/cycle) was seen at battle start with the tree-builder burst. Open: which game event triggers the
+  end-of-Meteor frame in the runs that have it. Cheapest next: rerun test 5 (sampler, which caught it twice) with a per-frame counter of FUN_0066bdc0/0066c280 calls added in a diagnostics override, so a
+  slow frame can be matched to a tree-build count; needs a small edit and the user's OK. Until then options 1+2 (dispatch cost) remain the only change justified for every call-heavy frame.
+
+## Team meeting 22 (2026-12-09): the end-of-attack hitch (Codex + Fable; brief `work/meeting-brief.md`, Codex answer `work/meeting-codex.md`)
+SOP checklist: Fable's trigger (d) applies (conflicting evidence: the probe run did not reproduce the hitch); Codex as planner/reviewer; both given words-only evidence. Nothing built or launched.
+- **Agree (both):** option 6 (find the trigger by instrumentation) comes first; option 1 (dispatch cuts) cannot bring the worst frame under 33 ms (own ceiling ~170-190 ms), so it is a general speed-up to be judged
+  on normal battles, not the hitch fix. Cheapest decisive step: one diagnostics edit, printed only for frames over ~60 ms: modelled cycles split into call-charged vs branch-charged, call counts of the tree builder,
+  the query, FUN_005b8df0 and FUN_005b7a90, the phase counter at +0x84 (and caller of each build), then 1-2 sampler-test Meteor runs, with a clean run on the same replay for contrast.
+- **Accepted corrections to my reading:** (1) ns/cycle is not a slowness unit: the model charges 8 per call and 32 per branch, so call-heavy code looks "slow" per cycle with no contention (3.8 M calls x ~71 ns fits); the
+  brief's "normal 3.4" is not what battle frames in `pass-probe.log` show (4.9-5.6; 3.6 in a loading frame): the call/branch split tests it directly. (2) "Same signature at frame 1417" matched two scalars only (it follows a
+  1.7 s load frame, sends 0, game thread changed core): not evidence of the same work. (3) The 24-29% share rests on ~135 samples (about +-8 points) from two hitch frames in sampler runs; the probe run had no hitch,
+  so the tree's role is untested, neither confirmed nor refuted. (4) "4 of 6 runs" mixes builds and settings; reproduction from an identical save and inputs has never been shown. (5) Some overhead leaves may exist
+  only with `PS2X_PERF_LOG` on (eeSchedPerfEnabled, QueryPerformanceCounter): add a diagnostics-off arm. (6) Windows could deschedule/migrate the game thread: compare game-thread CPU time with wall in slow frames
+  (`[perf:cpucal]` exists).
+- **Test for option 1, restated before any work:** the -20% hitch-frame gate is unmeasurable while the hitch varies 35-270 ms between runs: replace it by wall time per call-charged cycle on matched replay frames (same replay,
+  paired), keep 0 shadow mismatches plus a guest-RAM/state hash at fixed VBlanks and a list of timer/IPU/GIF interrupt paths the replays exercised, add unit checks for MMIO boundaries, coincident timer/IPU/GIF events and
+  interrupt ordering, report peak frame time and frames over 33 ms per run (the user-visible bar), and include a diagnostics-off arm. Hitch frequency and severity are reported separately; every run is kept, misses included.
+- **Rejected / not taken:** nothing substantive rejected. Not accepted yet: Codex's "compare instrumentation off / counters / sampling" matched-run triple for the trigger search is more than the first step needs; two sampler-test runs with the
+  counter edit come first.
+- **Plan:** (1) small diagnostics override for the counters above (needs the user's OK to edit and to launch); (2) 1-2 sampler-test Meteor runs; (3) decide between option 1 as a general speed-up (test as restated), a tree change,
+  or a game-side deferral, on the counts. Fable is consulted again only on the new evidence.
+
+#### Diagnostics build for the trigger search (2026-12-09 09:58; user approved the edit and the launches; not committed, not reviewed by Codex: counters only)
+- `out/kessen2/Release/kessen2.exe` 09:58 (relinked; EeScheduler.obj rebuilt, no header touched, so game code did not rebuild). Changes: fork `EeScheduler.cpp` two plain counters in `checkpointDue` (cycles == 8: call dispatches,
+  else other checkpoints) + `ps2xEeCheckpointCounts`; `app/frame_stats.cpp` prints `[perf:hitch] frame=N wall_ms game_ms guest_mcyc dispatches other_checkpoints ns_per_dispatch probes: 0xADDR=calls-in-this-frame ...` for every game
+  frame >= 60 ms (needs `PS2X_PERF_LOG=1`); `app/probes.cpp` prints the frame number on each logged probe call, `probeSnapshot` for the per-frame deltas.
+- Run: `work\play-pass.cmd probe` (Smooth 60 on, e2t timing, probes on 0x620280, 0x5b7a90, 0x5b8df0, 0x66bdc0, 0x66bd50 (query entry), 0x66c280 (insert entry)) -> `work/pass-probe.log`. First run: counters only, no sampler (least perturbation).
+- Read after the run: `[perf:hitch]` lines (calls vs other checkpoints, ns per dispatch, which tree functions ran in that frame); compare to a clean frame's ns/dispatch from the same log (`[perf:slow]` lines give game_ms and mcyc).
+
+#### Counter run result (user, 2026-12-09 10:40; build 09:58; `work/pass-probe.log`; hitch frames >= 60 ms listed by `[perf:hitch]`; first run, counters only, no sampler)
+| frame | game_ms | guest Mcyc | dispatches | other chkpts | ns/dispatch | FUN_005b8df0 calls | queries (0x66bd50) | inserts (0x66c280) | caller of 5b8df0 (ra) |
+|---|---|---|---|---|---|---|---|---|---|
+| 4685 (mid-attack, the hitch) | 329 | 37.1 | 4.36 M | 0.57 M | **75.6** | **702** | 14,693 | 57,337 | 0x624a74 (inside FUN_00624a60) |
+| 1418 (battle start) | 308 | 33.3 | 3.96 M | 0.39 M | 77.7 | 153 | 11,622 | 34,754 | 0x624ac0 (inside FUN_00624aa0) |
+| 1653 | 105 | 12.0 | 1.44 M | 0.11 M | 73.0 | 108 | 4,430 | 13,932 | 0x624ac0 |
+| 1417 / 1149 / 10 (loading) | 1025 / 1350 / 6445 | 144 / 356 / 1740 | 17 M / 43 M / 213 M | | **30-61** | 0 | 0 | 0 | none (not tree frames) |
+- **Measured: every non-loading hitch frame (>= 60 ms) is a tree-builder burst**: FUN_005b8df0 (rebuild one side's tree, then per-unit work) ran 108-702 times inside one game frame, with 4k-15k queries and 14k-57k inserts.
+  Time per call of 5b8df0 is roughly constant (0.47 / 2.0 / 1.0 ms per call: 329/702, 308/153, 105/108), so frame cost scales with how many times the step runs in the frame, not with one slow call.
+- **The settle step FUN_00620280 never ran in a hitch frame** (0 hits in all hitch frames; 1 call in the whole run): hypothesis 3 (the 30+30 iteration loop) is rejected as the hitch. The hitch is
+  FUN_00624a60 / FUN_00624aa0 (the per-side "update" wrappers: 00624a60 calls 5b8df0 for both sides and bumps a counter; 00624aa0 for one side) being run hundreds of times in one frame. 624a60's callers: FUN_00165000
+  (a phase state machine, 7 call sites); 624aa0's callers: FUN_00165d90, 00166000, 00166210, 00166350, 006452a0, 005ee620 (called 4 times in a row). Why 351 side-updates run in one frame is **not yet known**
+  (a catch-up/fast-forward loop in the caller is the obvious reading; not read yet).
+- **Per-dispatch cost is 2.5x higher in these frames** (75 ns vs 30 ns in the loading frames, no sampler on): the tree/unit code costs more per call than dispatch overhead alone explains (memory accesses through the
+  runtime's Load/Store paths, float and VU0 macro instructions, the guest allocator scan). So option 1 (dispatch accounting) can save part of it, but the tree's own per-node cost (option 3) is larger than assumed
+  (inferred from ns/dispatch; the sampler share 24-29% was with the 2 ms sampler on).
+- Counter overhead: the two plain counters in `checkpointDue`; loading frames show 30 ns/dispatch, battle frames outside hitches were not printed (below 60 ms): compare against the sampler-free `[perf:slow]` ns_per_cyc (4.9-5.6 earlier) before drawing a baseline.
+- **Next (offline, no launch):** read the callers: who runs FUN_00624a60 / 00624aa0 so often in one frame (FUN_005ee620 calls 624aa0 four times in a row; FUN_00165000 once per state step) and why 700 side-updates run in one frame: if it is a catch-up of
+  skipped simulation steps, spreading or capping it is a game-logic question; if it is a loop over units (one side-update per unit), a native tree or a cached tree (rebuild only when positions changed) is the fix to examine.
+
+#### Who calls FUN_005b8df0 (2026-12-09; Ghidra DumpRefs, local; no launch)
+- FUN_005b8df0 has three callers: FUN_00624a60 (both sides), FUN_00624aa0 (one side), and **FUN_006241c0, the per-frame battle update** (calls it once per active side, 2 per frame, then does per-unit work with the tree). Steady battle
+  frames therefore show 2 calls; the probe's ra 0x62421c (frames 2566, 3242) is exactly that. Hitch frames show 108-702: the battle update or the side-update wrappers run **many times inside one frame**.
+- FUN_006241c0's callers: FUN_006436c0 (a frame routine with a guard flag at gp-0x68b0, which is why it cannot nest), FUN_0019e400, FUN_001b7bf0, FUN_005ba820 (3 call sites), FUN_00165000 (the phase machine).
+  FUN_00624aa0's callers include FUN_00165d90/00166000/00166210/00166350, FUN_006452a0, FUN_005ee620 (4 in a row, a UI/map draw routine).
+- Reading (inferred, not tested): 351 side updates in one frame is a loop or recursion in one of those callers (a catch-up or fast-forward of game steps, or an effect applying many steps) rather than the per-frame update running 351 times.
+  If it is a catch-up driven by elapsed host time, the hitch feeds itself (a slow frame asks for more steps next frame).
+- Cheapest next measurement (one more run, same `probe` mode, counters only): swap the probe list to the callers: 0x6241c0, 0x5ba820, 0x165000, 0x6436c0, 0x19e400, 0x1b7bf0, 0x624a60, 0x624aa0 (8 probes, <=16 allowed). Per-hitch-frame counts then name which caller loops and how many times; its hitch frame count is expected to match 702 = 2 x 351 in one of them.
+  Needs the user's OK for the launch (same Meteor test; the hitch reproduced in 1 of 2 counter runs so far, so plan for 2 runs).
+
+#### Caller counter run (user, 2026-12-09 10:48; same build 09:58; `work/pass-probe.log`; previous kept as `pass-probe-1040.log`)
+- No mid-attack hitch this time (no 4685-class frame): hitch lines are loading frames plus two tree frames: **1257** (305 ms, 33.4 Mcyc, 76.6 ns/dispatch) with FUN_00624aa0 x **151**, 5b8df0 x 153, queries 11,689, FUN_006241c0 x1, FUN_006436c0 x1;
+  **1534** (112 ms, 12.1 Mcyc) with 624aa0 x **108**, 5b8df0 x 108, queries 4,457, FUN_005ba820 x1. Same shape as 1418/1653 of the earlier run (153 / 108 builds): the battle-start frames repeat to the call (deterministic, not luck).
+- So: in these frames **FUN_00624aa0 (one-side update) runs 108-151 times in one frame, while FUN_00165000 (phase machine), 6241c0 and the other probed callers run 0-1 times**. A caller of 624aa0 loops: not the phase machine,
+  not the per-frame update. Candidates from the earlier ref list: FUN_00165d90, 00166000, 00166210, 00166350 (3 call sites, 2140 bytes), 006452a0, 005ee620 (4 in a row). The 4685 hitch of the first run came through 624a60 (ra 0x624a74), also not yet
+  traced to its loop. The mid-attack hitch did not recur in 2 counter runs of 2: it needs a trigger we have not controlled (in the first run it happened once, mid-attack, after the settle step).
+- Sub-ms ratio per 5b8df0 call: 305/153 = 2.0 ms and 112/108 = 1.0 ms (the first run's 1418 / 1653 matched): per-call cost varies with unit count, so a per-call cache of the tree (rebuild only when positions changed) could matter more than loop count.
+- Next, one more run (same shortcut, counters only): probe the callers of 624aa0/624a60: 0x165d90, 0x166000, 0x166210, 0x166350, 0x6452a0, 0x5ee620, 0x624a60, 0x624aa0, 0x165000, 0x5b8df0 (10 probes). The battle-start frames
+  reproduce every run, so one short run (to the first battle-start, about 1 minute) names the looping caller without needing the mid-attack hitch; the mid-attack path (via 624a60) needs a Meteor run. A savestate just before a hitch would make
+  this reproducible: `docs/savestates-plan.md` (another session, uncommitted) is the relevant work.
+
+## Team meeting 23 (2026-12-09): before the next counter run (Codex + Fable; briefs `work/meeting2-brief.md`, `work/meeting2-codex.md`)
+SOP: Fable trigger (d) (a hypothesis rejected, two mechanisms suspected); Codex reviewed the counter diff (`work/diag-diff.patch`). Nothing launched; no further run proposed yet.
+- **The next run was redundant** (Fable): the probe log already prints `ra` on logged calls; all logged FUN_00624aa0 calls in battle-start frames 1257/1534 have ra 0x166884, inside **FUN_00166350** (checked: the 16 logged calls in `pass-probe.log`).
+  Offline reading (done, `work/ghidra/tree/refs4.txt`): FUN_00166350 is the mode-0 handler of a small mode dispatcher FUN_00164f20 (mode word at 0x675d30: 0 -> 166350, 1 -> 166210, 2 -> 165d90, 3 -> 166000, 4 -> phase machine 165000; guard word 0x6763d8).
+  Its movement states advance the side update **up to 4 times per call** (`do { ... FUN_00624aa0(side); } while (i < 4)`, three such sites), so 151 one-side updates = about 38 calls x 4: the dispatcher itself runs many times per frame.
+  The dispatcher's callers are FUN_00164e30, FUN_00164ec0 and FUN_005ba980 (three call sites at 0x5bab1c/0x5babf4/0x5bacec); one of them loops. **Next: read those three offline (no launch).**
+- **Two mechanisms, do not transfer conclusions** (both): battle start enters via 624aa0 from 0x166884 (deterministic, identical counts both runs); the mid-attack hitch entered via 624a60 (ra 0x624a74, 1 occurrence, intermittent).
+  Per-build costs differ 2-4x (2.0/1.0/0.47 ms), queries per build 76/41/21, inserts per build 227/129/82. Separator: the caller chain above 624a60 in a 4685-class frame; needs a savestate or a Meteor run with `ra` logged for 624a60.
+- **Host-time catch-up reading is contradicted for battle start** (identical counts across runs with different timings; bursts separate, not escalating); still open for mid-attack.
+- **Measurement corrections accepted:** (1) the 8/32 model does not close: frame 1257 3.98 M x 8 + 0.395 M x 32 = 44.5 Mcyc vs 33.4 reported (loading frame 10: bigger gap): the "other" bucket lumps several charge sizes or `guest_mcyc` differs;
+  resolve before using the call/branch split. (2) `ns_per_dispatch` is frame CPU time over dispatches, not dispatch cost; loading frames are not a baseline (frame 1417, no tree work, 60.6); the 60 ms print threshold excludes ordinary battle frames, so an
+  ordinary-frame control is missing (lower the threshold to print every Nth frame or add a per-5s average). (3) no counters-off arm for the two hot-path counters (small next to 30 ns, unmeasured). (4) probe cost bounded by a natural control (1418 with the insert probe 308 ms vs 1257 without 305 ms).
+  (5) the sampler remains a corroboration tool, a savestate is the right way to get the mid-attack case on demand. Codex: verify only dispatches use kGuestDispatchCycles (a grep of checkpointDue callers is pending).
+- Plan: read FUN_005ba980 / 164e30 / 164ec0 offline; then decide cap/cache/native with the loop bound known; mid-attack waits for a savestate or a Meteor run with the ra of 624a60 logged. No more probe runs until then. `work/play-pass.cmd probe` still holds the last probe list (not needed).
