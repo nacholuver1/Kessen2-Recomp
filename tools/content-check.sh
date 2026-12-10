@@ -26,7 +26,7 @@ check_file() {
     esac
     lower=$(printf '%s' "$name" | tr 'A-Z' 'a-z')
     case "$lower" in
-        *.iso|*.bin|*.cue|*.img|*.mdf|*.chd|*.cso|*.nrg|*.elf|*.irx|*.erx|*.bns|*.cns|*.ans|*.pss|*.m2v|*.mp4|*.mcd|*.mc2|*.ps2|*.vag|*.adx|*.tm2)
+        *.iso|*.bin|*.cue|*.img|*.mdf|*.chd|*.cso|*.nrg|*.elf|*.irx|*.erx|*.bns|*.cns|*.ans|*.pss|*.m2v|*.mp4|*.mcd|*.mc2|*.ps2|*.vag|*.adx|*.tm2|*.kzm)
             report "$name" "game-data file type"; return ;;
         *slus_*|*sles_*|*slpm_*|*scus_*|*scps_*|*linkdata*)
             report "$name" "file named like game data"; return ;;

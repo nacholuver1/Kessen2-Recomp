@@ -28,13 +28,18 @@ namespace kessen2
     namespace
     {
         // Change with anything that changes the pictures: they are then all made again.
-        constexpr const char *kRecipe = "5: realesrgan-x4plus x4, pad 8 (wrap where it repeats), hidden colours kept, colour level of the original, originals where grain is lost";
+        constexpr const char *kRecipe = "5: realesrgan-x4plus x4, pad 8 (wrap where it repeats), hidden colours kept, colour level of the original, originals where grain is lost; maps whole, 2x";
         constexpr int kPad = 8, kScale = 4, kBatch = 32;
         constexpr int kBlur = 8; // radius, in pack pixels, of what counts as "colour level"; finer detail stays the upscaler's
         constexpr size_t kMaxTexels = size_t(128) << 20; // all wanted textures together; the US disc has about a quarter
 
         fs::path replacementsDir() { return hdTexturesDir() / "replacements"; }
+        fs::path mapsDir() { return hdTexturesDir() / "maps"; } // read by external/kzgs/src/kz_maps.cpp
         fs::path workDir() { return hdTexturesDir() / "work"; }
+        fs::path madeFile(const DiscTexture &t)
+        {
+            return t.indices.empty() ? replacementsDir() / (t.name + ".png") : mapsDir() / (t.name + ".kzm");
+        }
         std::wstring q(const fs::path &p) { return L"\"" + p.wstring() + L"\""; }
 
         void progress(double f, const std::string &text)
@@ -81,6 +86,12 @@ namespace kessen2
             size_t texels = 0;
             if (view)
             {
+                scanDiscMaps(static_cast<const uint8_t *>(view), size_t(size.QuadPart),
+                             [&](DiscTexture &&t)
+                             {
+                                 if ((texels += size_t(t.width) * t.height) <= kMaxTexels)
+                                     out.push_back(std::move(t));
+                             });
                 scanDiscTextures(static_cast<const uint8_t *>(view), size_t(size.QuadPart),
                                  [&](DiscTexture &&t)
                                  {
@@ -152,7 +163,8 @@ namespace kessen2
         bool writeInput(const DiscTexture &t, const fs::path &out)
         {
             const int w = t.width, h = t.height;
-            const bool wrapX = repeats(t, true), wrapY = repeats(t, false);
+            const bool picture = !t.indices.empty(); // a map: one picture, it never wraps
+            const bool wrapX = !picture && repeats(t, true), wrapY = !picture && repeats(t, false);
             const int pw = w + 2 * kPad, ph = h + 2 * kPad;
             std::vector<uint8_t> padded(size_t(pw) * ph * 3);
             for (int y = 0; y < ph; ++y)
@@ -201,6 +213,43 @@ namespace kessen2
             return b < 0.25 * a; // squares: under half the grain
         }
 
+        // A map as the renderer reads it: "KZM1", width, height, the palette, the indices (to find the game's window
+        // in it), then the picture at twice the size, RGBA. Whole or not at all, like the textures.
+        bool writeMap(const DiscTexture &t, const std::vector<uint8_t> &big, const fs::path &out)
+        {
+            static_assert(kScale == 4);
+            const size_t w = size_t(t.width), h = size_t(t.height), bw = w * kScale;
+            std::vector<uint8_t> half(w * h * 4 * 4);
+            for (size_t y = 0; y < h * 2; ++y)
+                for (size_t x = 0; x < w * 2; ++x)
+                    for (size_t c = 0; c < 4; ++c)
+                    {
+                        const uint8_t *p = &big[(y * 2 * bw + x * 2) * 4 + c];
+                        half[(y * w * 2 + x) * 4 + c] = uint8_t((p[0] + p[4] + p[bw * 4] + p[bw * 4 + 4] + 2) / 4);
+                    }
+            fs::path tmp = out;
+            tmp += L".tmp";
+            std::error_code ec;
+            bool ok = false;
+            {
+                std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+                const uint32_t size[2] = {uint32_t(w), uint32_t(h)};
+                f.write("KZM1", 4);
+                f.write(reinterpret_cast<const char *>(size), sizeof size);
+                f.write(reinterpret_cast<const char *>(t.palette.data()), 1024);
+                f.write(reinterpret_cast<const char *>(t.indices.data()), std::streamsize(t.indices.size()));
+                f.write(reinterpret_cast<const char *>(half.data()), std::streamsize(half.size()));
+                f.flush();
+                ok = bool(f);
+            }
+            if (ok)
+                fs::rename(tmp, out, ec);
+            const bool kept = ok && !ec;
+            if (!kept)
+                fs::remove(tmp, ec);
+            return kept;
+        }
+
         // The upscaled colours with the border cut off, with the original's colour level and transparency; or the
         // original picture at its own size where the upscaler lost its grain.
         bool writeResult(const DiscTexture &t, const fs::path &upscaled, const fs::path &out)
@@ -220,7 +269,8 @@ namespace kessen2
             ImageFormat(&up, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
             const uint8_t *src = static_cast<const uint8_t *>(up.data);
             std::vector<uint8_t> px(size_t(w) * h * 4);
-            const bool wrapX = repeats(t, true), wrapY = repeats(t, false);
+            const bool picture = !t.indices.empty();
+            const bool wrapX = !picture && repeats(t, true), wrapY = !picture && repeats(t, false);
             const auto aiAt = [&](int x, int y)
             { return src + (size_t(y + kPad * kScale) * up.width + x + kPad * kScale) * 4; };
             // gap: how far the upscaled colours are from the original enlarged smoothly (as the console draws it).
@@ -274,6 +324,8 @@ namespace kessen2
                         px[i * 4 + c] = uint8_t(std::clamp(float(aiAt(x, y)[c]) + gap[i * 3 + c] + 0.5f, 0.0f, 255.0f));
                 }
             UnloadImage(up);
+            if (picture)
+                return writeMap(t, px, out);
             if (grainLost(t, px))
             {
                 std::vector<uint8_t> original = t.rgba;
@@ -350,18 +402,23 @@ namespace kessen2
             fs::remove(hdTexturesDir() / "done.txt", ec);
             if (!ec) // never delete textures the done mark still vouches for
                 fs::remove_all(replacementsDir(), ec);
+            if (!ec)
+                fs::remove_all(mapsDir(), ec);
             if (ec)
                 return fail("Could not replace the old HD textures: close the game and try again.");
         }
         fs::create_directories(replacementsDir(), ec);
+        fs::create_directories(mapsDir(), ec);
         if (!(std::ofstream(hdTexturesDir() / "recipe.txt") << kRecipe << std::endl))
             return fail("Could not write into the textures folder.");
 
         std::vector<const DiscTexture *> todo;
         for (const DiscTexture &t : textures)
         {
-            const uintmax_t bytes = fs::file_size(replacementsDir() / (t.name + ".png"), ec); // an error if missing or a folder
-            if (ec || bytes == 0)
+            const uintmax_t bytes = fs::file_size(madeFile(t), ec); // an error if missing or a folder
+            // A map's size is known (writeMap's layout), so a cut-short one is made again.
+            const size_t whole = 12 + 1024 + t.indices.size() + t.indices.size() * 16;
+            if (ec || bytes == 0 || (!t.indices.empty() && bytes != whole))
                 todo.push_back(&t);
         }
         if (!todo.empty())
@@ -392,7 +449,7 @@ namespace kessen2
             if (!aiUpscalerRun(L"-i " + q(in) + L" -o " + q(out) + L" -n realesrgan-x4plus -s 4 -f png") && first == 0 && fs::is_empty(out, ec)) // nothing at all came out
                 return fail("Real-ESRGAN failed (it needs a Vulkan graphics driver).");
             for (size_t i = first; i < end; ++i, ++done)
-                failed += !writeResult(*todo[i], out / (todo[i]->name + ".png"), replacementsDir() / (todo[i]->name + ".png"));
+                failed += !writeResult(*todo[i], out / (todo[i]->name + ".png"), madeFile(*todo[i]));
         }
         fs::remove_all(workDir(), ec);
         if (failed)

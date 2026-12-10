@@ -6,6 +6,7 @@
 #include "kz_button_icons.h"
 #include "kz_menu_font.h"
 #include "kz_hud.h"
+#include "kz_maps.h"
 
 #include "GS/GS.h"
 #include "GS/GSRegs.h"
@@ -351,6 +352,8 @@ namespace
 		EmuFolders::Snapshots = Path::Combine(exe_dir, "snaps");
 		EmuFolders::Videos = Path::Combine(exe_dir, "videos");
 		EmuFolders::Textures = Path::Combine(exe_dir, "textures");
+		// Kessen II: the sharp maps go with the texture replacements (app/hd_textures.cpp makes both).
+		KzSetMapDir(cfg.loadTextureReplacements ? Path::Combine(EmuFolders::Textures, "SCUS-97402" FS_OSPATH_SEPARATOR_STR "maps").c_str() : "");
 		// PCSX2 creates <Textures>/<serial>/dumps non-recursively, so the folder itself must exist.
 		FileSystem::EnsureDirectoryExists(EmuFolders::Textures.c_str(), false);
 		if (!cfg.disableShaderCache)

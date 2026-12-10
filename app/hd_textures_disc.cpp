@@ -194,4 +194,44 @@ namespace kessen2
         }
         return count;
     }
+
+    size_t scanDiscMaps(const uint8_t *data, size_t size, const std::function<void(DiscTexture &&)> &found)
+    {
+        std::set<std::string> seen;
+        size_t count = 0;
+        for (size_t o = 0; o + 16 <= size; o += 16)
+        {
+            // Layout A with byte 3 set: a plain palette, then the pixels (the maps; verified on the US disc).
+            const uint8_t *p = data + o;
+            if (p[0] != 0xff || p[1] != 0xff || p[2] != 3 || p[3] != 0xff)
+                continue;
+            const int w = u16(p + 6), h = u16(p + 8);
+            if (w < 640 || w > 1024 || h < 512 || h > 1024 || u16(p + 12) != 256 || u16(p + 14) != 64)
+                continue;
+            const size_t pixels = size_t(w) * size_t(h);
+            if (o + 16 + 1024 + pixels > size)
+                continue;
+            DiscTexture t;
+            t.width = w;
+            t.height = h;
+            t.colours = 256;
+            t.offset = o + 16 + 1024;
+            t.palette.resize(256);
+            palette(p + 16, 256, false, t.palette.data());
+            t.indices.assign(data + t.offset, data + t.offset + pixels);
+            char name[48];
+            std::snprintf(name, sizeof name, "%llx-%llx",
+                          static_cast<unsigned long long>(XXH3_64bits(t.indices.data(), pixels)),
+                          static_cast<unsigned long long>(XXH3_64bits(t.palette.data(), 1024)));
+            if (!seen.insert(name).second)
+                continue;
+            t.name = name;
+            t.rgba.resize(pixels * 4);
+            for (size_t i = 0; i < pixels; ++i)
+                std::memcpy(&t.rgba[i * 4], &t.palette[t.indices[i]], 4);
+            ++count;
+            found(std::move(t));
+        }
+        return count;
+    }
 }

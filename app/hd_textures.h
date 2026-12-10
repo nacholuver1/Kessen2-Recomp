@@ -5,6 +5,8 @@
 //   reads (the serial is the one external/kzgs reports).
 //   Left as they are: the 512x128 lettering and HUD sheets (the game draws its own sharp versions), anything
 //   under 16 texels a side, single-colour textures, and pictures the game builds while it runs.
+//   The maps (China and the provinces) are bigger than a texture and the game draws a window of one, so each is made
+//   whole, 2x, into textures\SCUS-97402\maps; the renderer finds the window in it (external/kzgs/src/kz_maps.cpp).
 //   Where upscaling would wipe a texture's fine grain (grass, earth), the pack holds the original instead.
 //   A texture file lost or damaged later is simply drawn as the original; --make-hd-textures makes it again.
 #pragma once

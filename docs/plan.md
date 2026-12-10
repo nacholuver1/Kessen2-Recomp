@@ -2584,3 +2584,14 @@ sheet 31 ms at first, 5 to 11 ms after drawing its words in parallel (same pixel
   Boot: perf 3,093 against 1,668 logged (about 30 ms unlogged, not explained; the capture is all zeros there). No wait
   over 50 ms: the 0.55 s steps are many short waits. **No fix: nothing audible is discarded at these points.** Not
   covered: the small (~56 ms) discards near effect loads in battle (this recording does not reach them).
+
+## Sharp maps (asked by the user 2026-12-10; built, checked offline, not yet seen in play)
+
+- The game draws a 640x512 window of a map picture (China overview and provinces, 640 to 1024 wide) as two PSMT8
+  textures, 512x512 and 128x512 (TBW 2, from the window's column 511). Larger pictures scroll, so no texture name
+  fits: `hd_textures` makes each picture whole (2x, `textures\SCUS-97402\maps\*.kzm`, 14 on the US disc), and
+  `external/kzgs/src/kz_maps.cpp` finds the window by its palette indices (`tools/patches/pcsx2-sharp-maps.patch`).
+- Checked: `kzgs_replay` of the F9 capture of the Xu Province map, with the palette upload the capture lacks added in
+  front (`work/look/inject.py`): sharper, no seam. Codex review: no issues after five rounds.
+- Open: the user's look in game (including a scrolling map); the building icons (80x64, 16 colours, drawn from 4-bit
+  512x128 sheets; their source on the disc not yet found) and the place names are still the game's own.
