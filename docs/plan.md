@@ -1286,6 +1286,13 @@ insert near 3% of samples.
    Battle 5 (ocean battle?): A stops responding on one screen after choosing to set the boats on fire and entering the
    planning menu. Needs: a save just before it, a recording (--record), PS2X_PAD_LOG=1; check whether the game still
    draws and whether other buttons work. Then compare with PCSX2.
+   **Raised again and reproduced, 2026-12-09** (user: the same bug). The note's "A button" meant a button, not the A
+   button. On the map screen with the "Select / End" prompt, Triangle (Xbox Y) is ignored: the presses are in the pad
+   reads and the game keeps running at 30 fps. `sh work/replay-menu.sh` (recording dev-20261209-2156, about 5 min)
+   ends on the stuck menu unattended; not yet compared with PCSX2, cause unknown.
+   **Solved 2026-12-10:** PCSX2 closes the map with Triangle (user). Cause: our port 2 mirrored controller 1 and the map
+   wants the pressed word of both ports to be exactly Triangle. Fix in the fork's `ps2_pad.cpp` (details in
+   `docs/agents/symptoms.md`).
 4. 30 Hz simulation with 60 Hz rendering at original speed. Related: "60 fps PARKED" above. That attempt ran the game
    loop at 60 with scaled timing; rendering extra frames between 30 Hz steps is a different design and not yet studied.
    Start with a feasibility write-up, no code. Frame generation (Lossless Scaling mode) exists today.

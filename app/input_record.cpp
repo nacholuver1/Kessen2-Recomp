@@ -3,11 +3,12 @@
 // --record FILE writes every change of the real controller (port 0) as the game read it:
 //     <vsync> <pressed buttons, hex> <sticks, hex>
 // stamped with the VBlank count (game time). Sticks are packed lx | ly << 8 | rx << 16 | ry << 24;
-// while recording, stick values within kDeadZone of the centre are read as the centre (on every
-// port), so the file stays small and matches what the game saw. --input script presses are merged
-// in after this hook and are not recorded.
-// --replay FILE feeds those values to the game by VBlank count instead of the real controller, on
-// every port: the runtime gives port 1 the same pad as port 0, so that is what it saw when recorded.
+// while recording, stick values within kDeadZone of the centre are read as the centre (on port 1,
+// the only one with a controller), so the file stays small and matches what the game saw. --input script
+// presses are merged in after this hook and are not recorded.
+// --replay FILE feeds those values to the game by VBlank count instead of the real controller. Port 1
+// only: the runtime keeps port 2 idle (before 2026-12-10 it copied port 1, so older recordings were
+// made with both ports pressed; a replay now presses port 1 alone).
 // After the last line the real controller takes over again, so a replay can bring the game to a
 // point and the player carries on from there. Lines starting with # are comments.
 //
@@ -114,7 +115,6 @@ namespace
         }
         if (!g_recording.load(std::memory_order_acquire))
             return;
-        // Every port, so port 1 (which mirrors the same pad) sees what the replay will give it.
         sticks = deadZone(sticks);
         if (port != 0)
             return;
