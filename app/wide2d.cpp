@@ -15,6 +15,7 @@ namespace kessen2::wide2d
         constexpr float kWidth = 640.0f;
         constexpr float kTall = 440.0f;       // a draw this high is a background tile
         constexpr size_t kMaxClustered = 1024; // a 2D packet holds about 200 draws
+        constexpr float kMapMargin = 16.0f;    // a unit dot or the camera cone on the map's edge sticks out
 
         std::atomic<bool> g_enabled{false};
         std::atomic<float> g_scale{1.0f};
@@ -34,6 +35,8 @@ namespace kessen2::wide2d
             uint64_t pending[4] = {0, 0, 0, 0};
             bool hudSeen = false;    // the battle's unit banner has been drawn
             uint32_t hudVsync = 0;   // when
+            // The right and top limits of the minimap's draws, from the last panel drawn.
+            float mapRight = 140.0f, mapTop = 290.0f;
         };
         std::mutex g_mutex;
         State g_state;
@@ -167,11 +170,11 @@ namespace kessen2::wide2d
                    y1 >= 70.0f && y1 <= 150.0f;
         }
 
-        // The minimap's panel (bottom left; its height follows the battlefield). It stays when a battle menu
-        // hides the banner.
+        // The minimap's panel. Its bottom left corner is fixed; its width and height follow the battlefield's shape:
+        // 112x88, 116x116 and 131x131 have been seen. It stays when a battle menu hides the banner.
         bool isMinimapPanel(float x0, float x1, float y0, float y1)
         {
-            return x0 >= 12.0f && x0 <= 18.0f && x1 >= 105.0f && x1 <= 140.0f && y0 >= 290.0f && y0 <= 360.0f &&
+            return x0 >= 12.0f && x0 <= 18.0f && x1 >= 105.0f && x1 <= 210.0f && y0 >= 220.0f && y0 <= 360.0f &&
                    y1 >= 428.0f && y1 <= 440.0f;
         }
 
@@ -187,9 +190,9 @@ namespace kessen2::wide2d
         {
             if (!battle)
                 return kWidth / 2.0f;
-            // The minimap (bottom left). Its panel, ground and unit dots arrive in separate small packets, and its size
-            // follows the battlefield's shape: 88 and 116 pixels high have been seen, always ending at y 434.
-            if (x0 >= 8.0f && x1 <= 140.0f && y0 >= 290.0f && y1 <= 440.0f)
+            // The minimap (bottom left). Its panel, ground and unit dots arrive in separate small packets: they go by the
+            // size of the panel last drawn.
+            if (x0 >= -1.0f && x1 <= g_state.mapRight && y0 >= g_state.mapTop && y1 <= 448.0f) // to the screen's edges
                 return 0.0f;
             // The unit banner and the tutorial label under it (top left).
             if (x0 < 48.0f && x1 <= 420.0f && y1 <= 150.0f)
@@ -403,11 +406,16 @@ namespace kessen2::wide2d
         for (int i = 0; i < n; ++i)
         {
             const Draw &g = boxes[root(s.parent, i)];
-            if (isUnitBanner(g.x0, g.x1, g.y0, g.y1) || isMinimapPanel(g.x0, g.x1, g.y0, g.y1))
+            const bool panel = isMinimapPanel(g.x0, g.x1, g.y0, g.y1);
+            if (panel)
+            {
+                g_state.mapRight = std::max(140.0f, g.x1 + kMapMargin);
+                g_state.mapTop = std::min(290.0f, g.y0 - kMapMargin);
+            }
+            if (panel || isUnitBanner(g.x0, g.x1, g.y0, g.y1))
             {
                 g_state.hudSeen = true;
                 g_state.hudVsync = g_vsync.load(std::memory_order_relaxed);
-                break;
             }
         }
         const bool battle = inBattle();
