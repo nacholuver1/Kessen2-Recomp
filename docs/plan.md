@@ -2538,3 +2538,19 @@ PCSX2 GS only.
 - Not covered: the serif officer names on the map (a different source, not located). A second, heavier sheet with the
   same layout was dumped from the banner recording (hash 90c6423fb53f218, noise in its bottom rows); where it is drawn
   is not known, and it is not replaced.
+
+## Sound discarded at loading points (2026-12-10, measuring)
+- Known: three discards per run of the cutscene recording (about 0.07 s, 0.49 s, 0.45 s), the same with IOP payback on or
+  off; they coincide with long IOP waits (excused_ms steps). Not known: which request waits, or whether the discarded
+  sound is audible.
+- Logging added (PS2X_PERF_LOG, behaviour unchanged): `[audio:drop]` (ring, with the capture position) and
+  `[iop:longwait]` (waits over 50 ms of IOP time, with source and RPC).
+- Run: one replay of `cutscene-20261210-081631`, PCSX2 SPU2, payback on, sound capture (about 3 min).
+- Valid only if the scene sequence matches and the `[audio:drop]` frames sum to the `[perf]` dropped totals.
+- Decision, written before the run: discarded span with peak under 200 of 32767 = silent, no fix. Otherwise audible, and
+  the fix is chosen by what the wait is (not before).
+- Result (`work/sessions/blips-drop1`, same scene sequence; `work/cutscene/drops.py`): war council 23,829 frames and movie
+  end 21,767 frames (both equal to the `[perf]` totals); the discarded stretches peak at 140 and 0, so silent by the rule.
+  Boot: perf 3,093 against 1,668 logged (about 30 ms unlogged, not explained; the capture is all zeros there). No wait
+  over 50 ms: the 0.55 s steps are many short waits. **No fix: nothing audible is discarded at these points.** Not
+  covered: the small (~56 ms) discards near effect loads in battle (this recording does not reach them).

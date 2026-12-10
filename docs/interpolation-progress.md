@@ -4117,3 +4117,63 @@ User's goal: in-betweens in the special-attack scenes (volley, lightning, meteor
   Wall time solo 9.4 s, both 9.6 s (they overlapped). Control: both forced onto one core 12.6 / 12.9 ms, wall 16.6 s.
 - Not covered: the game's other threads (EE, GS), volley-size sends (these are 4.5-6.1 MB), the GS painting both
   pictures, and a DLL boundary the game's own code would call through (the harness has the whole replayer inside).
+
+## Cutscene shots held at 30 (2026-12-10, open)
+- User's play log 07:28 (`work/playlog/`): real-time cutscene near the `efevt18.bin` load; whole shots show `w`
+  (nothing to blend) in `[figseq]` between shots that interpolate. `w` = camera not cut but no matrix written, and
+  then the camera blend is thrown away too (`fig_engine2.cpp`). Cause not yet known: unrecognised models, or no figures.
+- Diagnostic (uncommitted, off by default): `K2_FIG_NONE_DIR=<folder>` prints `[fignone]` and keeps the newest 80
+  samples of the two sends (`app/fig_helper.cpp`). Needs Codex/stand-in review only if kept.
+- Next: the user's one recorded run, `work/play-cutscene.ps1` -> `work/sessions/cutscene-<time>/`.
+- 2026-12-10 update: the user's complaint in cutscenes is also/mainly **sound blips** (most cutscenes). Recorded run
+  `cutscene-20261210-081631` skipped no shot; `audio_dropped_frames` +24157 (war council load) and +22333 (movie end ->
+  battle load), the same sizes as the morning session (+23795, +22337). Next: the user listens with
+  `PS2X_AUDIO_NODROP=1` (`docs/plan.md` "Audio ring: dropped frames").
+- 2026-12-10 08:25: with `PS2X_AUDIO_NODROP=1` the user still hears blips; that run had 0 discards and 0 underruns in all
+  24 windows, so the ring is not the cause. Next: user listens with `--spu2 toolkit` and `PS2X_AUDIO_CAPTURE`
+  (`work/cutscene/blips-standard.wav`, game audio: local only); then analyse the capture for gaps.
+- 2026-12-10 **blips found** (`work/cutscene/gaps.py` on the toolkit-SPU2 capture): six 81.3 ms runs of exact zeros at
+  105.3-155.3 s, inside movie 1246683; user counted 5-6. Same blips with both SPU2 engines, so the mix itself has them.
+  Measured: IOP interpreter at 37.07-37.21 MHz while EE/8 = 36.86 (+0.6-0.9%), SPU2 output 48,425/s in the movie.
+  Inferred: the sound chip consumes the movie stream faster than it is fed. Candidates for the extra cycles: nested
+  waits (`handleRpc` etc.) and per-call slice overshoot; neither measured. Proposed fix (fork `iop_emulator.cpp`):
+  `runEeCycles` runs toward a cumulative EE-granted target, so extra cycles are paid back. Timing change: review.
+- 2026-12-10 Fable challenge (accepted): direction probably right, not proven; measure before changing timing. Gaps sit
+  on one 81.36 ms chunk grid (spacings 143, 7, 152, 154, 158, 118 chunks). Open: the 60 s before the first gap needs
+  more head start than the game's buffer is thought to hold; a refused/lost chunk would look the same.
+  Plan: run 1 = old behaviour with (a) an IOP debt counter (`totalCycles` - granted, split by source) in `[perf:iop]`,
+  (b) `PS2X_MPEG_AUDIO_LOG` with its 600-line cap raised. Run 2 only if debt tracks the drift and no refusals: payback
+  behind an env switch, off by default, capped at 12-25% of each grant, debt clamped. Pass: movie `audio_rate`
+  48,048 +-20 and 0 in-movie gaps (`work/cutscene/gaps.py`). Fallback: repay SPU2 time only. Then hang replay batch.
+  Audio buffer: host ring and delaying the mix cannot remove zeros already in the mix; a larger game buffer postpones.
+- 2026-12-10 two replays of `cutscene-20261210-081631` (`work/replay-blips.sh`, toolkit SPU2, same scene sequence):
+  - payback off: six 81 ms gaps in the movie (reproduced), IOP ahead +47 ms per 5 s (0.94%), 1.37 s by the end;
+    only 0.08 s from outside waits and 4 ms from RPC waits, so the source is elsewhere (not isolated). 1606 audio
+    packets, 0 refusals. SPU2 48,420-48,530/s.
+  - `PS2X_IOP_PAYBACK=1`: 0 gaps in the movie, ahead 0.0 ms, IOP 36.86 MHz, SPU2 about 48,018/s, 0 refusals,
+    0 underruns, 0 drops, nothing forgiven. The written limit 48,048 +-20 was missed: that expectation was wrong
+    (IOP now equals EE/8, so about 48,000 is the correct rate). The 27 ms gap at 7 s is in both runs.
+  - IOP tests pass with the switch on and off; ps2x_tests 565/565 (off). Open: user's ear test on PCSX2 SPU2,
+    review (timing), hang replay batch, then default on.
+  - Correction: with the switch ON `ps2_iop_emulator_tests` FAILS ("IOP time did not pass while a poll loop was
+    skipped"; later assertions not reached). Likely: module loading runs the IOP outside any grant and payback takes it
+    from the test's next grant (inferred, not checked). Settle before default on: count load time as granted, or not.
+- 2026-12-10 08:52 user's player run, payback on, PCSX2 SPU2: "sounds better". ahead 0.0; two outside waits of about
+  0.55 s (war council load, movie end -> battle), each 0.25 s repaid and about 0.3 s forgiven. Those points still
+  discard about 0.48 s and now also underrun (+1/+2 at three points; no player run without payback had any). Proposal:
+  repay only the small steady excess, not long outside waits (may also settle the emulator test), then listen again.
+- 2026-12-10 Codex (`work/blips-codex.md`) and Opus on the adjustment. Source of the drift found (Opus, figure checked):
+  `outside_instr` about 1.75M per 5 s in run1 = 0.95% of the IOP clock, the measured +0.94%: guest handlers run through
+  `callFunction` (interrupts, callbacks, RPC bodies; assumes about 1 cycle per instruction). Agreed plan, not yet built:
+  forgive all outside waits and module load (any length), keep handler time as debt; cap repayment near 2% of a grant
+  (under the host ring's 5% correction) with a fractional carry; scoped guard for `inBorrow`; check `target - totalCycles`
+  in `runCyclesBody` cannot wrap; emulator test stays as written, add one for handler time repaid.
+- 2026-12-10 adjusted rule built (excuse only waits/loads past the running grant; repay at most 1/50). Codex review
+  (`work/blips-review.md`): one defect (a wait inside a grant cancelled owed debt), fixed after replays run3-5 with
+  the test tightened; its other points: a pre-existing callback-wait stall, log cost, test gaps. Re-review pending.
+  IOP tests on/off and ps2x_tests 565/565 pass. Movie gaps (80 ms class): replay toolkit on 0, PCSX2 on 0, PCSX2
+  off 6+ (run3-5, build before the review fix); opening movie, no input, PCSX2: on 0 (final build), off 9. No
+  underruns in any run; load-point drops (about 3k/24k/22k frames) the same on and off. Open: user's ear test,
+  hang batch, default on.
+- Codex round 2 (`work/blips-review2.md`): fix correct, no new defect. Open: no unit test for a wait inside a grant with debt outstanding (needs a waiting-callback IRX); add before default on.
+- 2026-12-10 committed, switch still off by default; the user's playthrough with it on is the ear test.
