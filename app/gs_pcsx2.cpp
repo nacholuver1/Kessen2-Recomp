@@ -816,6 +816,11 @@ namespace kessen2
         return true;
     }
 
+    void setGsButtonIcons(int style)
+    {
+        kzgsSetButtonIcons(style); // only remembered; the GS thread reads it when the game loads its icon sheet
+    }
+
     int setGsUpscale(int upscale)
     {
         if (g_renderer != GsRenderer::Pcsx2 || !kzgsIsOpen())

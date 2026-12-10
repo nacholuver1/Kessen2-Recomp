@@ -27,7 +27,7 @@
 // Player options (a normal start; ignored by test runs with --seconds, --replay, --input or --selftest): they
 // override kessen2.ini for one run. --launcher / --no-launcher, --display borderless|fullscreen|windowed,
 // --resolution desktop|WIDTHxHEIGHT, --internal-res 1-6, --movies 4:3|stretch, --wide-2d on|off, --fps-counter on|off, --rumble on|off,
-// --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --sharpening on|off, --fine-depth on|off, --smooth-60 on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
+// --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --sharpening on|off, --button-icons auto|playstation|xbox|original, --fine-depth on|off, --smooth-60 on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
@@ -83,7 +83,7 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, spu2Set = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60, wide2d, sharpening;
+        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60, wide2d, sharpening, buttonIcons;
         std::string voice;                  // english or japanese
         std::filesystem::path japaneseIso;
         bool checkJapaneseVoice = false;    // --check-japanese-voice: compare every clip, then exit
@@ -135,7 +135,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--sharpening" || a == "--smooth-60" || a == "--wide-2d" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--sharpening" || a == "--button-icons" || a == "--smooth-60" || a == "--wide-2d" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -146,6 +146,8 @@ namespace
                     ok = (s == "borderless" || s == "fullscreen" || s == "windowed") && (opt.display = s, true);
                 else if (a == "--movies")
                     ok = (s == "4:3" || s == "zoom") && (opt.movies = s, true);
+                else if (a == "--button-icons")
+                    ok = (s == "auto" || s == "playstation" || s == "xbox" || s == "original") && (opt.buttonIcons = s, true);
                 else if (a == "--ai-movies")
                     ok = onOff(opt.aiMovies);
                 else if (a == "--fps-counter")
@@ -511,6 +513,8 @@ int main(int argc, char *argv[])
             s.cardBackup = opt.cardBackup == "on";
         if (!opt.presentNewOnly.empty())
             s.presentNewOnly = opt.presentNewOnly == "on";
+        if (!opt.buttonIcons.empty())
+            s.buttonIcons = opt.buttonIcons;
         if (!opt.sharpening.empty())
             s.sharpening = opt.sharpening == "on";
         if (!opt.fineDepth.empty())
@@ -577,7 +581,7 @@ int main(int argc, char *argv[])
         kessen2::playerConfigure(opt.aspect);
         std::cout << "[kessen2] player mode: ee_loop_cycles " << (std::getenv("PS2X_LOOP_CYCLES") ? std::getenv("PS2X_LOOP_CYCLES") : "?")
                   << ", aspect " << s.aspect << ", display " << int(s.display) << ", internal resolution "
-                  << s.upscale << "x, sharpening " << (s.sharpening ? "on" : "off") << ", fine depth " << (s.fineDepth ? "on" : "off") << ", smooth 60 " << (smoothOn ? "on" : "off") << ", wide 2d " << (s.wide2d ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off")
+                  << s.upscale << "x, sharpening " << (s.sharpening ? "on" : "off") << ", fine depth " << (s.fineDepth ? "on" : "off") << ", smooth 60 " << (smoothOn ? "on" : "off") << ", wide 2d " << (s.wide2d ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off") << ", button icons " << s.buttonIcons
                   << std::endl;
         if (s.cardBackup)
             kessen2::backupMemoryCard(std::filesystem::absolute(opt.elf).parent_path() / "mc0");

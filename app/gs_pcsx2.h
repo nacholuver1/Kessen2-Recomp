@@ -24,6 +24,9 @@ namespace kessen2
     // PCSX2 GS is not in use.
     int setGsUpscale(int upscale);
 
+    // Any thread: the button pictures the PCSX2 GS draws: 0 the game's own, 1 redrawn PlayStation, 2 redrawn Xbox.
+    void setGsButtonIcons(int style);
+
     // F9 bug capture: EE RAM, scratchpad and a short GS packet trace into <prefix>.ram/.spr/.gstrace.
     bool gsBugCapture(const std::string &prefix);
     // The last 8 pictures presented, oldest first: R real, I in-between. The screen may lag these by a picture or two.

@@ -191,6 +191,10 @@ void kzgsSetSmaaThreshold(float threshold);
 // Frame-rate counter in the top-left corner of the window: presented frames per second, updated twice a second. Off by default.
 void kzgsSetShowFps(bool show);
 
+// Kessen II: the game's button-icon sheet is redrawn sharp: 0 = the game's own, 1 = PlayStation, 2 = Xbox.
+// Any thread, any time (also before kzgsOpen); a change shows as soon as the game loads its icons again.
+void kzgsSetButtonIcons(int style);
+
 // SMAA luma edge threshold (0.02..0.5, default 0.1 = SMAA's HIGH preset). Higher = only strong edges are smoothed and texture detail is kept;
 // the shaders are rebuilt on the next frame when it changes. Direct3D 11 only. See docs/findings.md ("Menu jitter and blur").
 

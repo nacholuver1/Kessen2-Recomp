@@ -100,6 +100,17 @@
       "defaults": { "fine_depth": "on" }
     },
     {
+      "id": "button_icons", "label": "Button icons", "group": "Controls",
+      "help": "Sharp button pictures in game. Auto matches your controller; Original keeps the game's own.",
+      "choices": [
+        { "label": "Auto", "set": { "button_icons": "auto" } },
+        { "label": "PlayStation", "set": { "button_icons": "playstation" } },
+        { "label": "Xbox", "set": { "button_icons": "xbox" } },
+        { "label": "Original", "set": { "button_icons": "original" } }
+      ],
+      "defaults": { "button_icons": "auto" }
+    },
+    {
       "id": "mouse", "label": "Mouse", "group": "Controls",
       "help": "Use the mouse beside the keyboard: movement drives a stick, buttons and wheel press PS2 buttons. Click in the game to use it, F2 releases it.",
       "choices": [

@@ -270,6 +270,8 @@ namespace kessen2
             else if (k == "present_new_only" && parseBool(v, b)) s.presentNewOnly = b;
             else if (k == "diagnostics" && parseBool(v, b)) s.diagnostics = b;
             else if (k == "rumble" && parseBool(v, b)) s.rumble = b;
+            else if (k == "button_icons" && (v == "auto" || v == "playstation" || v == "xbox" || v == "original"))
+                s.buttonIcons = v;
             else if (k == "card_backup" && parseBool(v, b)) s.cardBackup = b;
             else if (k == "launcher" && parseBool(v, b)) s.launcher = b;
             else if (k == "mouse" && parseBool(v, b)) s.mouse = b;
@@ -331,6 +333,7 @@ namespace kessen2
           << "present_new_only = " << (s.presentNewOnly ? "on" : "off") << "   # for Lossless Scaling: each new picture is shown once (use borderless or windowed)\n"
           << "diagnostics = " << (s.diagnostics ? "on" : "off") << "      # frame timing lines in logs\\kessen2.log (for finding dips)\n"
           << "rumble = " << (s.rumble ? "on" : "off") << "\n"
+          << "button_icons = " << s.buttonIcons << "      # auto (matches the controller), playstation, xbox (sharp redrawn), original\n"
           << "card_backup = " << (s.cardBackup ? "on" : "off") << "          # copy the memory card to backups\\ at each start\n"
           << "launcher = " << (s.launcher ? "on" : "off") << "              # show the launcher at start (--launcher shows it anyway)\n"
           << "ee_loop_cycles = " << s.eeLoopCycles << "         # advanced: guest cycles per loop step, 1 to 64 (32 = old timing)\n"

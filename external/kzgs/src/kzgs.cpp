@@ -3,6 +3,7 @@
 
 #include "kzgs.h"
 #include "kzgs_internal.h"
+#include "kz_button_icons.h"
 
 #include "GS/GS.h"
 #include "GS/GSRegs.h"
@@ -748,6 +749,7 @@ namespace
 	static std::mutex s_burst_mutex;
 	static u64 s_vsync_seq = 0;
 	static int s_cur_field = 0;
+	static u32 s_icon_changes = 0; // GS thread: button-icon style changes the texture cache has caught up with
 	// KZGS_STATS=1: frame-queue statistics on stderr every 600 frames (queue depth after each push, time the producer was held
 	// back by the frame throttle, push -> GS-thread-done latency of each frame). Costs a clock read per frame when on.
 	static const bool s_stats_on = []() {
@@ -931,6 +933,14 @@ namespace
 					s_cur_field = static_cast<int>(hdr.a);
 					ApplyFrameAspect((hdr.b & 2u) != 0);
 					GSvsync(hdr.a, (hdr.b & 1u) != 0);
+					// A new button-icon style: the cached textures hold the old pictures (a prompt drawn every
+					// frame would keep them for good), so drop them between frames.
+					if (const u32 changes = KzButtonIconChanges(); changes != s_icon_changes && g_gs_renderer)
+					{
+						g_gs_renderer->PurgeTextureCache(true, false, true);
+						std::fprintf(stderr, "[icons] style %d, texture cache purged\n", KzButtonIconStyle());
+						s_icon_changes = changes;
+					}
 					TestFrameDelay();
 					if (s_present_log_path)
 					{
@@ -1182,6 +1192,11 @@ void kzgsSetWideRatio(float ratio)
 }
 
 extern std::atomic<bool> g_kzgs_show_fps; // shim/ImGuiShim.cpp
+
+void kzgsSetButtonIcons(int style)
+{
+	KzSetButtonIconStyle(style);
+}
 
 void kzgsSetShowFps(bool show)
 {

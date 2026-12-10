@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -314,6 +315,33 @@ namespace kessen2
                                std::memory_order_relaxed);
         }
 
+        // The pictures that match what the player holds. Auto: Xbox for an Xbox-style pad, PlayStation for a Sony one
+        // and for the keyboard (the game's prompts and the keyboard list both use PlayStation names).
+        int buttonIconStyle()
+        {
+            const std::string &choice = activeSettings().buttonIcons;
+            if (choice == "original")
+                return 0;
+            if (choice == "playstation")
+                return 1;
+            if (choice == "xbox")
+                return 2;
+            if (!IsGamepadAvailable(0))
+                return 1;
+            const char *raw = GetGamepadName(0);
+            std::string name = raw ? raw : "";
+            for (char &c : name)
+                c = char(std::tolower(static_cast<unsigned char>(c)));
+            const auto has = [&name](const char *part) { return name.find(part) != std::string::npos; };
+            if (has("xbox") || has("xinput"))
+                return 2;
+            // "Wireless Controller" is what a DualShock 4 or DualSense calls itself.
+            for (const char *sony : {"ps2", "ps3", "ps4", "ps5", "playstation", "dualshock", "dualsense", "sony", "wireless controller"})
+                if (has(sony))
+                    return 1;
+            return 2; // most other PC pads use the Xbox layout and names
+        }
+
         void actDirect(int port, const uint8_t *act)
         {
             if (port != 0 || !activeSettings().rumble)
@@ -382,6 +410,7 @@ namespace kessen2
         }
         aiMoviesDraw(movie);
         updateMouse();
+        setGsButtonIcons(buttonIconStyle()); // each frame: a pad can be plugged in or swapped at any time
 
         if ((IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) && IsKeyPressed(KEY_ENTER))
             toggleDisplay();

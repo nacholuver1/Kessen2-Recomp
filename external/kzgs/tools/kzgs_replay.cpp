@@ -316,6 +316,7 @@ int main(int argc, char** argv)
 		else if (a == "--smaa") cfg.smaa = true;
 		else if (a == "--dump-textures") cfg.dumpTextures = true;
 		else if (a == "--replace-textures") cfg.loadTextureReplacements = true;
+		else if (a == "--button-icons" && i + 1 < argc) kzgsSetButtonIcons(std::atoi(argv[++i])); // 1 PlayStation, 2 Xbox
 		else if (a == "--crop" && i + 1 < argc) std::sscanf(argv[++i], "%d,%d,%d,%d", &cfg.crop[0], &cfg.crop[1], &cfg.crop[2], &cfg.crop[3]);
 		else if (a == "--last" && i + 1 < argc) last = std::atoi(argv[++i]);
 		else if (a == "--pcrtc") pcrtc = true;

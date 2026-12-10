@@ -1351,7 +1351,8 @@ Added 2026-12-09 (user: add them), from a sweep of the notes for missed items:
 12. One dead controller in the first run-ahead test run: unexplained, not seen again, no pad data logged.
 13. A message box when the disc image is missing (player mode only logs it; whether the launcher covers it: not checked).
 14. AI textures for portraits and close-ups, optional (docs/ps2-unused-detail.md row 3; risk of the modern look).
-15. Player features not in the port: cheats and cheat hotkeys, mouse controls, a language choice, an in-app updater.
+15. Player features not in the port: cheats and cheat hotkeys, a language choice (voices done, item 17), an in-app
+    updater. Mouse controls: done 2026-12-09, see "Mouse support".
 16. Before a public release: README, bug report form, system details block in player logs, Linux build.
 17. **Open** (user, 2026-12-09): Japanese voices with English text (undub), part of the language choice in 15.
     - The user played samples of the US disc's clips and long streams: all English. Each of the 85 movies has one audio
@@ -2488,3 +2489,28 @@ Content: our own design text and measured numbers only. SOP checklist: survey/re
   (`work/shots/mouse/`, `work/launcher-mouse-shot.ps1`). **Open:** the user's play test (stick per screen, dead zone,
   speed, F2 and Alt+Tab); the keyboard page with the new rows has not been looked at.
 - **User's verdict 2026-12-09:** "I like it" (play of the dev build; which stick, speed and release keys were not reported one by one).
+
+## Controller button icons (asked by the user 2026-12-09; built and passed a play test the same day)
+
+Setting `button_icons = auto|playstation|xbox|original` (default auto), launcher row "Button Icons",
+`--button-icons`, recomplauncher.json. Auto: Xbox for an Xbox/XInput pad (and unknown pads), PlayStation for a Sony pad
+or the keyboard. Mapping by position: cross=A, circle=B, square=X, triangle=Y, L1/R1=LB/RB, L2/R2=LT/RT.
+
+- All icons are on one 512x128 4-bit sheet (PCSX2 texture hash `202ae47d70f6f833`), drawn with several palettes.
+- `tools/patches/pcsx2-button-icons.patch` swaps it for a 2048x512 copy: the sheet's pixels repeated, the icons redrawn
+  by `external/kzgs/src/kz_button_icons.cpp` in colours sampled from the current palette. Our own shapes; no game art.
+- Repeating pixels (not smoothing) matters: the box art on the same sheet is nearest-sampled.
+- Checked offline: banner, council and title recordings, every 50th frame at 6x, differ only inside button icons
+  (`sh work/icons/compare.sh`; previews of the sheet `sh work/icons/test.sh`).
+- Codex review, four rounds; fixed: stale icons after a controller change, GPU-CLUT path, texture dumping.
+- Slowdown at banners (user's first play, session dev-20261209-2012): each sheet build took about 240 ms on the GS
+  thread, one per palette (xgkick stalls of 635-860 ms). Fixed: shapes recorded once per style (about 0.45 s at the
+  first frame), each build now 4-6 ms in replay, up to four in one frame (about 15 ms). Fable reviewed diagnosis and fix.
+- **Passed in play** (session dev-20261209-2046, user: "looks good"): builds 3.4-5.2 ms, up to five in one frame (about
+  19 ms), longest xgkick 3.9 ms, no audio underrun, guest 59.9-60.0 VBlank/s. Keeping built sheets is not needed.
+  The limits it was checked against: `[icons] build` lines at banner times with ms under 10 each; no
+  `[perf:slow]` line with xgkick over 100 ms; no underrun in a window that has builds; no hitch seen. A long xgkick
+  without an `[icons] build` line means another cause. If four-at-once still shows, keep built sheets in the cache.
+- Seen in play: Auto picked the Xbox set for the user's pad. Not reported one by one: the launcher row, a PlayStation
+  pad, the battle HUD. Limits: pcsx2 GS only; icons follow
+  the default layout, not rebound pads; with forced texture filtering the rest of the sheet may look a touch crisper.

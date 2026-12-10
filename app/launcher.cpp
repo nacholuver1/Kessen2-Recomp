@@ -172,7 +172,7 @@ namespace kessen2
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx, kMouse };
         enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kVoice, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
-                       kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
+                       kButtonIcons, kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gBack, kGfxRows };
 
         // The mouse page: three settings, one row per mouse button or wheel direction, Back.
@@ -350,6 +350,7 @@ namespace kessen2
             case kKeyboard: return "Keyboard Bindings";
             case kController: return "Controller Bindings";
             case kMouseRow: return "Mouse";
+            case kButtonIcons: return "Button Icons";
             case kRumble: return "Rumble";
             case kCardBackup: return "Memory Card Backup";
             case kLauncherRow: return "Show Launcher at Start";
@@ -392,6 +393,9 @@ namespace kessen2
             case kDiag: return s.diagnostics ? "On" : "Off";
             case kFrameGen: return s.presentNewOnly ? "On" : "Off";
             case kRumble: return s.rumble ? "On" : "Off";
+            case kButtonIcons:
+                return s.buttonIcons == "xbox" ? "Xbox" : s.buttonIcons == "playstation" ? "PlayStation"
+                       : s.buttonIcons == "original" ? "Original" : "Auto";
             case kCardBackup: return s.cardBackup ? "On" : "Off";
             case kLauncherRow: return s.launcher ? "On" : "Off";
             case kKeyboard: case kController: case kGraphics: return ">";
@@ -433,6 +437,7 @@ namespace kessen2
             case kController: return "Choose the controller button for each PS2 button.";
             case kMouseRow: return "Use the mouse as a stick and buttons, beside the keyboard.";
             case kRumble: return "Controller vibration (Xbox-style controllers).";
+            case kButtonIcons: return "Sharp button pictures in game. Auto matches your controller; Original keeps the game's own.";
             case kCardBackup: return "Copies the memory card to the backups folder at each start; the newest five are kept.";
             case kLauncherRow: return "Off: the game starts at once. Start with --launcher to see this screen again.";
             case kLogs: return "The game's log files, for bug reports.";
@@ -502,6 +507,12 @@ namespace kessen2
             case kDiag: s.diagnostics = !s.diagnostics; break;
             case kFrameGen: s.presentNewOnly = !s.presentNewOnly; break;
             case kRumble: s.rumble = !s.rumble; break;
+            case kButtonIcons:
+            {
+                const char *const kStyles[] = {"auto", "playstation", "xbox", "original"};
+                s.buttonIcons = kStyles[cycle(indexIn(kStyles, s.buttonIcons), 4)];
+                break;
+            }
             case kCardBackup: s.cardBackup = !s.cardBackup; break;
             case kLauncherRow: s.launcher = !s.launcher; break;
             case kKeyboard: if (enter || dir > 0) { st.page = kKeys; st.sel = 0; } return 0;
