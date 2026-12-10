@@ -2593,5 +2593,15 @@ sheet 31 ms at first, 5 to 11 ms after drawing its words in parallel (same pixel
   `external/kzgs/src/kz_maps.cpp` finds the window by its palette indices (`tools/patches/pcsx2-sharp-maps.patch`).
 - Checked: `kzgs_replay` of the F9 capture of the Xu Province map, with the palette upload the capture lacks added in
   front (`work/look/inject.py`): sharper, no seam. Codex review: no issues after five rounds.
-- Open: the user's look in game (including a scrolling map); the building icons (80x64, 16 colours, drawn from 4-bit
-  512x128 sheets; their source on the disc not yet found) and the place names are still the game's own.
+- Open: the user's look in game (including a scrolling map).
+
+### Buildings and place names (asked 2026-12-10; built, checked offline, not yet seen in play)
+
+- The map draws them from 4-bit 512x128 sheets the game assembles in memory (TBP 0x33c0 to 0x35c0), one palette per
+  faction, so no texture name fits. Five sheets on the US disc: four of names, one of buildings. A palette table lies
+  in front of the building sheet (0x730 before its header: the pink one; the names' brown ramp is its first entry).
+- `hd_textures` upscales each sheet 4x (buildings in the pink palette's colours, names by brightness) and keeps, per
+  pixel, two palette indices and a weight (`maps\*.kzs`); `kz_maps.cpp` applies whatever palette the game draws with.
+  Brightness alone left blotches on the buildings: their colours do not follow the index.
+- Checked: `kzgs_replay` of the same capture at 3x and 6x with the sheet and palette uploads added (`work/look/inject2.py`),
+  and the building sheet rendered under every table palette. Open: the user's look in game.

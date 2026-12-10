@@ -16,6 +16,7 @@
 #define XXH_INLINE_ALL
 #include "xxhash.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -233,5 +234,68 @@ namespace kessen2
             found(std::move(t));
         }
         return count;
+    }
+
+    size_t scanDiscSheets(const uint8_t *data, size_t size, const std::function<void(DiscTexture &&)> &found)
+    {
+        // The renderer's hashes of the 128-row slices the game loads: four of the place names, one of the buildings.
+        constexpr uint64_t kBuildings = 0xe07bbb5cd7773d34ull;
+        constexpr uint64_t kSheets[] = {0x77c1e60a899a8067ull, 0xd795500669c4b643ull, 0x07e733219f94e7f3ull,
+                                        0xc0458b20cc6c697full, kBuildings};
+        constexpr int W = 512, H = 128;
+        constexpr size_t kBytes = size_t(W) * H / 2;
+        std::set<uint64_t> seen;
+        std::vector<uint8_t> indices(size_t(W) * H), stored;
+        for (size_t o = 0; o + 16 <= size; o += 16)
+        {
+            // Layout A, 4-bit, a plain 16-bit palette, 512 wide: the pixels start 0x30 in.
+            const uint8_t *p = data + o;
+            if (p[0] != 0xff || p[1] != 0xff || p[2] != 4 || p[3] != 0xff || u16(p + 6) != W || u16(p + 12) != 16)
+                continue;
+            const int rows = u16(p + 8);
+            for (int y = 0; y + H <= rows && o + 0x30 + (y / H + 1) * kBytes <= size; y += H)
+            {
+                const uint8_t *pixels = p + 0x30 + (y / H) * kBytes;
+                for (size_t i = 0; i < indices.size(); ++i)
+                    indices[i] = (pixels[i / 2] >> (4 * (i & 1))) & 15;
+                asStored(indices.data(), W, H, true, stored);
+                const uint64_t hash = XXH3_64bits(stored.data(), stored.size());
+                if (std::find(std::begin(kSheets), std::end(kSheets), hash) == std::end(kSheets) || !seen.insert(hash).second)
+                    continue;
+                DiscTexture t;
+                char name[24];
+                std::snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(hash));
+                t.name = name;
+                t.width = W;
+                t.height = H;
+                t.colours = 16;
+                t.offset = size_t(pixels - data);
+                t.indices = indices;
+                // The reference picture. The names' palettes are plain ramps, so brightness does; the buildings'
+                // colours do not follow the index, so they take one of the game's own palettes, which lie in a table
+                // in front of their sheet.
+                uint8_t ref[16][3];
+                for (int i = 0; i < 16; ++i)
+                    ref[i][0] = ref[i][1] = ref[i][2] = uint8_t(i * 17);
+                constexpr size_t kPaletteBefore = 0x760; // from the buildings' pixels back to their pink palette
+                const size_t at = size_t(pixels - data);
+                if (hash == kBuildings && at >= kPaletteBefore)
+                    for (int i = 0; i < 16; ++i)
+                    {
+                        const int v = u16(data + at - kPaletteBefore + i * 2);
+                        for (int c = 0; c < 3; ++c)
+                            ref[i][c] = uint8_t(((v >> (5 * c)) & 31) * 255 / 31);
+                    }
+                ref[0][0] = 0, ref[0][1] = 80, ref[0][2] = 160; // see-through: a colour no art has
+                t.rgba.resize(indices.size() * 4);
+                for (size_t i = 0; i < indices.size(); ++i)
+                {
+                    std::memcpy(&t.rgba[i * 4], ref[indices[i]], 3);
+                    t.rgba[i * 4 + 3] = 0x80;
+                }
+                found(std::move(t));
+            }
+        }
+        return seen.size();
     }
 }

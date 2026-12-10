@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -23,7 +24,16 @@ namespace
 		std::vector<uint8_t> indices;
 	};
 
+	constexpr size_t kSheetPixels = size_t(kKzSheetWidth * kKzSheetScale) * (kKzSheetHeight * kKzSheetScale);
+
+	struct Sheet
+	{
+		uint64_t hash;
+		std::vector<uint8_t> blends; // 2 bytes a pixel: two palette indices, then the second one's weight
+	};
+
 	std::filesystem::path g_dir; // written before the GS thread starts drawing
+	std::vector<Sheet> g_sheets;
 	std::vector<Map> g_maps;     // GS thread only, from here on
 	bool g_loaded = false;
 	KzMapWindow g_last = {-1, 0, 0};
@@ -39,6 +49,25 @@ namespace
 #endif
 	}
 
+	// "KZS1", u32 width, u32 height, the blends. The name is the hash, 16 hex digits.
+	void loadSheet(const std::filesystem::path& p)
+	{
+		const std::string name = p.stem().string();
+		Sheet s;
+		s.hash = std::strtoull(name.c_str(), nullptr, 16);
+		FILE* f = open_file(p);
+		if (!f)
+			return;
+		char magic[4];
+		uint32_t size[2];
+		s.blends.resize(kSheetPixels * 2);
+		if (name.size() == 16 && std::fread(magic, 1, 4, f) == 4 && std::memcmp(magic, "KZS1", 4) == 0 &&
+			std::fread(size, 4, 2, f) == 2 && size[0] == uint32_t(kKzSheetWidth) && size[1] == uint32_t(kKzSheetHeight) &&
+			std::fread(s.blends.data(), 1, s.blends.size(), f) == s.blends.size())
+			g_sheets.push_back(std::move(s));
+		std::fclose(f);
+	}
+
 	void load()
 	{
 		if (g_loaded)
@@ -49,6 +78,8 @@ namespace
 		std::error_code ec;
 		for (std::filesystem::directory_iterator it(g_dir, ec), end; !ec && it != end; it.increment(ec))
 		{
+			if (it->path().extension() == ".kzs")
+				loadSheet(it->path());
 			if (it->path().extension() != ".kzm")
 				continue;
 			FILE* f = open_file(it->path());
@@ -74,7 +105,7 @@ namespace
 			}
 			std::fclose(f);
 		}
-		std::fprintf(stderr, "[maps] %zu sharp maps\n", g_maps.size());
+		std::fprintf(stderr, "[maps] %zu sharp maps, %zu sprite sheets\n", g_maps.size(), g_sheets.size());
 	}
 
 	bool samePalette(const Map& m, const uint32_t* clut)
@@ -100,6 +131,7 @@ void KzSetMapDir(const char* utf8)
 {
 	g_dir = utf8 ? std::filesystem::u8path(utf8) : std::filesystem::path();
 	g_maps.clear(); // a renderer opened again reads them again
+	g_sheets.clear();
 	g_loaded = false;
 	g_last = {-1, 0, 0};
 	g_picture = {};
@@ -196,5 +228,38 @@ bool KzDrawMapWindow(const KzMapWindow& win, int w, int h, const uint32_t* clut,
 		for (int x = 0; x < w * S; ++x)
 			row[x] = (from[x] & 0x00ffffffu) | (clut[src[x / S]] & 0xff000000u);
 	}
+	return true;
+}
+
+bool KzIsSpriteSheet(uint64_t texHash)
+{
+	load();
+	return std::any_of(g_sheets.begin(), g_sheets.end(), [&](const Sheet& s) { return s.hash == texHash; });
+}
+
+bool KzDrawSpriteSheet(uint64_t texHash, const uint32_t* clut, uint32_t* dst)
+{
+	load();
+	const auto s = std::find_if(g_sheets.begin(), g_sheets.end(), [&](const Sheet& v) { return v.hash == texHash; });
+	if (s == g_sheets.end())
+		return false;
+	// A pixel is two bytes (the pair, then the weight): each value that can occur is blended once, not each pixel.
+	static std::vector<uint32_t> blend(65536); // GS thread only
+	for (uint32_t v = 0; v < 65536; ++v)
+	{
+		const uint32_t a = clut[v & 15], b = clut[(v >> 4) & 15], weight = v >> 8;
+		// A see-through colour has no colour to mix in: the edge falls halfway.
+		if ((a >> 24) == 0 || (b >> 24) == 0)
+		{
+			blend[v] = weight < 128 ? a : b;
+			continue;
+		}
+		uint32_t out = 0;
+		for (int c = 0; c < 32; c += 8)
+			out |= ((((a >> c) & 255) * (255 - weight) + ((b >> c) & 255) * weight + 127) / 255) << c;
+		blend[v] = out;
+	}
+	for (size_t i = 0; i < kSheetPixels; ++i)
+		dst[i] = blend[s->blends[i * 2] | (uint32_t(s->blends[i * 2 + 1]) << 8)];
 	return true;
 }

@@ -28,7 +28,7 @@ namespace kessen2
     namespace
     {
         // Change with anything that changes the pictures: they are then all made again.
-        constexpr const char *kRecipe = "5: realesrgan-x4plus x4, pad 8 (wrap where it repeats), hidden colours kept, colour level of the original, originals where grain is lost; maps whole, 2x";
+        constexpr const char *kRecipe = "5: realesrgan-x4plus x4, pad 8 (wrap where it repeats), hidden colours kept, colour level of the original, originals where grain is lost; maps whole, 2x; sprite sheets as palette blends, 4x, 2";
         constexpr int kPad = 8, kScale = 4, kBatch = 32;
         constexpr int kBlur = 8; // radius, in pack pixels, of what counts as "colour level"; finer detail stays the upscaler's
         constexpr size_t kMaxTexels = size_t(128) << 20; // all wanted textures together; the US disc has about a quarter
@@ -38,7 +38,9 @@ namespace kessen2
         fs::path workDir() { return hdTexturesDir() / "work"; }
         fs::path madeFile(const DiscTexture &t)
         {
-            return t.indices.empty() ? replacementsDir() / (t.name + ".png") : mapsDir() / (t.name + ".kzm");
+            if (t.indices.empty())
+                return replacementsDir() / (t.name + ".png");
+            return mapsDir() / (t.name + (t.palette.empty() ? ".kzs" : ".kzm"));
         }
         std::wstring q(const fs::path &p) { return L"\"" + p.wstring() + L"\""; }
 
@@ -92,6 +94,12 @@ namespace kessen2
                                  if ((texels += size_t(t.width) * t.height) <= kMaxTexels)
                                      out.push_back(std::move(t));
                              });
+                scanDiscSheets(static_cast<const uint8_t *>(view), size_t(size.QuadPart),
+                               [&](DiscTexture &&t)
+                               {
+                                   texels += size_t(t.width) * t.height;
+                                   out.push_back(std::move(t));
+                               });
                 scanDiscTextures(static_cast<const uint8_t *>(view), size_t(size.QuadPart),
                                  [&](DiscTexture &&t)
                                  {
@@ -250,6 +258,78 @@ namespace kessen2
             return kept;
         }
 
+        // A sprite sheet as the renderer reads it: "KZS1", width, height, then for every pixel of the 4x sheet two
+        // palette indices (4 bits each) and a weight, so that whatever palette the game uses can be applied. The two
+        // are the pair among the texels around that comes closest to the upscaled colour of the reference picture.
+        bool writeSheet(const DiscTexture &t, const std::vector<uint8_t> &big, const fs::path &out)
+        {
+            const int w = t.width, h = t.height, bw = w * kScale, bh = h * kScale;
+            std::vector<uint8_t> blends(size_t(bw) * bh * 2);
+            float ref[16][3] = {}; // each index's colour in the reference picture
+            for (size_t i = 0; i < t.indices.size(); ++i)
+                for (int c = 0; c < 3; ++c)
+                    ref[t.indices[i]][c] = float(t.rgba[i * 4 + c]);
+            const auto colour = [&](int index, int c) { return ref[index][c]; };
+            for (int y = 0; y < bh; ++y)
+                for (int x = 0; x < bw; ++x)
+                {
+                    bool around[16] = {};
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            around[t.indices[size_t(std::clamp(y / kScale + dy, 0, h - 1)) * w + std::clamp(x / kScale + dx, 0, w - 1)]] = true;
+                    const uint8_t *want = &big[(size_t(y) * bw + x) * 4];
+                    const int own = t.indices[size_t(y / kScale) * w + x / kScale];
+                    // The texel's own colour wins unless another blend is clearly closer.
+                    float best = -8.0f, weight = 0.0f;
+                    int first = own, second = own;
+                    for (int c = 0; c < 3; ++c)
+                        best += (want[c] - colour(own, c)) * (want[c] - colour(own, c));
+                    for (int a = 0; a < 16; ++a)
+                        for (int b = a + 1; around[a] && b < 16; ++b)
+                        {
+                            if (!around[b])
+                                continue;
+                            float dot = 0.0f, length = 0.0f;
+                            for (int c = 0; c < 3; ++c)
+                            {
+                                const float d = colour(b, c) - colour(a, c);
+                                dot += (want[c] - colour(a, c)) * d;
+                                length += d * d;
+                            }
+                            const float s = length > 0.0f ? std::clamp(dot / length, 0.0f, 1.0f) : 0.0f;
+                            float error = 0.0f;
+                            for (int c = 0; c < 3; ++c)
+                            {
+                                const float d = want[c] - (colour(a, c) + s * (colour(b, c) - colour(a, c)));
+                                error += d * d;
+                            }
+                            if (error < best)
+                                best = error, weight = s, first = a, second = b;
+                        }
+                    blends[(size_t(y) * bw + x) * 2] = uint8_t(first | (second << 4));
+                    blends[(size_t(y) * bw + x) * 2 + 1] = uint8_t(weight * 255.0f + 0.5f);
+                }
+            fs::path tmp = out;
+            tmp += L".tmp";
+            std::error_code ec;
+            bool ok = false;
+            {
+                std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+                const uint32_t size[2] = {uint32_t(w), uint32_t(h)};
+                f.write("KZS1", 4);
+                f.write(reinterpret_cast<const char *>(size), sizeof size);
+                f.write(reinterpret_cast<const char *>(blends.data()), std::streamsize(blends.size()));
+                f.flush();
+                ok = bool(f);
+            }
+            if (ok)
+                fs::rename(tmp, out, ec);
+            const bool kept = ok && !ec;
+            if (!kept)
+                fs::remove(tmp, ec);
+            return kept;
+        }
+
         // The upscaled colours with the border cut off, with the original's colour level and transparency; or the
         // original picture at its own size where the upscaler lost its grain.
         bool writeResult(const DiscTexture &t, const fs::path &upscaled, const fs::path &out)
@@ -325,7 +405,7 @@ namespace kessen2
                 }
             UnloadImage(up);
             if (picture)
-                return writeMap(t, px, out);
+                return t.palette.empty() ? writeSheet(t, px, out) : writeMap(t, px, out);
             if (grainLost(t, px))
             {
                 std::vector<uint8_t> original = t.rgba;
@@ -416,9 +496,19 @@ namespace kessen2
         for (const DiscTexture &t : textures)
         {
             const uintmax_t bytes = fs::file_size(madeFile(t), ec); // an error if missing or a folder
-            // A map's size is known (writeMap's layout), so a cut-short one is made again.
-            const size_t whole = 12 + 1024 + t.indices.size() + t.indices.size() * 16;
-            if (ec || bytes == 0 || (!t.indices.empty() && bytes != whole))
+            // A map's or sheet's size is known (writeMap, writeSheet), so a cut-short one is made again.
+            const size_t whole = t.palette.empty() ? 12 + t.indices.size() * kScale * kScale * 2
+                                                   : 12 + 1024 + t.indices.size() + t.indices.size() * 16;
+            bool bad = ec || bytes == 0 || (!t.indices.empty() && bytes != whole);
+            if (!bad && !t.indices.empty())
+            {
+                char head[12] = {};
+                std::ifstream(madeFile(t), std::ios::binary).read(head, sizeof head);
+                const uint32_t dimensions[2] = {uint32_t(t.width), uint32_t(t.height)};
+                bad = std::memcmp(head, t.palette.empty() ? "KZS1" : "KZM1", 4) != 0 ||
+                      std::memcmp(head + 4, dimensions, sizeof dimensions) != 0;
+            }
+            if (bad)
                 todo.push_back(&t);
         }
         if (!todo.empty())

@@ -1,7 +1,7 @@
 diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
 --- a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
 +++ b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
-@@ -7043,6 +7043,12 @@ int KzHudMode();
+@@ -7043,6 +7043,14 @@ int KzHudMode();
  bool KzIsHudSheet(u64 tex_hash);
  void kzDrawHudSheet(u64 tex_hash, u64 clut_hash, const u8* idx, const u32* pal, u32* dst);
  
@@ -10,11 +10,13 @@ diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/GS/Renderers/HW/GS
 +bool KzIsMapPalette(const u32* clut);
 +bool KzFindMapWindow(const u8* idx, int w, int h, const u32* clut, KzMapWindow* out);
 +bool KzDrawMapWindow(const KzMapWindow& win, int w, int h, const u32* clut, u32* dst);
++bool KzIsSpriteSheet(u64 tex_hash);
++bool KzDrawSpriteSheet(u64 tex_hash, const u32* clut, u32* dst);
 +
  GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region)
  {
  	const int icons = KzButtonIconStyle();
-@@ -7169,6 +7175,50 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
+@@ -7169,6 +7177,89 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
  		}
  	}
  
@@ -50,6 +52,45 @@ diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/GS/Renderers/HW/GS
 +				}
 +				GSTexture* tex = g_gs_device->CreateTexture(w * scale, h * scale, 1, GSTexture::Format::Color);
 +				if (tex && tex->Update(GSVector4i(0, 0, w * scale, h * scale), picture.data(), w * scale * sizeof(u32), 0))
++				{
++					paltex = false;
++					const HashCacheEntry entry{tex, 1u, 0u, {alpha_min, alpha_max}, true, true};
++					m_hash_cache_replacement_memory_usage += tex->GetMemUsage();
++					return &m_hash_cache.emplace(key, entry).first->second;
++				}
++				if (tex)
++					g_gs_device->Recycle(tex);
++			}
++		}
++	}
++
++	// The map's buildings and place names: a 512x128 sheet under whatever palette, drawn 4x.
++	if (GSConfig.LoadTextureReplacements && !GSConfig.DumpReplaceableTextures && TEX0.PSM == PSMT4 && TEX0.TW == 9 &&
++		TEX0.TH == 7 && clut && !region.HasX() && !region.HasY() && !g_gs_renderer->m_mem.m_clut.GetGPUTexture())
++	{
++		HashCacheKey key{HashCacheKey::Create(TEX0, TEXA, clut, lod, region)};
++		if (KzIsSpriteSheet(key.TEX0Hash))
++		{
++			key.TEXA.U64 = 6; // unused for paletted textures: apart from the game's own and the other replacements
++			if (auto it = m_hash_cache.find(key); it != m_hash_cache.end())
++			{
++				paltex = false;
++				it->second.refcount++;
++				return &it->second;
++			}
++
++			constexpr int w = 512 * 4, h = 128 * 4;
++			static std::vector<u32> sheet(static_cast<size_t>(w) * h); // GS thread only; fully rewritten
++			if (KzDrawSpriteSheet(key.TEX0Hash, clut, sheet.data()))
++			{
++				u8 alpha_min = 255, alpha_max = 0;
++				for (int i = 0; i < 16; i++)
++				{
++					alpha_min = std::min<u8>(alpha_min, static_cast<u8>(clut[i] >> 24));
++					alpha_max = std::max<u8>(alpha_max, static_cast<u8>(clut[i] >> 24));
++				}
++				GSTexture* tex = g_gs_device->CreateTexture(w, h, 1, GSTexture::Format::Color);
++				if (tex && tex->Update(GSVector4i(0, 0, w, h), sheet.data(), w * sizeof(u32), 0))
 +				{
 +					paltex = false;
 +					const HashCacheEntry entry{tex, 1u, 0u, {alpha_min, alpha_max}, true, true};

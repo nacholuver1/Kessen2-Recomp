@@ -24,3 +24,10 @@ bool KzFindMapWindow(const uint8_t* idx, int w, int h, const uint32_t* clut, KzM
 // The same part of the upscaled picture, (w * kKzMapScale) x (h * kKzMapScale), with the palette's transparency.
 // False if the file cannot be read.
 bool KzDrawMapWindow(const KzMapWindow& win, int w, int h, const uint32_t* clut, uint32_t* dst);
+
+// The map's building sprites and place names: 512x128 16-colour sheets, kept as palette blends at 4x (*.kzs in the
+// same folder, named by the renderer's hash of the sheet's pixels). GS thread only.
+constexpr int kKzSheetWidth = 512, kKzSheetHeight = 128, kKzSheetScale = 4;
+bool KzIsSpriteSheet(uint64_t texHash);
+// The sheet under `clut` (16 colours), (kKzSheetWidth * kKzSheetScale) x (kKzSheetHeight * kKzSheetScale) RGBA.
+bool KzDrawSpriteSheet(uint64_t texHash, const uint32_t* clut, uint32_t* dst);

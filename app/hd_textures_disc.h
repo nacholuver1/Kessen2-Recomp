@@ -17,7 +17,7 @@ namespace kessen2
         int colours = 0;            // 16 or 256
         size_t offset = 0;          // of the pixel indices in the image
         std::vector<uint8_t> rgba;  // width * height * 4, alpha as the disc has it and the renderer dumps it (0x80 is opaque)
-        std::vector<uint8_t> indices;  // maps only: width * height palette indices
+        std::vector<uint8_t> indices;  // maps and sprite sheets only: width * height palette indices
         std::vector<uint32_t> palette; // maps only: 256 colours, as the chip looks them up
     };
 
@@ -29,4 +29,9 @@ namespace kessen2
     // renderer finds the window in the picture instead (external/kzgs/src/kz_maps.cpp). Each distinct one once,
     // with `indices` and `palette` filled and `name` "<pixel hash>-<palette hash>". Returns the number reported.
     size_t scanDiscMaps(const uint8_t *data, size_t size, const std::function<void(DiscTexture &&)> &found);
+
+    // The sheets with the map's buildings and place names (US disc): 512x128, 16 colours, which the game draws under
+    // changing palettes. Each once, with `indices` filled, `palette` empty, `name` the renderer's hash of the pixels
+    // and `rgba` the reference picture the upscaler sees (index as brightness, index 0 blue). Returns the number.
+    size_t scanDiscSheets(const uint8_t *data, size_t size, const std::function<void(DiscTexture &&)> &found);
 }
