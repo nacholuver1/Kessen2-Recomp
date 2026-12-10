@@ -821,6 +821,11 @@ namespace kessen2
         kzgsSetButtonIcons(style); // only remembered; the GS thread reads it when the game loads its icon sheet
     }
 
+    void setGsMenuFont(bool sharp)
+    {
+        kzgsSetMenuFont(sharp); // only remembered, like the icons
+    }
+
     int setGsUpscale(int upscale)
     {
         if (g_renderer != GsRenderer::Pcsx2 || !kzgsIsOpen())

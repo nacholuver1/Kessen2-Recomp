@@ -64,6 +64,7 @@ namespace kessen2
         bool smooth60 = true;                    // in-between pictures: 60 on screen while the game still runs at 30
         bool rumble = true;
         std::string buttonIcons = "auto";         // button pictures: auto (by controller), playstation, xbox, original
+        std::string menuFont = "sharp";           // dialog and prompt text: sharp (redrawn), original
         bool cardBackup = true;                   // copy the memory card to backups\ at each start (last 5 kept)
         bool launcher = true;                     // show the launcher at start
         std::array<int, kInCount> keys{};         // raylib KeyboardKey per input, 0 = none

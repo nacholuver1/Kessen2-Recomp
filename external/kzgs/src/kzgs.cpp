@@ -4,6 +4,7 @@
 #include "kzgs.h"
 #include "kzgs_internal.h"
 #include "kz_button_icons.h"
+#include "kz_menu_font.h"
 
 #include "GS/GS.h"
 #include "GS/GSRegs.h"
@@ -749,7 +750,7 @@ namespace
 	static std::mutex s_burst_mutex;
 	static u64 s_vsync_seq = 0;
 	static int s_cur_field = 0;
-	static u32 s_icon_changes = 0; // GS thread: button-icon style changes the texture cache has caught up with
+	static u32 s_icon_changes = 0, s_font_changes = 0; // GS thread: icon style and menu font changes the texture cache has caught up with
 	// KZGS_STATS=1: frame-queue statistics on stderr every 600 frames (queue depth after each push, time the producer was held
 	// back by the frame throttle, push -> GS-thread-done latency of each frame). Costs a clock read per frame when on.
 	static const bool s_stats_on = []() {
@@ -940,6 +941,12 @@ namespace
 						g_gs_renderer->PurgeTextureCache(true, false, true);
 						std::fprintf(stderr, "[icons] style %d, texture cache purged\n", KzButtonIconStyle());
 						s_icon_changes = changes;
+					}
+					if (const u32 changes = KzMenuFontChanges(); changes != s_font_changes && g_gs_renderer)
+					{
+						g_gs_renderer->PurgeTextureCache(true, false, true);
+						std::fprintf(stderr, "[font] sharp %d, texture cache purged\n", KzMenuFontSharp() ? 1 : 0);
+						s_font_changes = changes;
 					}
 					TestFrameDelay();
 					if (s_present_log_path)
@@ -1196,6 +1203,11 @@ extern std::atomic<bool> g_kzgs_show_fps; // shim/ImGuiShim.cpp
 void kzgsSetButtonIcons(int style)
 {
 	KzSetButtonIconStyle(style);
+}
+
+void kzgsSetMenuFont(bool sharp)
+{
+	KzSetMenuFontSharp(sharp);
 }
 
 void kzgsSetShowFps(bool show)

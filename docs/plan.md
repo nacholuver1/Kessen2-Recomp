@@ -2514,3 +2514,20 @@ or the keyboard. Mapping by position: cross=A, circle=B, square=X, triangle=Y, L
 - Seen in play: Auto picked the Xbox set for the user's pad. Not reported one by one: the launcher row, a PlayStation
   pad, the battle HUD. Limits: pcsx2 GS only; icons follow
   the default layout, not rebound pads; with forced texture filtering the rest of the sheet may look a touch crisper.
+
+## Smooth menu font (asked by the user 2026-12-09; built and accepted by the user 2026-12-10)
+
+Setting `menu_font = sharp|original` (default sharp), launcher row "Menu Text", `--menu-font`, recomplauncher.json.
+PCSX2 GS only.
+
+- The dialog and prompt font is one 512x128 4-bit sheet of 14x28 cells (PCSX2 texture hash cc6c57c3b4be67b3, white with
+  half-strength edges), drawn as nearest-filtered quads for 640x448; enlarged, it looked blurry or blocky.
+- `tools/patches/pcsx2-menu-font.patch` swaps it for a 2048x512 sheet drawn by `external/kzgs/src/kz_menu_font.cpp`
+  from our own stroke paths (`kz_menu_font_glyphs.inc`, 115 characters on the original cells, so spacing is unchanged).
+  Smoothing the old pixels was tried first and looked about the same (the user: "not much better").
+- The game's quads reach half a texel into the next cell: the left 0.75 texel of every cell stays empty.
+- Checked offline (kzgs_replay `--menu-font 0|1`): banner and council recordings (message boxes, load menu); one
+  sheet build, 2-4 ms. Codex review: no issues. The user tried it in game; accented letters were only seen on the sheet.
+- Not covered: the serif officer names on the map (a different source, not located). A second, heavier sheet with the
+  same layout was dumped from the banner recording (hash 90c6423fb53f218, noise in its bottom rows); where it is drawn
+  is not known, and it is not replaced.

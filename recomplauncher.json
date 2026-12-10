@@ -111,6 +111,15 @@
       "defaults": { "button_icons": "auto" }
     },
     {
+      "id": "menu_font", "label": "Menu text", "group": "Display",
+      "help": "Smooth redrawn letters in dialog boxes and prompts. Original keeps the game's own.",
+      "choices": [
+        { "label": "Sharp", "set": { "menu_font": "sharp" } },
+        { "label": "Original", "set": { "menu_font": "original" } }
+      ],
+      "defaults": { "menu_font": "sharp" }
+    },
+    {
       "id": "mouse", "label": "Mouse", "group": "Controls",
       "help": "Use the mouse beside the keyboard: movement drives a stick, buttons and wheel press PS2 buttons. Click in the game to use it, F2 releases it.",
       "choices": [

@@ -18,5 +18,7 @@ Copied unmodified except:
   read-back frames (the host shows those; the present path is never seen).
 - src/kz_button_icons.{h,cpp}, include/kzgs.h, src/kzgs.cpp, tools/kzgs_replay.cpp (2026-12-09): redrawn button-icon
   sheet (our own file; kzgsSetButtonIcons; hooked in by tools/patches/pcsx2-button-icons.patch).
+- src/kz_menu_font.{h,cpp}, src/kz_menu_font_glyphs.inc, include/kzgs.h, src/kzgs.cpp, tools/kzgs_replay.cpp (2026-12-09):
+  redrawn menu font (our own strokes; kzgsSetMenuFont; hooked in by tools/patches/pcsx2-menu-font.patch).
 It compiles PCSX2 source from external/pcsx2 (PCSX2 commit 646df006a4688063e56c0826e7ea4b8bb0c112c4, GPL-3.0+), which is
 fetched, not committed, and needs PCSX2's Windows dependency bundle (tools/fetch-pcsx2-deps.sh, never committed).

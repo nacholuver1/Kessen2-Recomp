@@ -1,0 +1,63 @@
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+--- a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
++++ b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+@@ -7032,6 +7032,12 @@ int KzButtonIconStyle();
+ bool KzIsButtonSheet(u64 tex_hash);
+ void kzDrawButtonSheet(const u32* src, int src_pitch, u32* dst, int style);
+ 
++// Kessen II PC: the dialog and prompt font is one 512x128 sheet too; kzgs redraws it 4x larger with smooth letters
++// (external/kzgs/src/kz_menu_font.cpp).
++bool KzMenuFontSharp();
++bool KzIsFontSheet(u64 tex_hash);
++void kzDrawFontSheet(const u32* src, int src_pitch, u32* dst);
++
+ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, bool& paltex, const u32* clut, const GSVector2i* lod, SourceRegion region)
+ {
+ 	const int icons = KzButtonIconStyle();
+@@ -7075,6 +7081,46 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
+ 		}
+ 	}
+ 
++	if (KzMenuFontSharp() && !GSConfig.DumpReplaceableTextures && TEX0.PSM == PSMT4 && TEX0.TW == 9 && TEX0.TH == 7 && clut && !region.HasX() && !region.HasY() &&
++		!g_gs_renderer->m_mem.m_clut.GetGPUTexture())
++	{
++		HashCacheKey key{HashCacheKey::Create(TEX0, TEXA, clut, lod, region)};
++		if (KzIsFontSheet(key.TEX0Hash))
++		{
++			key.TEXA.U64 = 3; // unused for paletted textures: apart from the game's own and from the icon styles
++			if (auto it = m_hash_cache.find(key); it != m_hash_cache.end())
++			{
++				paltex = false;
++				it->second.refcount++;
++				return &it->second;
++			}
++
++			constexpr int w = 512, h = 128, scale = 4;
++			constexpr u32 pitch = w * sizeof(u32);
++			const GSOffset off(g_gs_renderer->m_mem.GetOffset(TEX0.TBP0, TEX0.TBW, TEX0.PSM));
++			GSLocalMemory::m_psm[TEX0.PSM].rtx(g_gs_renderer->m_mem, off, GSVector4i(0, 0, w, h), s_unswizzle_buffer, pitch, TEXA);
++			const std::pair<u8, u8> alpha_minmax = GSGetRGBA8AlphaMinMax(s_unswizzle_buffer, w, h, pitch);
++
++			const auto build_start = std::chrono::steady_clock::now();
++			static std::vector<u32> sheet(static_cast<size_t>(w * scale) * (h * scale)); // GS thread only; fully rewritten
++			kzDrawFontSheet(reinterpret_cast<const u32*>(s_unswizzle_buffer), w, sheet.data());
++
++			GSTexture* tex = g_gs_device->CreateTexture(w * scale, h * scale, 1, GSTexture::Format::Color);
++			if (tex && tex->Update(GSVector4i(0, 0, w * scale, h * scale), sheet.data(), w * scale * sizeof(u32), 0))
++			{
++				paltex = false;
++				const HashCacheEntry entry{tex, 1u, 0u, {0u, alpha_minmax.second}, true, true};
++				std::fprintf(stderr, "[font] build frame=%llu palette=%016llx ms=%.1f\n",
++					static_cast<unsigned long long>(g_perfmon.GetFrame()), static_cast<unsigned long long>(key.CLUTHash),
++					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - build_start).count());
++				m_hash_cache_replacement_memory_usage += tex->GetMemUsage();
++				return &m_hash_cache.emplace(key, entry).first->second;
++			}
++			if (tex)
++				g_gs_device->Recycle(tex);
++		}
++	}
++
+ 	// don't bother hashing if we're not dumping or replacing.
+ 	const bool dump = GSConfig.DumpReplaceableTextures && (!FMVstarted || GSConfig.DumpTexturesWithFMVActive) &&
+ 	                  (clut ? GSConfig.DumpPaletteTextures : GSConfig.DumpDirectTextures);

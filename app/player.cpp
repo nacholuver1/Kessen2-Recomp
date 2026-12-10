@@ -411,6 +411,7 @@ namespace kessen2
         aiMoviesDraw(movie);
         updateMouse();
         setGsButtonIcons(buttonIconStyle()); // each frame: a pad can be plugged in or swapped at any time
+        setGsMenuFont(activeSettings().menuFont == "sharp");
 
         if ((IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) && IsKeyPressed(KEY_ENTER))
             toggleDisplay();

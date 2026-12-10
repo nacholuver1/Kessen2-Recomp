@@ -195,6 +195,9 @@ void kzgsSetShowFps(bool show);
 // Any thread, any time (also before kzgsOpen); a change shows as soon as the game loads its icons again.
 void kzgsSetButtonIcons(int style);
 
+// Kessen II: the dialog and prompt font is redrawn smooth (true) or left as the game's own. Same rules as above.
+void kzgsSetMenuFont(bool sharp);
+
 // SMAA luma edge threshold (0.02..0.5, default 0.1 = SMAA's HIGH preset). Higher = only strong edges are smoothed and texture detail is kept;
 // the shaders are rebuilt on the next frame when it changes. Direct3D 11 only. See docs/findings.md ("Menu jitter and blur").
 
