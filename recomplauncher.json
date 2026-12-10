@@ -17,13 +17,20 @@
   "prepare": {
     "program": ["kessen2.exe"],
     "args": ["--prepare", "--iso", "{input:game}"],
-    "label": "Sharper movies",
+    "label": "Optional extras",
     "options": [
       {
         "id": "ai_movies",
         "label": "Sharper movies",
         "note": "Makes sharpened copies of the game's 85 movies from your disc: about 15 minutes and 6 GB of disk.",
         "args": ["--make-ai-movies"],
+        "default": false
+      },
+      {
+        "id": "hd_textures",
+        "label": "HD textures",
+        "note": "Upscales the game's textures 4x from your disc with Real-ESRGAN (a 45 MB download): a few minutes.",
+        "args": ["--make-hd-textures"],
         "default": false
       },
       {
@@ -60,6 +67,15 @@
         { "label": "On", "set": { "ai_movies": "on" } }
       ],
       "defaults": { "ai_movies": "off" }
+    },
+    {
+      "id": "hd_textures", "label": "HD textures", "group": "Display",
+      "help": "Characters, armour and scenery at 4x (made by the HD textures build step). Off shows the originals.",
+      "choices": [
+        { "label": "Off", "set": { "hd_textures": "off" } },
+        { "label": "On", "set": { "hd_textures": "on" } }
+      ],
+      "defaults": { "hd_textures": "off" }
     },
     {
       "id": "voice", "label": "Voices", "group": "Audio",

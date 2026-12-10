@@ -48,7 +48,8 @@ namespace kessen2
         bool complete(const fs::path &dir)
         {
             std::error_code ec;
-            for (const char *f : {"realesrgan-ncnn-vulkan.exe", "models/realesrgan-x4plus-anime.param", "models/realesrgan-x4plus-anime.bin"})
+            for (const char *f : {"realesrgan-ncnn-vulkan.exe", "models/realesrgan-x4plus-anime.param", "models/realesrgan-x4plus-anime.bin",
+                                  "models/realesrgan-x4plus.param", "models/realesrgan-x4plus.bin"}) // the second pair: hd_textures
             {
                 const uintmax_t bytes = fs::file_size(dir / f, ec); // an error for a folder or a missing file
                 if (ec || bytes == 0)
@@ -120,7 +121,8 @@ namespace kessen2
             DWORD code = 1;
             if (inJob)
             {
-                ResumeThread(pi.hThread);
+                if (ResumeThread(pi.hThread) == DWORD(-1))
+                    TerminateProcess(pi.hProcess, 1); // never started: do not wait on a suspended one
                 WaitForSingleObject(pi.hProcess, INFINITE);
                 GetExitCodeProcess(pi.hProcess, &code);
             }
@@ -325,6 +327,10 @@ namespace kessen2
             return true;
         }
     }
+
+    bool aiUpscalerGet() { return getUpscaler(); }
+
+    bool aiUpscalerRun(const std::wstring &args) { return runTool(upscalerExe(), args, toolsDir()); }
 
     bool aiHudToolPresent()
     {

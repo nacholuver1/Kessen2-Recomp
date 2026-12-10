@@ -127,3 +127,9 @@ BSD-3-Clause; the `realesrgan-x4plus-anime` model BSD-3-Clause). The download st
 - **Launcher layout** (`app/launcher.cpp`, our own code, drawn with raylib): the panel of "Label < value >" rows with a
   note line follows our Crimson Skies recomp's launcher (MIT), itself after darkuni's recomp menus
   (https://github.com/darkuni/outrun-arcade-recomp, MIT License, Copyright (c) 2026 darkuni).
+
+## HD textures (app/hd_textures*.cpp)
+- `app/gs_column_tables.h`: two tables copied from **PCSX2**'s `pcsx2/GS/GSTables.cpp` (GPL-3.0+).
+- **xxHash** (BSD-2-Clause), from the PCSX2 source tree's `3rdparty/include/xxhash.h`, compiled in.
+- **Real-ESRGAN ncnn Vulkan** (see above): the same download, with the `realesrgan-x4plus` model (BSD-3-Clause).
+

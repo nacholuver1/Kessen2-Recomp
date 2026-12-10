@@ -41,6 +41,7 @@
 #include "settings.h"
 #include "ai_hud.h"
 #include "ai_movies.h"
+#include "hd_textures.h"
 #include "jp_voice.h"
 #include "win_platform.h"
 #include "overlay_manager.h"
@@ -84,10 +85,11 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, spu2Set = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60, vsync, wide2d, sharpening, buttonIcons, menuFont, battleHud;
+        std::string aspectText, display, movies, hdTextures, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60, vsync, wide2d, sharpening, buttonIcons, menuFont, battleHud;
         std::string voice;                  // english or japanese
         std::filesystem::path japaneseIso;
         bool checkJapaneseVoice = false;    // --check-japanese-voice: compare every clip, then exit
+        bool makeHdTextures = false;                        // --make-hd-textures: the HD texture step, then exit
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         bool getAiHud = false;                              // --get-ai-hud: the battle HUD's upscaler, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
@@ -137,7 +139,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--sharpening" || a == "--button-icons" || a == "--menu-font" || a == "--battle-hud" || a == "--smooth-60" || a == "--vsync" || a == "--wide-2d" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--hd-textures" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--sharpening" || a == "--button-icons" || a == "--menu-font" || a == "--battle-hud" || a == "--smooth-60" || a == "--vsync" || a == "--wide-2d" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -156,6 +158,8 @@ namespace
                     ok = (s == "ai" || s == "sharp" || s == "original") && (opt.battleHud = s, true);
                 else if (a == "--ai-movies")
                     ok = onOff(opt.aiMovies);
+                else if (a == "--hd-textures")
+                    ok = onOff(opt.hdTextures);
                 else if (a == "--fps-counter")
                     ok = onOff(opt.fpsCounter);
                 else if (a == "--present-new-only")
@@ -213,6 +217,10 @@ namespace
             else if (a == "--get-ai-hud")
             {
                 opt.getAiHud = true;
+            }
+            else if (a == "--make-hd-textures")
+            {
+                opt.makeHdTextures = true;
             }
             else if (a == "--make-ai-movies")
             {
@@ -343,7 +351,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -442,8 +450,19 @@ int main(int argc, char *argv[])
     if (opt.getAiHud)
     {
         hudRc = kessen2::aiHudGet();
-        if (!opt.makeAiMovies) // RecompLauncher can ask for both
+        if (!opt.makeAiMovies && !opt.makeHdTextures) // RecompLauncher can ask for several
             return hudRc;
+    }
+    if (opt.makeHdTextures)
+    {
+        if (!std::filesystem::is_regular_file(opt.iso, ec))
+        {
+            std::cout << "The disc image was not found: " << opt.iso.string() << std::endl;
+            return 2;
+        }
+        const int texturesRc = kessen2::hdTexturesMake(opt.iso);
+        if (texturesRc || !opt.makeAiMovies)
+            return texturesRc ? texturesRc : hudRc;
     }
     if (opt.prepare && !opt.makeAiMovies)
     {
@@ -461,6 +480,7 @@ int main(int argc, char *argv[])
         return moviesRc ? moviesRc : hudRc;
     }
     kessen2::aiMoviesSetIso(opt.iso);
+    kessen2::hdTexturesSetIso(opt.iso);
     // The Japanese disc: --japanese-iso, the setting, else beside the US image.
     auto japaneseIso = [&](const std::string &fromSettings)
     {
@@ -523,6 +543,8 @@ int main(int argc, char *argv[])
             s.eeLoopCycles = opt.eeLoopCycles;
         if (!opt.movies.empty())
             s.movies = opt.movies;
+        if (!opt.hdTextures.empty())
+            s.hdTextures = opt.hdTextures == "on";
         if (!opt.aiMovies.empty())
             s.aiMovies = opt.aiMovies == "on";
         if (!opt.fpsCounter.empty())
@@ -600,6 +622,7 @@ int main(int argc, char *argv[])
         setDefault("K2_GS_EDGEAA", s.edgeAA ? "1" : "0");
         setDefault("K2_GS_SHARPEN", s.sharpening ? "1" : "0"); // PCSX2's lowest step: already as crisp as the movies' cas 0.6
         setDefault("K2_GS_FINE_DEPTH", s.fineDepth ? "1" : "0");
+        setDefault("K2_GS_HD_TEXTURES", s.hdTextures && kessen2::hdTexturesMade() ? "1" : "0");
         // Loop cost (the fork reads PS2X_LOOP_CYCLES once, at its first checkpoint, after this).
         setDefault("PS2X_LOOP_CYCLES", std::to_string(s.eeLoopCycles));
         std::cout << "[kessen2] diagnostics setting " << (s.diagnostics ? "on" : "off") << ", PS2X_PERF_LOG "
@@ -611,7 +634,7 @@ int main(int argc, char *argv[])
             kessen2::aiHudLoad();
         std::cout << "[kessen2] player mode: ee_loop_cycles " << (std::getenv("PS2X_LOOP_CYCLES") ? std::getenv("PS2X_LOOP_CYCLES") : "?")
                   << ", aspect " << s.aspect << ", display " << int(s.display) << ", internal resolution "
-                  << s.upscale << "x, sharpening " << (s.sharpening ? "on" : "off") << ", fine depth " << (s.fineDepth ? "on" : "off") << ", smooth 60 " << (smoothOn ? "on" : "off") << ", wide 2d " << (s.wide2d ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off") << ", button icons " << s.buttonIcons << ", menu font " << s.menuFont << ", battle hud " << s.battleHud
+                  << s.upscale << "x, sharpening " << (s.sharpening ? "on" : "off") << ", fine depth " << (s.fineDepth ? "on" : "off") << ", smooth 60 " << (smoothOn ? "on" : "off") << ", wide 2d " << (s.wide2d ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", hd textures " << (!s.hdTextures ? "off" : kessen2::hdTexturesMade() ? "on" : "on (not completely made)") << ", rumble " << (s.rumble ? "on" : "off") << ", button icons " << s.buttonIcons << ", menu font " << s.menuFont << ", battle hud " << s.battleHud
                   << std::endl;
         if (s.cardBackup)
             kessen2::backupMemoryCard(std::filesystem::absolute(opt.elf).parent_path() / "mc0");

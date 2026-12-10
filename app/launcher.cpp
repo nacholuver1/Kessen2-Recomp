@@ -8,6 +8,7 @@
 #include "launcher.h"
 #include "ai_hud.h"
 #include "ai_movies.h"
+#include "hd_textures.h"
 
 #include "settings.h"
 #include "win_platform.h"
@@ -172,7 +173,7 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx, kMouse };
-        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kVoice, kFps, kSmooth60, kVsync, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
+        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kHdTextures, kVoice, kFps, kSmooth60, kVsync, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
                        kButtonIcons, kMenuFont, kBattleHud, kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gBack, kGfxRows };
 
@@ -343,6 +344,7 @@ namespace kessen2
             case kSoundEngine: return "Sound Engine";
             case kMovies: return "Movies";
             case kAiMovies: return "Sharper Movies";
+            case kHdTextures: return "HD Textures";
             case kVoice: return "Voices";
             case kFps: return "FPS Counter";
             case kSmooth60: return "Smooth 60 Pictures";
@@ -384,6 +386,12 @@ namespace kessen2
             case kVolume: return std::to_string(s.volume) + "%";
             case kSoundEngine: return s.soundEngine == "pcsx2" ? "PCSX2" : "Standard";
             case kMovies: return s.movies == "zoom" ? "Zoom to fill" : "4:3 with black bars";
+            case kHdTextures:
+                if (hdTexturesJobRunning())
+                    return "Making " + std::to_string(int(hdTexturesJobProgress() * 100.0)) + "%";
+                if (!hdTexturesMade())
+                    return "Not made";
+                return s.hdTextures ? "On" : "Off";
             case kAiMovies:
                 if (aiMoviesJobRunning())
                     return "Making " + std::to_string(int(aiMoviesJobProgress() * 100.0)) + "%";
@@ -438,6 +446,14 @@ namespace kessen2
                 if (!aiMoviesMade())
                     return "Enter makes them on this PC from your disc: about 15 minutes and 6 GB of disk.";
                 return "Sharpened copies of the movies, made on this PC. Off shows the originals.";
+            case kHdTextures:
+                if (hdTexturesJobRunning())
+                    { static std::string m; m = hdTexturesJobMessage() + ". Enter stops (made textures are kept)."; return m.c_str(); }
+                if (hdTexturesJobFailed() && !hdTexturesJobMessage().empty())
+                { static std::string m; m = hdTexturesJobMessage(); return m.c_str(); }
+                if (!hdTexturesMade())
+                    return "Enter makes them on this PC from your disc with AI (a few minutes).";
+                return "Characters, armour and scenery at 4x, made on this PC. Off shows the originals.";
             case kVoice: return "Japanese voices (movies have no English subtitles) need your own Japanese disc, \"Kessen II (Japan).iso\", beside the US one.";
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
             case kSmooth60: return "Adds an in-between picture for smoother motion. The game still runs at 30. Direct3D 11 only.";
@@ -512,6 +528,21 @@ namespace kessen2
             case kGraphics: if (enter || dir > 0) { st.page = kGfx; st.sel = 0; } return 0;
             case kMovies: s.movies = s.movies == "zoom" ? "4:3" : "zoom"; break;
             case kVoice: s.voice = s.voice == "japanese" ? "english" : "japanese"; break;
+            case kHdTextures:
+                if (hdTexturesJobRunning())
+                {
+                    if (enter)
+                        hdTexturesJobStop();
+                    return 0;
+                }
+                if (!hdTexturesMade())
+                {
+                    if (enter)
+                        hdTexturesJobStart();
+                    return 0;
+                }
+                s.hdTextures = !s.hdTextures;
+                break;
             case kAiMovies:
                 if (aiMoviesJobRunning())
                 {
@@ -762,6 +793,18 @@ namespace kessen2
                 }
             }
 
+            // The HD texture step finished: they are used from now on.
+            {
+                static bool s_texturesWere = false;
+                const bool running = hdTexturesJobRunning();
+                if (s_texturesWere && !running && !hdTexturesJobFailed() && hdTexturesMade())
+                {
+                    s.hdTextures = true;
+                    saveSettings(s);
+                }
+                s_texturesWere = running;
+            }
+
             // The AI movie step finished: its movies are shown from now on.
             {
                 static bool s_jobWasRunning = false;
@@ -885,6 +928,7 @@ namespace kessen2
             EndDrawing();
         }
 
+        hdTexturesJobStop();
         aiMoviesJobStop(); // the step needs the graphics card the game is about to use
         if (result <= 0)
             aiHudShutdown(); // quitting; a download carries on into the game otherwise

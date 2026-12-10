@@ -775,6 +775,8 @@ namespace kessen2
             config.casSharpness = std::max(0, std::min(100, std::atoi(v)));
             config.casReadback = true; // this window shows read-back frames, never the GS's own present
         }
+        if (const char *v = std::getenv("K2_GS_HD_TEXTURES")) // textures\\SCUS-97402\\replacements (hd_textures.cpp)
+            config.loadTextureReplacements = std::atoi(v) != 0;
         if (const char *v = std::getenv("K2_GS_EDGEAA"))
             config.edgeAA = std::atoi(v) != 0;
         if (const char *v = std::getenv("K2_GS_RENDERER"))

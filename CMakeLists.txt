@@ -29,7 +29,7 @@ add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cp
     app/hle_audit.cpp app/vu0_ps2.cpp app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
     app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/fig_engine2.cpp app/flip_counter.cpp app/timeline_log.cpp
     app/ee_sampler.cpp app/settings.cpp app/player.cpp app/launcher.cpp app/win_platform.cpp app/frame_stats.cpp app/early_env.cpp
-    app/ai_hud.cpp app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp)
+    app/ai_hud.cpp app/hd_textures.cpp app/hd_textures_disc.cpp app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)
@@ -98,6 +98,9 @@ set(KZ_ARCH_FLAG "/arch:AVX2")
 set(KZSPU2_BUILD_TEST OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/kzspu2)
 target_link_libraries(kessen2 PRIVATE kzspu2 ps2_iop)
+
+# HD textures (app/hd_textures_disc.cpp) name textures as PCSX2 does, with its copy of xxHash.
+set_source_files_properties(app/hd_textures_disc.cpp PROPERTIES INCLUDE_DIRECTORIES "${KZVU_PCSX2_DIR}/3rdparty/include")
 
 # FFmpeg runtime DLLs (movie playback) next to the exe, the same way the toolkit stages its runner.
 ps2x_stage_ffmpeg_runtime_dlls(kessen2)

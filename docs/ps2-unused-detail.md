@@ -134,3 +134,15 @@ building anything.
 - `TMD2` models and the streamed audio format were not decoded.
 - No listening or in-game test.
 - Scripts: `work/unused/` (local; they read game data and print only numbers).
+
+## HD texture pack (built 2026-12-10, row 3 above)
+- Disc containers, both 16-byte aligned: a 16-byte `ff ff 03|04` header (palette, then indices; 32-bit palettes are
+  wrapped in upload packets) and a TEX0 + GIF IMAGE packet with the palette after the indices. Details in
+  `app/hd_textures_disc.cpp`. 1,030 textures, about 940 MB, about 5 minutes on an RTX 4070 SUPER.
+- Names verified against the renderer's own dumps: 92 identical, no pixel mismatches. Not on the disc as drawn (or not
+  mapped): the soldier sprite sheets, 32-bit portraits, some map sheets, a few textures with a shared palette.
+- Battle replay A/B (2026-12-10, `work/hd-ab.sh`, one run each, RTX 4070 SUPER, 6x): 30 fps and no slow frames both
+  ways, video memory +40 MB average / +86 MB peak. Close-ups of people are sharper. **Defect: the battlefield grass loses
+  its grain and turns flat green** (the upscaler treats it as noise). Shimmer in motion not judged.
+  Fixed the same day: where under half the fine grain survives, the pack holds the original (89 of 1,030; grass kept
+  16-23% before). Re-checked in the battle replay: the grass grain is back, 30 fps.

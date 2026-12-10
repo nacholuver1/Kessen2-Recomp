@@ -76,6 +76,9 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     bundle from `tools/fetch-pcsx2-deps.sh` (neither committed).
   - `ai_movies.cpp` / `ai_movies_play.cpp`: player options `movies = 4:3|zoom` and `ai_movies` (`--make-ai-movies`
     makes `moviesi\<start LBN>.mp4` with Real-ESRGAN; in game a grid match swaps frames). Never commit `movies/`.
+  - `hd_textures.cpp` / `hd_textures_disc.cpp`: player option `hd_textures` (`--make-hd-textures`, 4x Real-ESRGAN
+    textures read from the disc and named as PCSX2 texture replacement expects, into
+    `textures\SCUS-97402\replacements`). Never commit `textures/`.
   - The pcsx2 GS frame is scaled on the GPU to the picture box before it is read back (default since 2026-12-02).
     `K2_READBACK_SIZE=off` reads it at internal resolution, `WxH` fixes the box size (use one of the two for
     comparisons: test windows are small). `K2_FRAME_TIMING=1` times the frame path.

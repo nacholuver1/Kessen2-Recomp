@@ -261,6 +261,7 @@ namespace kessen2
                 s.movies = v == "zoom" ? "zoom" : "4:3"; // stretch is gone (players dislike stretched video): 4:3
             else if (k == "wide_2d" && parseBool(v, b)) s.wide2d = b;
             else if (k == "ai_movies" && parseBool(v, b)) s.aiMovies = b;
+            else if (k == "hd_textures" && parseBool(v, b)) s.hdTextures = b;
             else if (k == "voice" && (v == "english" || v == "japanese"))
                 s.voice = v;
             else if (k == "japanese_disc")
@@ -330,6 +331,7 @@ namespace kessen2
           << "sound_engine = " << s.soundEngine << "     # pcsx2 (the PS2's reverb and noise effects), standard (older engine)\n"
           << "movies = " << s.movies << "              # 4:3 (black bars) or zoom (fills the width, top and bottom cut)\n"
           << "wide_2d = " << (s.wide2d ? "on" : "off") << "          # wider than 4:3: menus and portraits keep their shape, the battle HUD sits in the corners\n"
+          << "hd_textures = " << (s.hdTextures ? "on" : "off") << "      # AI-upscaled textures (made in the launcher or with --make-hd-textures)\n"
           << "ai_movies = " << (s.aiMovies ? "on" : "off") << "          # sharpened movies (made in the launcher or with --make-ai-movies)\n"
           << "voice = " << s.voice << "          # english or japanese (needs your own Japanese disc; story scenes then have no English)\n"
           << "japanese_disc = " << s.japaneseDisc << "          # its disc image; empty = \"Kessen II (Japan).iso\" beside the US one\n"

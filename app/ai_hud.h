@@ -10,6 +10,9 @@
 
 namespace kessen2
 {
+    // The same Real-ESRGAN for the HD texture pack (hd_textures.cpp): download if missing; one run, waited for.
+    bool aiUpscalerGet();
+    bool aiUpscalerRun(const std::wstring &args);
     bool aiHudToolPresent();    // the upscaler is unpacked next to the exe
     void aiHudLoad();           // before the game starts: hands frames made earlier to the renderer
     void aiHudFrame();          // each presented frame: makes the frames, in the background, when the game shows the sheet
