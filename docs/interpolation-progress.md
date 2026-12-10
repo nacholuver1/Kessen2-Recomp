@@ -4177,3 +4177,4 @@ User's goal: in-betweens in the special-attack scenes (volley, lightning, meteor
   hang batch, default on.
 - Codex round 2 (`work/blips-review2.md`): fix correct, no new defect. Open: no unit test for a wait inside a grant with debt outstanding (needs a waiting-callback IRX); add before default on.
 - 2026-12-10 committed, switch still off by default; the user's playthrough with it on is the ear test.
+- 2026-12-10 payback on by default (user's decision, before the hang replay batch; `PS2X_IOP_PAYBACK=0` turns it off). A sound hang or lock-up in play: try 0 first. Still open: hang batch, ear test, the in-grant-wait unit test.
