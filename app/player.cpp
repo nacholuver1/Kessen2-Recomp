@@ -116,10 +116,9 @@ namespace kessen2
 
         // ---- F1, F12 ----
         bool g_fps = false;
-        uint64_t g_fpsFrames = 0;
-        double g_fpsTime = 0.0, g_fpsValue = 0.0;
-        uint64_t g_fpsMids = 0, g_fpsShown = 0, g_frameNo = 0; // g_frameNo: pictures the window has presented
-        double g_midValue = 0.0, g_displayValue = 0.0;
+        double g_fpsTime = 0.0;
+        uint64_t g_fpsShown = 0, g_frameNo = 0; // g_frameNo: pictures the window has presented
+        double g_displayValue = 0.0;
         std::string g_note;
         double g_noteUntil = 0.0;
 
@@ -168,13 +167,13 @@ namespace kessen2
             int row = 0;
             if (g_fps)
             {
-                char s[48];
-                std::snprintf(s, sizeof(s), "Game: %.0f FPS", g_fpsValue);
-                text(s, row++);
-                std::snprintf(s, sizeof(s), "Interpolated: %.0f FPS", g_midValue);
-                text(s, row++);
-                std::snprintf(s, sizeof(s), "Display: %.0f FPS", g_displayValue);
-                text(s, row++);
+                // Half the size of the notes, to stay out of the way.
+                const int small = std::max(10, size / 2);
+                char f[32];
+                std::snprintf(f, sizeof(f), "%.0f FPS", g_displayValue);
+                DrawText(f, x + 1, y + 1, small, Color{0, 0, 0, 200});
+                DrawText(f, x, y, small, Color{232, 196, 112, 255});
+                row = 1;
             }
             if (GetTime() < g_noteUntil)
                 text(g_note.c_str(), row++);
@@ -464,14 +463,8 @@ namespace kessen2
         const double now = GetTime();
         if (now - g_fpsTime >= 1.0)
         {
-            const uint64_t frames = stats().framesReleased;
-            g_fpsValue = g_fpsTime > 0.0 ? double(frames - g_fpsFrames) / (now - g_fpsTime) : 0.0;
-            const uint64_t mids = figpresent::shownCount();
-            g_midValue = g_fpsTime > 0.0 ? double(mids - g_fpsMids) / (now - g_fpsTime) : 0.0;
             g_displayValue = g_fpsTime > 0.0 ? double(g_frameNo - g_fpsShown) / (now - g_fpsTime) : 0.0;
-            g_fpsMids = mids;
             g_fpsShown = g_frameNo;
-            g_fpsFrames = frames;
             g_fpsTime = now;
         }
         drawOverlay();
