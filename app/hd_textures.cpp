@@ -28,8 +28,9 @@ namespace kessen2
     namespace
     {
         // Change with anything that changes the pictures: they are then all made again.
-        constexpr const char *kRecipe = "2: realesrgan-x4plus x4, wrap pad 8, alpha bilinear, originals where grain is lost";
+        constexpr const char *kRecipe = "5: realesrgan-x4plus x4, pad 8 (wrap where it repeats), hidden colours kept, colour level of the original, originals where grain is lost";
         constexpr int kPad = 8, kScale = 4, kBatch = 32;
+        constexpr int kBlur = 8; // radius, in pack pixels, of what counts as "colour level"; finer detail stays the upscaler's
         constexpr size_t kMaxTexels = size_t(128) << 20; // all wanted textures together; the US disc has about a quarter
 
         fs::path replacementsDir() { return hdTexturesDir() / "replacements"; }
@@ -121,53 +122,48 @@ namespace kessen2
             return kept;
         }
 
-        // What the upscaler gets: the colours alone, transparent texels filled from their neighbours (else a dark
-        // fringe), with a wrapped border so textures that repeat keep matching edges.
+        // Whether a texture repeats across one axis: its two opposite edges differ no more than neighbouring lines
+        // inside it do. Atlases and the pieces of a large picture do not.
+        bool repeats(const DiscTexture &t, bool across)
+        {
+            const int lines = across ? t.width : t.height, length = across ? t.height : t.width;
+            const auto diff = [&](int a, int b)
+            {
+                double sum = 0.0;
+                for (int i = 0; i < length; ++i)
+                {
+                    const uint8_t *p = &t.rgba[(across ? size_t(i) * t.width + a : size_t(a) * t.width + i) * 4];
+                    const uint8_t *q = &t.rgba[(across ? size_t(i) * t.width + b : size_t(b) * t.width + i) * 4];
+                    for (int c = 0; c < 3; ++c)
+                        sum += std::abs(int(p[c]) - int(q[c]));
+                }
+                return sum / length;
+            };
+            double inside = 0.0;
+            for (int i = 0; i + 1 < lines; ++i)
+                inside += diff(i, i + 1);
+            return diff(0, lines - 1) <= 1.5 * inside / (lines - 1);
+        }
+
+        int edge(int i, int n, bool wrap) { return wrap ? ((i % n) + n) % n : std::clamp(i, 0, n - 1); }
+
+        // What the upscaler gets: every texel's colours, the "transparent" ones too (the game draws many of them
+        // as part of the picture), with a border that carries on the way the texture is used.
         bool writeInput(const DiscTexture &t, const fs::path &out)
         {
             const int w = t.width, h = t.height;
-            std::vector<uint8_t> rgb(size_t(w) * h * 3), known(size_t(w) * h);
-            for (int i = 0; i < w * h; ++i)
-            {
-                std::memcpy(&rgb[size_t(i) * 3], &t.rgba[size_t(i) * 4], 3);
-                known[i] = t.rgba[size_t(i) * 4 + 3] != 0;
-            }
-            for (int pass = 0; pass < 6; ++pass)
-            {
-                std::vector<uint8_t> next = known;
-                for (int y = 0; y < h; ++y)
-                    for (int x = 0; x < w; ++x)
-                    {
-                        const int i = y * w + x;
-                        if (known[i])
-                            continue;
-                        int sum[3] = {}, n = 0;
-                        for (const int j : {y * w + (x + w - 1) % w, y * w + (x + 1) % w, ((y + h - 1) % h) * w + x, ((y + 1) % h) * w + x})
-                            if (known[j])
-                            {
-                                for (int c = 0; c < 3; ++c)
-                                    sum[c] += rgb[size_t(j) * 3 + c];
-                                ++n;
-                            }
-                        if (!n)
-                            continue;
-                        for (int c = 0; c < 3; ++c)
-                            rgb[size_t(i) * 3 + c] = uint8_t(sum[c] / n);
-                        next[i] = 1;
-                    }
-                known = std::move(next);
-            }
+            const bool wrapX = repeats(t, true), wrapY = repeats(t, false);
             const int pw = w + 2 * kPad, ph = h + 2 * kPad;
             std::vector<uint8_t> padded(size_t(pw) * ph * 3);
             for (int y = 0; y < ph; ++y)
                 for (int x = 0; x < pw; ++x)
                     std::memcpy(&padded[(size_t(y) * pw + x) * 3],
-                                &rgb[(size_t((y - kPad + 4 * h) % h) * w + size_t((x - kPad + 4 * w) % w)) * 3], 3);
+                                &t.rgba[(size_t(edge(y - kPad, h, wrapY)) * w + edge(x - kPad, w, wrapX)) * 4], 3);
             return writePng(out, padded, pw, ph, PIXELFORMAT_UNCOMPRESSED_R8G8B8);
         }
 
         // Fine grain (grass, earth, sand) looks like noise to the upscaler, which wipes it flat. Compared: how far the
-        // visible texels stand out from their 3x3 neighbourhood, in the original and in the 4x picture shrunk back.
+        // texels stand out from their 3x3 neighbourhood, in the original and in the 4x picture shrunk back.
         // Under half left (the battlefield grass keeps about a fifth, stone and cloth most of it): grain lost.
         bool grainLost(const DiscTexture &t, const std::vector<uint8_t> &big)
         {
@@ -185,32 +181,27 @@ namespace kessen2
                             sum += luma(&big[((size_t(y) * kScale + dy) * w * kScale + size_t(x) * kScale + dx) * 4]);
                     after[i] = sum / (kScale * kScale);
                 }
+            const bool wrapX = repeats(t, true), wrapY = repeats(t, false);
             const auto grain = [&](const std::vector<float> &v, int x, int y)
             {
                 float sum = 0.0f;
-                int n = 0;
                 for (int dy = -1; dy <= 1; ++dy)
                     for (int dx = -1; dx <= 1; ++dx)
-                    {
-                        const size_t j = size_t((y + dy + h) % h) * w + size_t((x + dx + w) % w);
-                        if (t.rgba[j * 4 + 3] != 0) // hidden colours are not part of the picture
-                            sum += v[j], ++n;
-                    }
-                return v[size_t(y) * w + x] - sum / float(n); // n >= 1: the centre is visible
+                        sum += v[size_t(edge(y + dy, h, wrapY)) * w + edge(x + dx, w, wrapX)];
+                return v[size_t(y) * w + x] - sum / 9.0f;
             };
             double a = 0.0, b = 0.0;
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x)
-                    if (t.rgba[(size_t(y) * w + x) * 4 + 3] != 0)
-                    {
-                        const double ga = grain(before, x, y), gb = grain(after, x, y);
-                        a += ga * ga;
-                        b += gb * gb;
-                    }
+                {
+                    const double ga = grain(before, x, y), gb = grain(after, x, y);
+                    a += ga * ga;
+                    b += gb * gb;
+                }
             return b < 0.25 * a; // squares: under half the grain
         }
 
-        // The upscaled colours with the border cut off, and the original transparency enlarged smoothly; or the
+        // The upscaled colours with the border cut off, with the original's colour level and transparency; or the
         // original picture at its own size where the upscaler lost its grain.
         bool writeResult(const DiscTexture &t, const fs::path &upscaled, const fs::path &out)
         {
@@ -229,21 +220,58 @@ namespace kessen2
             ImageFormat(&up, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
             const uint8_t *src = static_cast<const uint8_t *>(up.data);
             std::vector<uint8_t> px(size_t(w) * h * 4);
-            const auto alpha = [&](int x, int y)
-            {
-                return float(t.rgba[(size_t(std::clamp(y, 0, t.height - 1)) * t.width + std::clamp(x, 0, t.width - 1)) * 4 + 3]);
-            };
+            const bool wrapX = repeats(t, true), wrapY = repeats(t, false);
+            const auto aiAt = [&](int x, int y)
+            { return src + (size_t(y + kPad * kScale) * up.width + x + kPad * kScale) * 4; };
+            // gap: how far the upscaled colours are from the original enlarged smoothly (as the console draws it).
+            std::vector<float> gap(size_t(w) * h * 3);
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x)
                 {
-                    const size_t i = (size_t(y) * w + x) * 4;
-                    std::memcpy(&px[i], src + (size_t(y + kPad * kScale) * up.width + x + kPad * kScale) * 4, 3);
+                    const size_t i = size_t(y) * w + x;
                     const float u = (x + 0.5f) / kScale - 0.5f, v = (y + 0.5f) / kScale - 0.5f;
                     const int x0 = int(u + 1.0f) - 1, y0 = int(v + 1.0f) - 1; // floor: u, v are above -1
                     const float fx = u - x0, fy = v - y0;
-                    const float a = (alpha(x0, y0) * (1 - fx) + alpha(x0 + 1, y0) * fx) * (1 - fy) +
-                                    (alpha(x0, y0 + 1) * (1 - fx) + alpha(x0 + 1, y0 + 1) * fx) * fy;
-                    px[i + 3] = uint8_t(a + 0.5f);
+                    const auto smooth = [&](int c)
+                    {
+                        // Alpha never wraps: one cut-out edge would bleed into the opposite one.
+                        const bool wx = wrapX && c < 3, wy = wrapY && c < 3;
+                        const auto at = [&](int tx, int ty)
+                        { return float(t.rgba[(size_t(edge(ty, t.height, wy)) * t.width + edge(tx, t.width, wx)) * 4 + c]); };
+                        return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) +
+                               (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+                    };
+                    for (int c = 0; c < 3; ++c)
+                        gap[i * 3 + c] = smooth(c) - float(aiAt(x, y)[c]);
+                    px[i * 4 + 3] = uint8_t(smooth(3) + 0.5f); // the transparency is the original's
+                }
+            // The upscaler shifts colours a little, and not alike on two pieces of one picture. Its colour level
+            // (the gap blurred, along the rows and then down the columns) is put back to the original's, so
+            // neighbouring pieces and mirrored halves still meet; its fine detail stays.
+            std::vector<float> level(gap.size());
+            const auto blur = [](const float *in, float *out, int n, size_t step, bool wrap)
+            {
+                float sum = 0.0f;
+                for (int d = -kBlur; d <= kBlur; ++d)
+                    sum += in[size_t(edge(d, n, wrap)) * step];
+                for (int i = 0; i < n; ++i)
+                {
+                    out[size_t(i) * step] = sum / (2 * kBlur + 1);
+                    sum += in[size_t(edge(i + kBlur + 1, n, wrap)) * step] - in[size_t(edge(i - kBlur, n, wrap)) * step];
+                }
+            };
+            for (int y = 0; y < h; ++y)
+                for (int c = 0; c < 3; ++c)
+                    blur(&gap[size_t(y) * w * 3 + c], &level[size_t(y) * w * 3 + c], w, 3, wrapX);
+            for (int x = 0; x < w; ++x)
+                for (int c = 0; c < 3; ++c)
+                    blur(&level[size_t(x) * 3 + c], &gap[size_t(x) * 3 + c], h, size_t(w) * 3, wrapY);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                {
+                    const size_t i = size_t(y) * w + x;
+                    for (int c = 0; c < 3; ++c)
+                        px[i * 4 + c] = uint8_t(std::clamp(float(aiAt(x, y)[c]) + gap[i * 3 + c] + 0.5f, 0.0f, 255.0f));
                 }
             UnloadImage(up);
             if (grainLost(t, px))
