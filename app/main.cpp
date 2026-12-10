@@ -39,6 +39,7 @@
 #include "launcher.h"
 #include "player.h"
 #include "settings.h"
+#include "ai_hud.h"
 #include "ai_movies.h"
 #include "jp_voice.h"
 #include "win_platform.h"
@@ -83,11 +84,12 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, spu2Set = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60, vsync, wide2d, sharpening, buttonIcons, menuFont;
+        std::string aspectText, display, movies, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60, vsync, wide2d, sharpening, buttonIcons, menuFont, battleHud;
         std::string voice;                  // english or japanese
         std::filesystem::path japaneseIso;
         bool checkJapaneseVoice = false;    // --check-japanese-voice: compare every clip, then exit
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
+        bool getAiHud = false;                              // --get-ai-hud: the battle HUD's upscaler, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
         int eeLoopCycles = 0;              // 0: not given
         int shotEvery = 10;
@@ -135,7 +137,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--sharpening" || a == "--button-icons" || a == "--menu-font" || a == "--smooth-60" || a == "--vsync" || a == "--wide-2d" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--sharpening" || a == "--button-icons" || a == "--menu-font" || a == "--battle-hud" || a == "--smooth-60" || a == "--vsync" || a == "--wide-2d" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -150,6 +152,8 @@ namespace
                     ok = (s == "auto" || s == "playstation" || s == "xbox" || s == "original") && (opt.buttonIcons = s, true);
                 else if (a == "--menu-font")
                     ok = (s == "sharp" || s == "original") && (opt.menuFont = s, true);
+                else if (a == "--battle-hud")
+                    ok = (s == "ai" || s == "sharp" || s == "original") && (opt.battleHud = s, true);
                 else if (a == "--ai-movies")
                     ok = onOff(opt.aiMovies);
                 else if (a == "--fps-counter")
@@ -205,6 +209,10 @@ namespace
             else if (a == "--check-japanese-voice")
             {
                 opt.checkJapaneseVoice = true;
+            }
+            else if (a == "--get-ai-hud")
+            {
+                opt.getAiHud = true;
             }
             else if (a == "--make-ai-movies")
             {
@@ -430,6 +438,13 @@ int main(int argc, char *argv[])
         return 2;
     }
     std::error_code ec;
+    int hudRc = 0;
+    if (opt.getAiHud)
+    {
+        hudRc = kessen2::aiHudGet();
+        if (!opt.makeAiMovies) // RecompLauncher can ask for both
+            return hudRc;
+    }
     if (opt.prepare && !opt.makeAiMovies)
     {
         std::cout << "progress 1 Nothing to build" << std::endl;
@@ -442,7 +457,8 @@ int main(int argc, char *argv[])
             std::cout << "The disc image was not found: " << opt.iso.string() << std::endl;
             return 2;
         }
-        return kessen2::aiMoviesMake(opt.iso);
+        const int moviesRc = kessen2::aiMoviesMake(opt.iso);
+        return moviesRc ? moviesRc : hudRc;
     }
     kessen2::aiMoviesSetIso(opt.iso);
     // The Japanese disc: --japanese-iso, the setting, else beside the US image.
@@ -523,6 +539,8 @@ int main(int argc, char *argv[])
             s.buttonIcons = opt.buttonIcons;
         if (!opt.menuFont.empty())
             s.menuFont = opt.menuFont;
+        if (!opt.battleHud.empty())
+            s.battleHud = opt.battleHud;
         if (!opt.sharpening.empty())
             s.sharpening = opt.sharpening == "on";
         if (!opt.fineDepth.empty())
@@ -588,9 +606,12 @@ int main(int argc, char *argv[])
                   << (std::getenv("PS2X_PERF_LOG") ? "set" : "NOT set") << " (timing lines need both)" << std::endl;
         kessen2::playerConfigure(opt.aspect);
         kessen2::setGsMenuFont(s.menuFont == "sharp"); // before the first frame: the first dialog must not use the old letters
+        kessen2::setGsBattleHud(kessen2::battleHudMode(s));
+        if (s.battleHud == "ai")
+            kessen2::aiHudLoad();
         std::cout << "[kessen2] player mode: ee_loop_cycles " << (std::getenv("PS2X_LOOP_CYCLES") ? std::getenv("PS2X_LOOP_CYCLES") : "?")
                   << ", aspect " << s.aspect << ", display " << int(s.display) << ", internal resolution "
-                  << s.upscale << "x, sharpening " << (s.sharpening ? "on" : "off") << ", fine depth " << (s.fineDepth ? "on" : "off") << ", smooth 60 " << (smoothOn ? "on" : "off") << ", wide 2d " << (s.wide2d ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off") << ", button icons " << s.buttonIcons << ", menu font " << s.menuFont
+                  << s.upscale << "x, sharpening " << (s.sharpening ? "on" : "off") << ", fine depth " << (s.fineDepth ? "on" : "off") << ", smooth 60 " << (smoothOn ? "on" : "off") << ", wide 2d " << (s.wide2d ? "on" : "off") << ", movies " << s.movies << ", ai movies " << (s.aiMovies ? "on" : "off") << ", rumble " << (s.rumble ? "on" : "off") << ", button icons " << s.buttonIcons << ", menu font " << s.menuFont << ", battle hud " << s.battleHud
                   << std::endl;
         if (s.cardBackup)
             kessen2::backupMemoryCard(std::filesystem::absolute(opt.elf).parent_path() / "mc0");

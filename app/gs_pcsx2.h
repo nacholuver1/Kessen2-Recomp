@@ -30,6 +30,12 @@ namespace kessen2
     // Any thread: the dialog font the PCSX2 GS draws: redrawn smooth, or the game's own.
     void setGsMenuFont(bool sharp);
 
+    // Any thread: the battle HUD the PCSX2 GS draws: 0 the game's own, 1 lettering redrawn, 2 also upscaled frames.
+    // The frames' picture goes in and out here (app/ai_hud.cpp): 512x128 RGBA reference, 2048x512 brightness.
+    void setGsBattleHud(int mode);
+    bool takeGsHudSource(uint32_t *rgba);
+    void setGsHudFrames(const uint8_t *gray, const uint32_t *reference);
+
     // F9 bug capture: EE RAM, scratchpad and a short GS packet trace into <prefix>.ram/.spr/.gstrace.
     bool gsBugCapture(const std::string &prefix);
     // The last 8 pictures presented, oldest first: R real, I in-between. The screen may lag these by a picture or two.

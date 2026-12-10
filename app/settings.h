@@ -66,6 +66,7 @@ namespace kessen2
         bool rumble = true;
         std::string buttonIcons = "auto";         // button pictures: auto (by controller), playstation, xbox, original
         std::string menuFont = "sharp";           // dialog and prompt text: sharp (redrawn), original
+        std::string battleHud = "ai";             // battle HUD: ai (lettering redrawn, frames upscaled here), sharp, original
         bool cardBackup = true;                   // copy the memory card to backups\ at each start (last 5 kept)
         bool launcher = true;                     // show the launcher at start
         std::array<int, kInCount> keys{};         // raylib KeyboardKey per input, 0 = none
@@ -90,6 +91,7 @@ namespace kessen2
 
     // Missing file: defaults (and the file is written). Unknown or bad lines keep their defaults.
     Settings loadSettings();
+    inline int battleHudMode(const Settings &s) { return s.battleHud == "original" ? 0 : s.battleHud == "sharp" ? 1 : 2; }
     bool saveSettings(const Settings &s);
 
     const char *inputName(int input);              // "Cross", "Stick up", ...

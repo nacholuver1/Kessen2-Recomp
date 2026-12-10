@@ -25,6 +25,13 @@
         "note": "Makes sharpened copies of the game's 85 movies from your disc: about 15 minutes and 6 GB of disk.",
         "args": ["--make-ai-movies"],
         "default": false
+      },
+      {
+        "id": "ai_hud",
+        "label": "AI battle HUD frames",
+        "note": "Downloads the Real-ESRGAN upscaler (45 MB) to sharpen the battle screen's frames on this PC.",
+        "args": ["--get-ai-hud"],
+        "default": false
       }
     ]
   },
@@ -127,6 +134,16 @@
         { "label": "Original", "set": { "menu_font": "original" } }
       ],
       "defaults": { "menu_font": "sharp" }
+    },
+    {
+      "id": "battle_hud", "label": "Battle HUD", "group": "Display",
+      "help": "Sharp redraws the names and numbers on the battle screen. Sharp + AI also upscales the frames on this PC (needs the HUD upscaler, an optional preparation step). Original keeps the game's own.",
+      "choices": [
+        { "label": "Sharp + AI", "set": { "battle_hud": "ai" } },
+        { "label": "Sharp", "set": { "battle_hud": "sharp" } },
+        { "label": "Original", "set": { "battle_hud": "original" } }
+      ],
+      "defaults": { "battle_hud": "ai" }
     },
     {
       "id": "mouse", "label": "Mouse", "group": "Controls",

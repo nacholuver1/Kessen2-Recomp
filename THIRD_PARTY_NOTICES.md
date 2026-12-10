@@ -100,6 +100,11 @@ program. LGPL-2.1-or-later; source at https://ffmpeg.org.
 
 The step itself follows our own Crimson Skies PC (`src/common/ai_movies.cpp`).
 
+## Real-ESRGAN (battle HUD frames, optional)
+Not shipped: downloaded on the player's PC when asked (the launcher's Battle HUD row or `--get-ai-hud`), pinned by
+SHA-256: `realesrgan-ncnn-vulkan` v0.2.5.0 from https://github.com/xinntao/Real-ESRGAN/releases (program MIT; ncnn
+BSD-3-Clause; the `realesrgan-x4plus-anime` model BSD-3-Clause). The download step follows our own Crimson Skies PC.
+
 ## Studied, not copied
 - **PCSX2** (https://github.com/PCSX2/pcsx2, GPL-3.0+): used as the reference for correct behaviour.
   Game database notes on the Kessen II COP2 patch.

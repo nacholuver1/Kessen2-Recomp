@@ -329,6 +329,7 @@ add_library(kzgs STATIC
 	"${KZGS_ROOT}/src/kz_inspect.cpp"
 	"${KZGS_ROOT}/src/kz_button_icons.cpp"
 	"${KZGS_ROOT}/src/kz_menu_font.cpp"
+	"${KZGS_ROOT}/src/kz_hud.cpp"
 	"${KZGS_ROOT}/include/kzgs.h"
 	$<TARGET_OBJECTS:kzgs_3rdparty>
 	$<TARGET_OBJECTS:kzgs_3rdparty_c>

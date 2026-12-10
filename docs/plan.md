@@ -2542,6 +2542,33 @@ PCSX2 GS only.
   same layout was dumped from the banner recording (hash 90c6423fb53f218, noise in its bottom rows); where it is drawn
   is not known, and it is not replaced.
 
+## Sharp battle HUD (user picked option 2, 2026-12-10: redrawn lettering plus AI frames; original stays selectable)
+
+Why it is soft: banners, gauge, frames and digits are one 512x128 4-bit sheet (PCSX2 texture hash 821671af0ccbfc28);
+general names are word pieces on separate sheets. At 1440p one texel covers about 3 to 4 screen pixels.
+The HUD sheet's palettes are tints of one picture, so one upscale serves them all.
+
+Design (predeclared):
+- Setting `battle_hud = ai|sharp|original` (launcher row, flag, launcher manifest). `original` leaves every texture
+  alone. `sharp`: lettering redrawn (names, digits, gauge words) from a Windows serif font, frames as the original.
+  `ai`: also the frames from one Real-ESRGAN pass on the player's own PC (SHA-256 pinned download, opt-in), kept in
+  `hud\` next to the exe; until that exists it looks like `sharp`. Nothing made from game textures is committed.
+- PCSX2 GS only, like the icons and menu font. kzgs gets pixels in and out; files and processes stay in app/.
+- No upscaler run on the GS thread.
+
+Limits, checked before the user sees it:
+- Offline replay (`work/interp/battle/w2`, no game): `original` is pixel-identical to a build without the feature;
+  `sharp` and `ai` differ only inside HUD sprites.
+- No smudge on the morale gauge and no missing thin line on the bar frames (both seen in the 12-10 mock-up).
+- A sheet is built in under 20 ms on the GS thread (logged per build).
+- Then the user's eye in a battle (green and red side).
+
+Built 2026-12-10 (`external/kzgs/src/kz_hud.cpp`, `app/ai_hud.cpp`, `tools/patches/pcsx2-sharp-hud.patch`; default `ai`,
+which is `sharp` without the upscaler; `--battle-hud`, `--get-ai-hud`). Offline replay (w2 frames 10200 and 10500, w4
+frame 24600): `original` pixel-identical to the previous build; changes only in HUD sprites (banners, gauge, digits,
+dragon name plate, field name tag); gauge and bar lines clean on both sides. Build times: HUD sheet up to 8 ms, name
+sheet 31 ms at first, 5 to 11 ms after drawing its words in parallel (same pixels). Not yet seen by the user in a battle.
+
 ## Sound discarded at loading points (2026-12-10, measuring)
 - Known: three discards per run of the cutscene recording (about 0.07 s, 0.49 s, 0.45 s), the same with IOP payback on or
   off; they coincide with long IOP waits (excused_ms steps). Not known: which request waits, or whether the discarded

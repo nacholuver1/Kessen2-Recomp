@@ -826,6 +826,10 @@ namespace kessen2
         kzgsSetMenuFont(sharp); // only remembered, like the icons
     }
 
+    void setGsBattleHud(int mode) { kzgsSetBattleHud(mode); }
+    bool takeGsHudSource(uint32_t *rgba) { return kzgsTakeHudSource(rgba); }
+    void setGsHudFrames(const uint8_t *gray, const uint32_t *reference) { kzgsSetHudFrames(gray, reference); }
+
     int setGsUpscale(int upscale)
     {
         if (g_renderer != GsRenderer::Pcsx2 || !kzgsIsOpen())

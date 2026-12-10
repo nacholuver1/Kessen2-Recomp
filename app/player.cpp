@@ -9,6 +9,7 @@
 #include "kessen2_overrides.h"
 #include "settings.h"
 #include "wide2d.h"
+#include "ai_hud.h"
 #include "ai_movies.h"
 #include "win_platform.h"
 
@@ -417,6 +418,9 @@ namespace kessen2
         updateMouse();
         setGsButtonIcons(buttonIconStyle()); // each frame: a pad can be plugged in or swapped at any time
         setGsMenuFont(activeSettings().menuFont == "sharp");
+        setGsBattleHud(battleHudMode(activeSettings()));
+        if (activeSettings().battleHud == "ai")
+            aiHudFrame();
 
         if ((IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) && IsKeyPressed(KEY_ENTER))
             toggleDisplay();
@@ -473,6 +477,7 @@ namespace kessen2
     void playerShutdown()
     {
         aiMoviesShutdown();
+        aiHudShutdown();
         if (g_rumbleOn.load())
             winRumble(0, 0.0f, 0.0f);
     }

@@ -281,6 +281,7 @@ int main(int argc, char** argv)
 	uint64_t packets_since_vsync = 0;
 	uint8_t last_regs[0xF0] = {};
 	FILE* thumbs = nullptr;
+	std::string hud_source, hud_frames; // raw files: the reference picture; reference + upscaled brightness
 	bool nopng = false;
 	int present_w = 0, present_h = 0;
 	int scaled_w = 0, scaled_h = 0;
@@ -318,6 +319,9 @@ int main(int argc, char** argv)
 		else if (a == "--replace-textures") cfg.loadTextureReplacements = true;
 		else if (a == "--button-icons" && i + 1 < argc) kzgsSetButtonIcons(std::atoi(argv[++i])); // 1 PlayStation, 2 Xbox
 		else if (a == "--menu-font" && i + 1 < argc) kzgsSetMenuFont(std::atoi(argv[++i]) != 0); // 1 redrawn smooth
+		else if (a == "--battle-hud" && i + 1 < argc) kzgsSetBattleHud(std::atoi(argv[++i])); // 1 lettering, 2 and frames
+		else if (a == "--hud-source" && i + 1 < argc) hud_source = argv[++i]; // write the reference picture here at the end
+		else if (a == "--hud-frames" && i + 1 < argc) hud_frames = argv[++i];
 		else if (a == "--crop" && i + 1 < argc) std::sscanf(argv[++i], "%d,%d,%d,%d", &cfg.crop[0], &cfg.crop[1], &cfg.crop[2], &cfg.crop[3]);
 		else if (a == "--last" && i + 1 < argc) last = std::atoi(argv[++i]);
 		else if (a == "--pcrtc") pcrtc = true;
@@ -361,6 +365,20 @@ int main(int argc, char** argv)
 		}
 	}
 	std::filesystem::create_directories(out);
+	if (!hud_frames.empty())
+	{
+		std::vector<uint8_t> blob(512 * 128 * 4 + 2048 * 512);
+		char magic[8]; // the game's own hud/frames.bin (app/ai_hud.cpp)
+		FILE* hf = std::fopen(hud_frames.c_str(), "rb");
+		if (!hf || std::fread(magic, 1, sizeof(magic), hf) != sizeof(magic) || std::memcmp(magic, "K2HUD001", 8) != 0 ||
+			std::fread(blob.data(), 1, blob.size(), hf) != blob.size() || std::fgetc(hf) != EOF)
+		{
+			std::fprintf(stderr, "cannot read %s\n", hud_frames.c_str());
+			return 1;
+		}
+		std::fclose(hf);
+		kzgsSetHudFrames(blob.data() + 512 * 128 * 4, reinterpret_cast<const uint32_t*>(blob.data()));
+	}
 
 	FILE* f = std::fopen(trace.c_str(), "rb");
 	if (!f)
@@ -628,6 +646,19 @@ int main(int argc, char** argv)
 	}
 	std::fclose(f);
 	std::printf("replayed %llu frames\n", (unsigned long long)frame);
+	if (!hud_source.empty())
+	{
+		std::vector<uint32_t> ref(512 * 128);
+		const bool got = kzgsTakeHudSource(ref.data());
+		FILE* hf = got ? std::fopen(hud_source.c_str(), "wb") : nullptr;
+		bool wrote = false;
+		if (hf)
+		{
+			wrote = std::fwrite(ref.data(), 4, ref.size(), hf) == ref.size();
+			wrote = std::fclose(hf) == 0 && wrote;
+		}
+		std::printf("hud source: %s\n", !got ? "not seen" : wrote ? "written" : "write failed");
+	}
 	if (!save_vram.empty())
 		saveVram(save_vram);
 	kzgsClose();

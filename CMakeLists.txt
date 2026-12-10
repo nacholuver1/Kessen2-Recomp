@@ -29,7 +29,7 @@ add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cp
     app/hle_audit.cpp app/vu0_ps2.cpp app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
     app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/fig_engine2.cpp app/flip_counter.cpp app/timeline_log.cpp
     app/ee_sampler.cpp app/settings.cpp app/player.cpp app/launcher.cpp app/win_platform.cpp app/frame_stats.cpp app/early_env.cpp
-    app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp)
+    app/ai_hud.cpp app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp)
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)

@@ -6,6 +6,7 @@
 // change; keyboard, mouse or controller. The look follows Kessen II's own screens (dark lacquer, gold serif titles
 // with a soft glow, parchment tones, the ringed astrolabe of the battle title cards), all drawn: no game art.
 #include "launcher.h"
+#include "ai_hud.h"
 #include "ai_movies.h"
 
 #include "settings.h"
@@ -172,7 +173,7 @@ namespace kessen2
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx, kMouse };
         enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kVoice, kFps, kSmooth60, kVsync, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
-                       kButtonIcons, kMenuFont, kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
+                       kButtonIcons, kMenuFont, kBattleHud, kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gBack, kGfxRows };
 
         // The mouse page: three settings, one row per mouse button or wheel direction, Back.
@@ -353,6 +354,7 @@ namespace kessen2
             case kMouseRow: return "Mouse";
             case kButtonIcons: return "Button Icons";
             case kMenuFont: return "Menu Text";
+            case kBattleHud: return "Battle HUD";
             case kRumble: return "Rumble";
             case kCardBackup: return "Memory Card Backup";
             case kLauncherRow: return "Show Launcher at Start";
@@ -400,6 +402,10 @@ namespace kessen2
                 return s.buttonIcons == "xbox" ? "Xbox" : s.buttonIcons == "playstation" ? "PlayStation"
                        : s.buttonIcons == "original" ? "Original" : "Auto";
             case kMenuFont: return s.menuFont == "original" ? "Original" : "Sharp";
+            case kBattleHud:
+                if (aiHudDownloading())
+                    return "Downloading";
+                return s.battleHud == "original" ? "Original" : s.battleHud == "sharp" ? "Sharp" : "Sharp + AI";
             case kCardBackup: return s.cardBackup ? "On" : "Off";
             case kLauncherRow: return s.launcher ? "On" : "Off";
             case kKeyboard: case kController: case kGraphics: return ">";
@@ -444,6 +450,20 @@ namespace kessen2
             case kRumble: return "Controller vibration (Xbox-style controllers).";
             case kButtonIcons: return "Sharp button pictures in game. Auto matches your controller; Original keeps the game's own.";
             case kMenuFont: return "Smooth redrawn letters in dialog boxes and prompts. Original keeps the game's own.";
+            case kBattleHud:
+                if (aiHudDownloading())
+                    return "Getting the AI upscaler (45 MB).";
+                if (s.battleHud == "original")
+                    return "The battle screen's gauges and name banners as the game has them.";
+                if (s.battleHud == "sharp")
+                    return "Redrawn names and numbers in battle. The frames stay as they are.";
+                if (!aiHudToolPresent())
+                {
+                    static std::string m;
+                    m = aiHudMessage();
+                    return m.empty() ? "Redrawn names and numbers. Enter gets the AI upscaler (45 MB) to sharpen the frames too." : m.c_str();
+                }
+                return "Redrawn names and numbers; the frames are upscaled by AI on this PC.";
             case kCardBackup: return "Copies the memory card to the backups folder at each start; the newest five are kept.";
             case kLauncherRow: return "Off: the game starts at once. Start with --launcher to see this screen again.";
             case kLogs: return "The game's log files, for bug reports.";
@@ -521,6 +541,17 @@ namespace kessen2
                 break;
             }
             case kMenuFont: s.menuFont = s.menuFont == "original" ? "sharp" : "original"; break;
+            case kBattleHud:
+            {
+                if (enter && s.battleHud == "ai" && !aiHudToolPresent())
+                {
+                    aiHudDownloadStart();
+                    return 0;
+                }
+                const char *const kStyles[] = {"ai", "sharp", "original"};
+                s.battleHud = kStyles[cycle(indexIn(kStyles, s.battleHud), 3)];
+                break;
+            }
             case kCardBackup: s.cardBackup = !s.cardBackup; break;
             case kLauncherRow: s.launcher = !s.launcher; break;
             case kKeyboard: if (enter || dir > 0) { st.page = kKeys; st.sel = 0; } return 0;
@@ -855,6 +886,8 @@ namespace kessen2
         }
 
         aiMoviesJobStop(); // the step needs the graphics card the game is about to use
+        if (result <= 0)
+            aiHudShutdown(); // quitting; a download carries on into the game otherwise
         unloadFonts();
         CloseWindow();
         return result > 0;

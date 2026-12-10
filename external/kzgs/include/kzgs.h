@@ -198,6 +198,13 @@ void kzgsSetButtonIcons(int style);
 // Kessen II: the dialog and prompt font is redrawn smooth (true) or left as the game's own. Same rules as above.
 void kzgsSetMenuFont(bool sharp);
 
+// Kessen II: the battle HUD: 0 the game's own, 1 lettering redrawn, 2 also the frames from an upscaled picture.
+// The upscaler runs in the host: it takes the reference picture (RGBA8, 512x128; true once, when the game has shown
+// it in mode 2) and gives back the 4x picture's brightness (2048x512) with the reference it was made from.
+void kzgsSetBattleHud(int mode);
+bool kzgsTakeHudSource(uint32_t* rgba);
+void kzgsSetHudFrames(const uint8_t* gray, const uint32_t* reference);
+
 // SMAA luma edge threshold (0.02..0.5, default 0.1 = SMAA's HIGH preset). Higher = only strong edges are smoothed and texture detail is kept;
 // the shaders are rebuilt on the next frame when it changes. Direct3D 11 only. See docs/findings.md ("Menu jitter and blur").
 
