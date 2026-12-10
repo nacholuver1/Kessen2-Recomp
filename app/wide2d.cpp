@@ -30,6 +30,11 @@ namespace kessen2::wide2d
             // XYOFFSET per context in 1/16 pixel: (2048 - 320, 2048 - 224) until the game writes another.
             uint32_t offset[2] = {27648u | (29184u << 16), 27648u | (29184u << 16)};
             uint64_t frameBases[8] = {}; // one bit per FBP seen: textures there are screen effects
+            // The same for bases the GS has copied a frame to (local to local): the game never draws there, but the
+            // heat shimmer around fire reads such a copy in 16x16 tiles. An upload to the base ends it.
+            // Marked by base, not by copied rectangle (TRXPOS/TRXREG): enough for what the game does in 63 captures.
+            uint64_t copyBases[8] = {};
+            uint64_t blit = 0; // BITBLTBUF
             // Per path: bytes of a tag's data still to come. A tag can run on into the next packet (a PATH2 upload
             // over two VIF1 DIRECTs), and those bytes are not GIF tags.
             uint64_t pending[4] = {0, 0, 0, 0};
@@ -73,6 +78,13 @@ namespace kessen2::wide2d
 
         void write64(uint8_t *p, uint64_t v) { std::memcpy(p, &v, 8); }
 
+        bool isScreenTexture(uint32_t tbp)
+        {
+            const uint32_t fbp = tbp / 32u; // TBP0 counts 64-word blocks, FBP 2048-word pages
+            return tbp % 32u == 0u && fbp < 512u &&
+                   ((g_state.frameBases[fbp >> 6] | g_state.copyBases[fbp >> 6]) >> (fbp & 63u)) & 1u;
+        }
+
         // A register that sets up state, from A+D or REGLIST.
         void noteState(uint32_t reg, uint64_t value)
         {
@@ -84,12 +96,20 @@ namespace kessen2::wide2d
                 const uint32_t fbp = static_cast<uint32_t>(value & 0x1FFu);
                 g_state.frameBases[fbp >> 6] |= 1ull << (fbp & 63u);
             }
-        }
-
-        bool isFrameBuffer(uint32_t tbp)
-        {
-            const uint32_t fbp = tbp / 32u; // TBP0 counts 64-word blocks, FBP 2048-word pages
-            return tbp % 32u == 0u && fbp < 512u && (g_state.frameBases[fbp >> 6] >> (fbp & 63u)) & 1u;
+            else if (reg == 0x50u) // BITBLTBUF
+                g_state.blit = value;
+            else if (reg == 0x53u) // TRXDIR: 0 upload, 2 local to local
+            {
+                const uint32_t dir = value & 3u, sbp = g_state.blit & 0x3FFFu, dbp = (g_state.blit >> 32) & 0x3FFFu;
+                const uint32_t page = dbp / 32u;
+                if (dbp % 32u != 0u || page >= 512u || (dir != 0u && dir != 2u))
+                    return;
+                const uint64_t bit = 1ull << (page & 63u);
+                if (dir == 2u && isScreenTexture(sbp))
+                    g_state.copyBases[page >> 6] |= bit;
+                else
+                    g_state.copyBases[page >> 6] &= ~bit;
+            }
         }
 
         // The U (or S) of a vertex, for moving a sprite edge along its texture.
@@ -322,7 +342,7 @@ namespace kessen2::wide2d
                             s.vertices.push_back(
                                 {i, uvAt, stAt, (static_cast<int>(v & 0xFFFFu) - static_cast<int>(off & 0xFFFFu)) / 16.0f,
                                  (static_cast<int>((v >> 16) & 0xFFFFu) - static_cast<int>(off >> 16)) / 16.0f});
-                            if (((prim >> 4) & 1u) && isFrameBuffer(tex0[ctx] & 0x3FFFu))
+                            if (((prim >> 4) & 1u) && isScreenTexture(tex0[ctx] & 0x3FFFu))
                                 effect = 1;
                         }
                         else if (r != 14u)

@@ -6,7 +6,7 @@
 // (HUD, menus, portraits) is sent over GIF PATH2 as REGLIST draws in 640x448 screen coordinates and gets
 // stretched with the picture. rewrite() narrows those draws by (4/3) / shown aspect: the battle HUD toward the
 // screen corners, everything else toward the centre. The unit markers over troops keep their place. Screen-wide draws (clears, fades, movie frames, screen
-// effects) are left alone. docs/plan.md item 6.
+// effects, also those drawn from a copy of the screen) are left alone. docs/plan.md item 6.
 namespace kessen2::wide2d
 {
     void setEnabled(bool on);
