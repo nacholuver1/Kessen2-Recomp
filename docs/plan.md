@@ -1337,6 +1337,9 @@ insert near 3% of samples.
    To check in play: minimap and HUD in a real battle; any menu text near a corner being pulled outward (no
    battle-state test); unit markers (none seen in the samples); movies; Smooth 60 (the in-betweens get the rewritten
    packets); effects at the sides of the council screen (a faint gradient remains on the right).
+   Unit markers (2026-12-10, play test: off their troops while aiming a special attack): they are blended untextured
+   8x8 rhombus fans, already placed for the wide view, now narrowed around their own centre (symptoms row). Checked on
+   the F9 captures of that view; not yet seen in play.
 
 7. **Done (user, 2026-12-09: fixed)**; which change fixed it was not established. (2026-12-07, seen once by the user, not easily repeated; cause unknown) Face broken in a letterboxed charge scene:
    the gold-armoured general's face skin is torn and displaced, eyeballs and teeth stand out; other faces fine. Same

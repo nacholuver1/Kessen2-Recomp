@@ -5,7 +5,7 @@
 // Widescreen 2D (setting wide_2d, off by default). The 16:9 change widens only the 3D view; the game's flat 2D
 // (HUD, menus, portraits) is sent over GIF PATH2 as REGLIST draws in 640x448 screen coordinates and gets
 // stretched with the picture. rewrite() narrows those draws by (4/3) / shown aspect: the battle HUD toward the
-// screen corners, everything else toward the centre. Screen-wide draws (clears, fades, movie frames, screen
+// screen corners, everything else toward the centre. The unit markers over troops keep their place. Screen-wide draws (clears, fades, movie frames, screen
 // effects) are left alone. docs/plan.md item 6.
 namespace kessen2::wide2d
 {

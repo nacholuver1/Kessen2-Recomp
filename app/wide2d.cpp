@@ -162,6 +162,31 @@ namespace kessen2::wide2d
             return i;
         }
 
+        // A unit marker: the diamond the battle draws over a soldier (seen when aiming a special attack), an
+        // blended untextured 8x8 fan whose four corners are the middles of its box's sides. It follows the 3D troop under it,
+        // which the game has already placed for the wide view: only its shape is narrowed, around its own centre.
+        bool isUnitMarker(const Scratch &s, const Draw &d)
+        {
+            if ((d.prim & 7u) != 5u || ((d.prim >> 4) & 1u) || !((d.prim >> 6) & 1u) || d.count != 4u)
+                return false;
+            if (d.x1 - d.x0 != 8.0f || d.y1 - d.y0 != 8.0f) // the only size in 2968 captured
+                return false;
+            const float cx = (d.x0 + d.x1) / 2.0f, cy = (d.y0 + d.y1) / 2.0f;
+            uint32_t sides = 0;
+            for (uint32_t k = d.first; k < d.first + 4u; ++k)
+            {
+                const Vertex &v = s.vertices[k];
+                const Vertex &next = s.vertices[d.first + (k - d.first + 1u) % 4u];
+                if (v.x == next.x || v.y == next.y) // the corners must go round: no two neighbours opposite each other
+                    return false;
+                if (v.x == cx)
+                    sides |= v.y == d.y0 ? 1u : v.y == d.y1 ? 2u : 0u;
+                else if (v.y == cy)
+                    sides |= v.x == d.x0 ? 4u : v.x == d.x1 ? 8u : 0u;
+            }
+            return sides == 15u;
+        }
+
         // The battle's unit banner with the strength bar (top left; the tutorial label may touch it). No map or
         // menu screen has anything of this shape: it is what says "this is a battle".
         bool isUnitBanner(float x0, float x1, float y0, float y1)
@@ -341,11 +366,18 @@ namespace kessen2::wide2d
 
         s.out.assign(data, data + sizeBytes);
         uint8_t *out = s.out.data();
-        // Sort the draws: left alone, background tiles (centred), the rest (grouped).
+        // Sort the draws: unit markers (narrowed in place), left alone, background tiles (centred), the rest (grouped).
         size_t kept = 0;
         std::vector<Draw> tiles;
         for (Draw d : s.draws)
         {
+            if (isUnitMarker(s, d))
+            {
+                const float centre = (d.x0 + d.x1) / 2.0f;
+                for (uint32_t k = d.first; k < d.first + d.count; ++k)
+                    writeX(out, s.vertices[k], centre + (s.vertices[k].x - centre) * scale);
+                continue;
+            }
             if (d.x0 <= 1.0f && d.x1 >= kWidth - 1.0f)
                 continue; // screen wide: clears, fades, movie frames
             const bool tall = d.y1 - d.y0 >= kTall;
