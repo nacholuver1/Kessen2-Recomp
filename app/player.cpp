@@ -376,6 +376,12 @@ namespace kessen2
             setWindowed();
         else
             setFullscreen(activeSettings().display);
+        // Set both ways: raylib keeps the launcher window's VSync flag for the game window. After the display mode,
+        // which may re-apply the flag; it then holds across Alt+Enter. The 60 fps timer stays.
+        if (activeSettings().vsync)
+            SetWindowState(FLAG_VSYNC_HINT);
+        else
+            ClearWindowState(FLAG_VSYNC_HINT);
     }
 
     void playerFrame(PS2Runtime &)

@@ -61,6 +61,7 @@ namespace kessen2
         bool fpsCounter = true;                   // F1 switches it in game
         bool diagnostics = false;                 // per-frame timing lines in the log (PS2X_PERF_LOG), for dip hunting
         bool presentNewOnly = false;              // present only new pictures, for frame generators (Lossless Scaling)
+        bool vsync = true;                        // the window waits for the monitor's refresh (against tearing)
         bool smooth60 = true;                    // in-between pictures: 60 on screen while the game still runs at 30
         bool rumble = true;
         std::string buttonIcons = "auto";         // button pictures: auto (by controller), playstation, xbox, original

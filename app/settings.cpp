@@ -268,6 +268,7 @@ namespace kessen2
             else if (k == "fps_counter" && parseBool(v, b)) s.fpsCounter = b;
             else if (k == "smooth_60" && parseBool(v, b)) s.smooth60 = b;
             else if (k == "present_new_only" && parseBool(v, b)) s.presentNewOnly = b;
+            else if (k == "vsync" && parseBool(v, b)) s.vsync = b;
             else if (k == "diagnostics" && parseBool(v, b)) s.diagnostics = b;
             else if (k == "rumble" && parseBool(v, b)) s.rumble = b;
             else if (k == "button_icons" && (v == "auto" || v == "playstation" || v == "xbox" || v == "original"))
@@ -333,6 +334,7 @@ namespace kessen2
           << "fps_counter = " << (s.fpsCounter ? "on" : "off") << "          # F1 in game\n"
           << "smooth_60 = " << (s.smooth60 ? "on" : "off") << "          # extra in-between pictures for smoother motion; the game itself still runs at 30\n"
           << "present_new_only = " << (s.presentNewOnly ? "on" : "off") << "   # for Lossless Scaling: each new picture is shown once (use borderless or windowed)\n"
+          << "vsync = " << (s.vsync ? "on" : "off") << "            # waits for the monitor's refresh (against tearing); off: less input delay\n"
           << "diagnostics = " << (s.diagnostics ? "on" : "off") << "      # frame timing lines in logs\\kessen2.log (for finding dips)\n"
           << "rumble = " << (s.rumble ? "on" : "off") << "\n"
           << "button_icons = " << s.buttonIcons << "      # auto (matches the controller), playstation, xbox (sharp redrawn), original\n"

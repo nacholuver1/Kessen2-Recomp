@@ -171,7 +171,7 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx, kMouse };
-        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kVoice, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
+        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kVoice, kFps, kSmooth60, kVsync, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
                        kButtonIcons, kMenuFont, kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gBack, kGfxRows };
 
@@ -346,6 +346,7 @@ namespace kessen2
             case kFps: return "FPS Counter";
             case kSmooth60: return "Smooth 60 Pictures";
             case kDiag: return "Diagnostics";
+            case kVsync: return "VSync";
             case kFrameGen: return "Lossless Scaling Mode";
             case kKeyboard: return "Keyboard Bindings";
             case kController: return "Controller Bindings";
@@ -392,6 +393,7 @@ namespace kessen2
             case kFps: return s.fpsCounter ? "On" : "Off";
             case kSmooth60: return s.smooth60 ? "On" : "Off";
             case kDiag: return s.diagnostics ? "On" : "Off";
+            case kVsync: return s.vsync ? "On" : "Off";
             case kFrameGen: return s.presentNewOnly ? "On" : "Off";
             case kRumble: return s.rumble ? "On" : "Off";
             case kButtonIcons:
@@ -433,6 +435,7 @@ namespace kessen2
             case kVoice: return "Japanese voices (movies have no English subtitles) need your own Japanese disc, \"Kessen II (Japan).iso\", beside the US one.";
             case kFps: return "Frames per second in the corner. F1 switches it in game; F12 saves a screenshot.";
             case kSmooth60: return "Adds an in-between picture for smoother motion. The game still runs at 30. Direct3D 11 only.";
+            case kVsync: return "Waits for the monitor's refresh, against tearing. Off can cut a little input delay.";
             case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";
             case kFrameGen: return "For Lossless Scaling (a separate app): each new picture is shown once. Smooth 60 already does this. Needs Borderless or Windowed, not Fullscreen.";
             case kKeyboard: return "Choose the keys for each PS2 button and both sticks.";
@@ -508,6 +511,7 @@ namespace kessen2
             case kFps: s.fpsCounter = !s.fpsCounter; break;
             case kSmooth60: s.smooth60 = !s.smooth60; break;
             case kDiag: s.diagnostics = !s.diagnostics; break;
+            case kVsync: s.vsync = !s.vsync; break;
             case kFrameGen: s.presentNewOnly = !s.presentNewOnly; break;
             case kRumble: s.rumble = !s.rumble; break;
             case kButtonIcons:

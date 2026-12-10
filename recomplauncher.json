@@ -73,6 +73,15 @@
       "defaults": { "smooth_60": "on" }
     },
     {
+      "id": "vsync", "label": "VSync", "group": "Display",
+      "help": "Waits for the monitor's refresh, against tearing. Off can cut a little input delay.",
+      "choices": [
+        { "label": "Off", "set": { "vsync": "off" } },
+        { "label": "On", "set": { "vsync": "on" } }
+      ],
+      "defaults": { "vsync": "on" }
+    },
+    {
       "id": "present_new_only", "label": "Lossless Scaling mode", "group": "Display",
       "help": "For frame generation with Lossless Scaling (a separate app): each new picture is shown once. Use borderless or windowed, not fullscreen.",
       "choices": [
