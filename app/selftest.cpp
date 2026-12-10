@@ -6,6 +6,7 @@
 // the toolkit's handlers read floats from $f12/$f14 and gave the game's number formatter garbage.
 #include "selftest.h"
 #include "hle_audit.h"
+#include "mouse_pad.h"
 
 #include "ps2_runtime.h"
 
@@ -80,6 +81,63 @@ namespace kessen2
             char what[32];
             std::snprintf(what, sizeof(what), "pow(10, %d)", n);
             check(what, called && got == want, got, want);
+        }
+        {
+            // The mouse as a controller (pure logic; docs/plan.md "Mouse support"), at 60 host frames a second.
+            const Settings s = defaultSettings();
+            constexpr double dt = 1.0 / 60.0;
+            MousePad pad;
+            MouseFrame still;
+            still.dt = dt;
+            MouseFrame f = still;
+            MouseState m;
+            f.dx = 10.0f; // 600 px/s, half of full speed
+            for (int i = 0; i < 30; ++i)
+                m = pad.step(f, s);
+            check("mouse: steady speed", m.stickActive && m.rightStick && std::abs(int(m.x) - 211) <= 2 && m.y == 128, m.x, 211);
+            pad.reset();
+            f.dx = 5000.0f;
+            pad.step(f, s);
+            int frames = 1;
+            while (frames < 120 && pad.step(still, s).stickActive)
+                ++frames;
+            check("mouse: a flick ends (frames)", frames >= 6 && frames <= 21, frames, 12);
+            pad.reset();
+            f = still;
+            f.down[kMouseLeft] = true;
+            int held = pad.step(f, s).inputs ? 1 : 0;
+            while (held < 60 && (pad.step(still, s).inputs & (1u << kInCross)))
+                ++held;
+            check("mouse: a one-frame click (frames held)", held >= 4 && held <= 6, held, 5);
+            pad.reset();
+            f = still;
+            f.wheel = 2;
+            int presses = 0;
+            bool was = false;
+            for (int i = 0; i < 60; ++i)
+            {
+                const bool now = (pad.step(i == 0 ? f : still, s).inputs & (1u << kInL1)) != 0;
+                presses += now && !was;
+                was = now;
+            }
+            check("mouse: two wheel notches", presses == 2, presses, 2);
+            Settings wheelOther = s;
+            wheelOther.mouseButtons[kMouseWheelUp] = kMouseOtherStick;
+            pad.reset();
+            pad.step(f, wheelOther);
+            MouseFrame moving = still;
+            moving.dx = 10.0f;
+            m = pad.step(moving, wheelOther);
+            check("mouse: a wheel notch never switches sticks", m.stickActive && m.rightStick, m.rightStick, 1);
+            pad.reset();
+            f = still;
+            f.dx = 10.0f;
+            f.down[kMouseMiddle] = true;
+            m = pad.step(f, s);
+            check("mouse: middle held moves the left stick", m.stickActive && !m.rightStick && m.inputs == 0, m.rightStick, 0);
+            f.down[kMouseMiddle] = false;
+            m = pad.step(f, s);
+            check("mouse: middle released moves the right stick", m.stickActive && m.rightStick, m.rightStick, 1);
         }
         uint64_t v0 = 0;
         bool called = call(rt, kFabs, bits(-2.5), 0, v0);

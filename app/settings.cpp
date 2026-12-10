@@ -21,12 +21,26 @@ namespace kessen2
         const char *const kInputNames[kInCount] = {
             "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Cross", "Circle", "Square", "Triangle",
             "L1", "R1", "L2", "R2", "Start", "Select", "L3", "R3",
-            "Stick up", "Stick down", "Stick left", "Stick right"};
+            "Left stick up", "Left stick down", "Left stick left", "Left stick right",
+            "Right stick up", "Right stick down", "Right stick left", "Right stick right"};
         // ini keys of the inputs
         const char *const kInputIds[kInCount] = {
             "up", "down", "left", "right", "cross", "circle", "square", "triangle",
             "l1", "r1", "l2", "r2", "start", "select", "l3", "r3",
-            "stick_up", "stick_down", "stick_left", "stick_right"};
+            "stick_up", "stick_down", "stick_left", "stick_right",
+            "rstick_up", "rstick_down", "rstick_left", "rstick_right"};
+
+        const char *const kMouseNames[kMouseSourceCount] = {
+            "Left button", "Right button", "Middle button", "Side back", "Side forward", "Wheel up", "Wheel down"};
+        const char *const kMouseIds[kMouseSourceCount] = {
+            "left", "right", "middle", "back", "forward", "wheel_up", "wheel_down"};
+
+        std::string mouseActionId(int action)
+        {
+            if (action == kMouseOtherStick)
+                return "other_stick";
+            return action >= 0 && action < kPadButtonInputs ? kInputIds[action] : "none";
+        }
 
         std::string trim(const std::string &s)
         {
@@ -118,7 +132,7 @@ namespace kessen2
         Settings s;
         s.keys = {KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_X, KEY_C, KEY_Z, KEY_V,
                   KEY_Q, KEY_E, KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT, KEY_ENTER, KEY_TAB, KEY_R, KEY_F,
-                  KEY_I, KEY_K, KEY_J, KEY_L};
+                  KEY_I, KEY_K, KEY_J, KEY_L, KEY_KP_8, KEY_KP_2, KEY_KP_4, KEY_KP_6};
         s.pad = {GAMEPAD_BUTTON_LEFT_FACE_UP, GAMEPAD_BUTTON_LEFT_FACE_DOWN, GAMEPAD_BUTTON_LEFT_FACE_LEFT,
                  GAMEPAD_BUTTON_LEFT_FACE_RIGHT, GAMEPAD_BUTTON_RIGHT_FACE_DOWN, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT,
                  GAMEPAD_BUTTON_RIGHT_FACE_LEFT, GAMEPAD_BUTTON_RIGHT_FACE_UP, GAMEPAD_BUTTON_LEFT_TRIGGER_1,
@@ -258,6 +272,19 @@ namespace kessen2
             else if (k == "rumble" && parseBool(v, b)) s.rumble = b;
             else if (k == "card_backup" && parseBool(v, b)) s.cardBackup = b;
             else if (k == "launcher" && parseBool(v, b)) s.launcher = b;
+            else if (k == "mouse" && parseBool(v, b)) s.mouse = b;
+            else if (k == "mouse_moves" && (v == "right_stick" || v == "left_stick")) s.mouseRightStick = v == "right_stick";
+            else if (k == "mouse_sensitivity" && !v.empty() && v.size() <= 2 && v.find_first_not_of("0123456789") == std::string::npos &&
+                     (n = std::atoi(v.c_str())) >= 1 && n <= 10)
+                s.mouseSensitivity = n;
+            else if (k.rfind("mouse_", 0) == 0)
+            {
+                for (int i = 0; i < kMouseSourceCount; ++i)
+                    if (k.substr(6) == kMouseIds[i])
+                        for (int a = kMouseOtherStick; a < kPadButtonInputs; ++a)
+                            if (v == mouseActionId(a)) // a wheel notch cannot be held: no other stick there
+                                s.mouseButtons[i] = a == kMouseOtherStick && i >= kMouseWheelUp ? kMouseNone : a;
+            }
             else if (k.rfind("key_", 0) == 0 || k.rfind("pad_", 0) == 0)
             {
                 const std::string id = k.substr(4);
@@ -313,6 +340,13 @@ namespace kessen2
         o << "\n# Controller: a, b, x, y, lb, rb, lt, rt, back, start, ls, rs, dpad_up/down/left/right, none\n";
         for (int i = 0; i < kPadButtonInputs; ++i)
             o << "pad_" << kInputIds[i] << " = " << kPadIds[std::clamp(s.pad[i], 0, kPadButtonCount - 1)] << "\n";
+        o << "\n# Mouse as a controller: click in the game to use it, F2 gives it back\n"
+          << "mouse = " << (s.mouse ? "on" : "off") << "\n"
+          << "mouse_moves = " << (s.mouseRightStick ? "right_stick" : "left_stick") << "   # right_stick, left_stick\n"
+          << "mouse_sensitivity = " << s.mouseSensitivity << "       # 1 to 10\n"
+          << "# Buttons: a PS2 button name as in the keyboard list above, other_stick (held), or none\n";
+        for (int i = 0; i < kMouseSourceCount; ++i)
+            o << "mouse_" << kMouseIds[i] << " = " << mouseActionId(s.mouseButtons[i]) << "\n";
         // Written whole: to a temporary file, then renamed over the old one.
         const std::filesystem::path p = settingsPath(), tmp = p.string() + ".tmp";
         {
@@ -343,6 +377,15 @@ namespace kessen2
     std::string padButtonName(int button)
     {
         return button > 0 && button < kPadButtonCount ? kPadNames[button] : "-";
+    }
+
+    const char *mouseSourceName(int source) { return source >= 0 && source < kMouseSourceCount ? kMouseNames[source] : "?"; }
+
+    std::string mouseActionName(int action)
+    {
+        if (action == kMouseOtherStick)
+            return "Other stick";
+        return action >= 0 && action < kPadButtonInputs ? kInputNames[action] : "-";
     }
 
     Settings &activeSettings()

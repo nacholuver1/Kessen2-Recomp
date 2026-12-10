@@ -5,6 +5,7 @@
 
 #include "gs_pcsx2.h"
 #include "input_record.h"
+#include "mouse_pad.h"
 #include "kessen2_overrides.h"
 #include "settings.h"
 #include "wide2d.h"
@@ -27,6 +28,7 @@
 
 void ps2SetDisplayAspect(float aspect);                          // fork, ps2_runtime.cpp
 void ps2SetDisplayCrop(float visibleHeight);                     // fork, ps2_runtime.cpp
+void ps2SetHostReadsMouse(bool reads);                           // fork, ps2_runtime.cpp
 uint64_t ps2MpegPictureCount();                                  // fork, Kernel/Stubs/MPEG.cpp
 extern void (*g_ps2xPadActDirect)(int port, const uint8_t *act); // fork, Kernel/Stubs/Pad.cpp
 
@@ -183,6 +185,10 @@ namespace kessen2
         bool g_sawMovie = false;
         float g_shownCrop = 1.0f;
 
+        // The mouse as the window thread last saw it, for the game thread's pad reads:
+        // Bits 0-15 inputs, 16-23 x, 24-31 y, 32 stick moving, 33 right stick.
+        std::atomic<uint64_t> g_mouseState{0};
+
         // ---- bindings (game thread) ----
         constexpr uint16_t kMask[kPadButtonInputs] = {0x0010, 0x0040, 0x0080, 0x0020, 0x4000, 0x2000, 0x8000, 0x1000,
                                                       0x0400, 0x0800, 0x0100, 0x0200, 0x0008, 0x0001, 0x0002, 0x0004};
@@ -205,19 +211,108 @@ namespace kessen2
                         p |= kMask[i];
                 auto setAxis = [&sticks](int byte, int value)
                 { sticks = (sticks & ~(0xFFu << (8 * byte))) | (uint32_t(value) << (8 * byte)); };
-                const bool up = s.keys[kInStickUp] > 0 && IsKeyDown(s.keys[kInStickUp]);
-                const bool down = s.keys[kInStickDown] > 0 && IsKeyDown(s.keys[kInStickDown]);
-                const bool left = s.keys[kInStickLeft] > 0 && IsKeyDown(s.keys[kInStickLeft]);
-                const bool right = s.keys[kInStickRight] > 0 && IsKeyDown(s.keys[kInStickRight]);
-                if (left != right)
-                    setAxis(0, left ? 0x00 : 0xFF);
-                if (up != down)
-                    setAxis(1, up ? 0x00 : 0xFF);
+                auto held = [&s](int input) { return s.keys[input] > 0 && IsKeyDown(s.keys[input]); };
+                // Sticks are packed lx, ly, rx, ry: each stick takes four inputs (up, down, left, right).
+                for (int stick = 0; stick < 2; ++stick)
+                {
+                    const int first = stick == 0 ? kInStickUp : kInRStickUp;
+                    const bool up = held(first), down = held(first + 1), left = held(first + 2), right = held(first + 3);
+                    if (left != right)
+                        setAxis(2 * stick, left ? 0x00 : 0xFF);
+                    if (up != down)
+                        setAxis(2 * stick + 1, up ? 0x00 : 0xFF);
+                }
+            }
+            // The mouse: its buttons add to the others; a moving mouse takes its stick over.
+            const uint64_t m = g_mouseState.load(std::memory_order_relaxed);
+            for (int i = 0; i < kPadButtonInputs; ++i)
+                if (m & (uint64_t(1) << i))
+                    p |= kMask[i];
+            if (m & (uint64_t(1) << 32))
+            {
+                const int shift = (m & (uint64_t(1) << 33)) ? 16 : 0; // sticks: lx, ly, rx, ry
+                sticks = (sticks & ~(0xFFFFu << shift)) | (uint32_t((m >> 16) & 0xFFFFu) << shift);
             }
             pressed = p;
         }
 
         std::atomic<bool> g_rumbleOn{false};
+
+        // ---- mouse ----
+        // The window thread turns the mouse into g_mouseState each frame (declared above, with the bindings).
+        MousePad g_mousePad;
+        bool g_mouseCaptured = false, g_mouseSwallow = false, g_leftWasDown = false;
+        Vector2 g_mouseLast{};
+        int g_mouseSettle = 0; // frames after a capture in which the cursor's jump to the centre is not movement
+        double g_mouseTime = 0.0;
+
+        void captureMouse(bool capture)
+        {
+            g_mouseCaptured = capture;
+            g_mousePad.reset();
+            g_mouseState.store(0, std::memory_order_relaxed);
+            if (capture)
+            {
+                DisableCursor();
+                g_mouseSettle = 2;
+                note("Mouse in use: F2 releases it");
+            }
+            else
+            {
+                EnableCursor();
+                note("Mouse released: click to use it");
+            }
+        }
+
+        void updateMouse()
+        {
+            const Settings &s = activeSettings();
+            if (!s.mouse)
+                return;
+            const double now = GetTime();
+            const double dt = std::clamp(now - g_mouseTime, 0.0, 0.1);
+            g_mouseTime = now;
+            const bool focused = IsWindowFocused();
+            const bool leftDown = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
+            const bool clicked = leftDown && !g_leftWasDown && IsCursorOnScreen(); // not IsMouseButtonPressed: see below
+            g_leftWasDown = leftDown;
+            if (g_mouseCaptured && (!focused || IsKeyPressed(KEY_F2)))
+                captureMouse(false);
+            else if (!g_mouseCaptured && focused && (clicked || IsKeyPressed(KEY_F2)))
+            {
+                captureMouse(true);
+                g_mouseSwallow = clicked;
+            }
+            if (!g_mouseCaptured)
+                return;
+
+            // Movement from the position, not GetMouseDelta: an extra input poll between frames (Lossless Scaling
+            // mode) would drop the delta.
+            const Vector2 pos = GetMousePosition();
+            MouseFrame f;
+            if (g_mouseSettle > 0)
+                --g_mouseSettle;
+            else
+                f.dx = pos.x - g_mouseLast.x, f.dy = pos.y - g_mouseLast.y;
+            g_mouseLast = pos;
+            f.dt = dt;
+            constexpr int kButtons[] = {MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_SIDE,
+                                        MOUSE_BUTTON_EXTRA};
+            for (int i = 0; i < kMouseWheelUp; ++i)
+                f.down[i] = IsMouseButtonDown(kButtons[i]);
+            if (g_mouseSwallow) // the left click that captured the mouse is not a game press
+            {
+                g_mouseSwallow = f.down[kMouseLeft];
+                f.down[kMouseLeft] = false;
+            }
+            const float wheel = GetMouseWheelMove();
+            f.wheel = wheel > 0.0f ? std::max(1, int(wheel)) : wheel < 0.0f ? std::min(-1, int(wheel)) : 0;
+
+            const MouseState m = g_mousePad.step(f, s);
+            g_mouseState.store(uint64_t(m.inputs & 0xFFFFu) | uint64_t(m.x) << 16 | uint64_t(m.y) << 24 |
+                                   uint64_t(m.stickActive) << 32 | uint64_t(m.rightStick) << 33,
+                               std::memory_order_relaxed);
+        }
 
         void actDirect(int port, const uint8_t *act)
         {
@@ -246,6 +341,7 @@ namespace kessen2
         if (!g_active)
             return;
         SetExitKey(KEY_NULL); // Esc is a game button, never "close the window"
+        ps2SetHostReadsMouse(activeSettings().mouse);
         SetMasterVolume(std::clamp(activeSettings().volume, 0, 100) / 100.0f);
         SetWindowTitle("Kessen II PC");
         if (activeSettings().display == DisplayMode::Windowed)
@@ -285,6 +381,7 @@ namespace kessen2
             ps2SetDisplayCrop(crop);
         }
         aiMoviesDraw(movie);
+        updateMouse();
 
         if ((IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT)) && IsKeyPressed(KEY_ENTER))
             toggleDisplay();

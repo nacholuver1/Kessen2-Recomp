@@ -170,10 +170,56 @@ namespace kessen2
         }
 
         // ---- rows ----
-        enum Page { kMain, kKeys, kPad, kGfx };
-        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kVoice, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController,
+        enum Page { kMain, kKeys, kPad, kGfx, kMouse };
+        enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kVoice, kFps, kSmooth60, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
                        kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gBack, kGfxRows };
+
+        // The mouse page: three settings, one row per mouse button or wheel direction, Back.
+        enum MouseRows { mOn, mStick, mSens, mFirstButton, mBack = mFirstButton + kMouseSourceCount, kMouseRowCount };
+
+        std::string mouseLabel(int r)
+        {
+            if (r == mOn) return "Mouse";
+            if (r == mStick) return "Movement Drives";
+            if (r == mSens) return "Sensitivity";
+            return r < mBack ? mouseSourceName(r - mFirstButton) : "Back";
+        }
+
+        std::string mouseValue(const Settings &s, int r)
+        {
+            if (r == mOn) return s.mouse ? "On" : "Off";
+            if (r == mStick) return s.mouseRightStick ? "Right stick" : "Left stick";
+            if (r == mSens) return std::to_string(s.mouseSensitivity);
+            return r < mBack ? mouseActionName(s.mouseButtons[r - mFirstButton]) : "";
+        }
+
+        const char *mouseNote(int r)
+        {
+            if (r == mOn) return "Click in the game to use the mouse; F2 gives it back. The keyboard and a controller keep working.";
+            if (r == mStick) return "The stick the movement pushes. A button set to Other stick switches while held.";
+            if (r == mSens) return "Higher: the stick reaches full push with slower movement.";
+            return r < mBack ? "The PS2 button this presses." : "Back to the main page.";
+        }
+
+        void changeMouse(Settings &s, int r, int dir)
+        {
+            if (r == mOn) s.mouse = !s.mouse;
+            else if (r == mStick) s.mouseRightStick = !s.mouseRightStick;
+            else if (r == mSens) s.mouseSensitivity = std::clamp(s.mouseSensitivity + dir, 1, 10);
+            else if (r < mBack)
+            {
+                const int source = r - mFirstButton;
+                int &a = s.mouseButtons[source];
+                // Other stick (buttons only: a wheel notch cannot be held), none, then the PS2 buttons.
+                const int lowest = source < kMouseWheelUp ? kMouseOtherStick : kMouseNone;
+                const int n = kPadButtonInputs - lowest;
+                a = (std::max(a, lowest) - lowest + dir + n) % n + lowest;
+            }
+            else
+                return;
+            saveSettings(s);
+        }
 
         const char *const kRenderers[] = {"d3d11", "d3d12", "vulkan"};
         const char *const kAAs[] = {"off", "fxaa", "smaa"};
@@ -303,6 +349,7 @@ namespace kessen2
             case kFrameGen: return "Lossless Scaling Mode";
             case kKeyboard: return "Keyboard Bindings";
             case kController: return "Controller Bindings";
+            case kMouseRow: return "Mouse";
             case kRumble: return "Rumble";
             case kCardBackup: return "Memory Card Backup";
             case kLauncherRow: return "Show Launcher at Start";
@@ -348,6 +395,7 @@ namespace kessen2
             case kCardBackup: return s.cardBackup ? "On" : "Off";
             case kLauncherRow: return s.launcher ? "On" : "Off";
             case kKeyboard: case kController: case kGraphics: return ">";
+            case kMouseRow: return ">";
             default: return "";
             }
         }
@@ -381,8 +429,9 @@ namespace kessen2
             case kSmooth60: return "Adds an in-between picture for smoother motion. The game still runs at 30. Direct3D 11 only.";
             case kDiag: return "Writes frame timing lines (slow frames, VBlanks per second, stalls) to the log, to find dips. Off for normal play. Takes effect at the next start.";
             case kFrameGen: return "For Lossless Scaling (a separate app): each new picture is shown once. Smooth 60 already does this. Needs Borderless or Windowed, not Fullscreen.";
-            case kKeyboard: return "Choose the keys for each PS2 button and the left stick.";
+            case kKeyboard: return "Choose the keys for each PS2 button and both sticks.";
             case kController: return "Choose the controller button for each PS2 button.";
+            case kMouseRow: return "Use the mouse as a stick and buttons, beside the keyboard.";
             case kRumble: return "Controller vibration (Xbox-style controllers).";
             case kCardBackup: return "Copies the memory card to the backups folder at each start; the newest five are kept.";
             case kLauncherRow: return "Off: the game starts at once. Start with --launcher to see this screen again.";
@@ -457,6 +506,7 @@ namespace kessen2
             case kLauncherRow: s.launcher = !s.launcher; break;
             case kKeyboard: if (enter || dir > 0) { st.page = kKeys; st.sel = 0; } return 0;
             case kController: if (enter || dir > 0) { st.page = kPad; st.sel = 0; } return 0;
+            case kMouseRow: if (enter || dir > 0) { st.page = kMouse; st.sel = 0; } return 0;
             case kLogs: if (enter) winOpenFolder(exeDir() / "logs"); return 0;
             case kShots: if (enter) winOpenFolder(exeDir() / "Screenshots"); return 0;
             case kReset:
@@ -479,7 +529,7 @@ namespace kessen2
 
         int rowCount(const State &st)
         {
-            return st.page == kMain ? kMainRows : st.page == kGfx ? kGfxRows : st.page == kKeys ? kInCount + 2 : kPadButtonInputs + 2;
+            return st.page == kMain ? kMainRows : st.page == kGfx ? kGfxRows : st.page == kMouse ? kMouseRowCount : st.page == kKeys ? kInCount + 2 : kPadButtonInputs + 2;
         }
 
         // A key or button pressed this frame for a binding capture; 0 none.
@@ -627,6 +677,16 @@ namespace kessen2
                     else if (dir != 0)
                         changeGfx(s, st.sel, dir);
                 }
+                else if (st.page == kMouse)
+                {
+                    if (back || (enter && st.sel == mBack))
+                    {
+                        st.page = kMain;
+                        st.sel = kMouseRow;
+                    }
+                    else if (dir != 0)
+                        changeMouse(s, st.sel, dir);
+                }
                 else
                 {
                     const int n = st.page == kKeys ? kInCount : kPadButtonInputs;
@@ -673,7 +733,7 @@ namespace kessen2
             glowTitle("KESSEN II", cx, 34.0f * u, 92.0f * u);
             const float subY = 132.0f * u;
             const std::string sub = st.page == kMain ? "P C" : st.page == kGfx ? "G R A P H I C S"
-                                    : st.page == kKeys ? "K E Y B O A R D" : "C O N T R O L L E R";
+                                    : st.page == kKeys ? "K E Y B O A R D" : st.page == kMouse ? "M O U S E" : "C O N T R O L L E R";
             const float subW = textWidth(g_font, sub, 24.0f * u, 2.0f * u);
             text(g_font, sub, cx - subW * 0.5f, subY, 24.0f * u, kCream, 2.0f * u);
             DrawLineEx({cx - subW * 0.5f - 150.0f * u, subY + 13.0f * u}, {cx - subW * 0.5f - 18.0f * u, subY + 13.0f * u}, 1.5f, kGoldDim);
@@ -704,6 +764,12 @@ namespace kessen2
                 {
                     label = gfxLabel(r);
                     value = gfxValue(s, r);
+                    arrows = !value.empty();
+                }
+                else if (st.page == kMouse)
+                {
+                    label = mouseLabel(r);
+                    value = mouseValue(s, r);
                     arrows = !value.empty();
                 }
                 else
@@ -753,10 +819,12 @@ namespace kessen2
                 note = mainNote(s, st.sel, st);
             else if (st.page == kGfx)
                 note = gfxNote(s, st.sel);
+            else if (st.page == kMouse)
+                note = mouseNote(st.sel);
             else if (st.capture >= 0)
                 note = "Esc cancels, Backspace clears this binding.";
             else
-                note = st.page == kKeys ? "Enter, then press the new key. The left stick keys move the stick fully."
+                note = st.page == kKeys ? "Enter, then press the new key. Stick keys push the stick fully."
                                         : "Enter, then press the new button on the controller.";
             if (GetTime() < st.flashUntil)
                 note = st.flash;

@@ -15,15 +15,25 @@ namespace kessen2
         Windowed
     };
 
-    // The PS2 buttons a binding can target, plus the left stick's four directions (keyboard only).
+    // The PS2 buttons a binding can target, plus both sticks' four directions (keyboard only).
     enum PadInput
     {
         kInUp, kInDown, kInLeft, kInRight, kInCross, kInCircle, kInSquare, kInTriangle,
         kInL1, kInR1, kInL2, kInR2, kInStart, kInSelect, kInL3, kInR3,
-        kInStickUp, kInStickDown, kInStickLeft, kInStickRight,
+        kInStickUp, kInStickDown, kInStickLeft, kInStickRight,     // left stick
+        kInRStickUp, kInRStickDown, kInRStickLeft, kInRStickRight, // right stick
         kInCount
     };
     constexpr int kPadButtonInputs = kInStickUp; // inputs a controller button can be bound to
+
+    // What the mouse presses: five buttons and the wheel's two directions. Each is a PadInput below
+    // kPadButtonInputs, nothing, or "the other stick" (held: movement drives the stick it normally does not).
+    enum MouseSource
+    {
+        kMouseLeft, kMouseRight, kMouseMiddle, kMouseBack, kMouseForward, kMouseWheelUp, kMouseWheelDown,
+        kMouseSourceCount
+    };
+    constexpr int kMouseNone = -1, kMouseOtherStick = -2;
 
     struct Settings
     {
@@ -57,6 +67,11 @@ namespace kessen2
         bool launcher = true;                     // show the launcher at start
         std::array<int, kInCount> keys{};         // raylib KeyboardKey per input, 0 = none
         std::array<int, kPadButtonInputs> pad{};  // raylib GamepadButton per PS2 button, 0 = none
+        bool mouse = false;                       // the mouse as a controller (click captures, F2 releases)
+        bool mouseRightStick = true;              // movement drives the right stick (else the left)
+        int mouseSensitivity = 5;                 // 1..10
+        std::array<int, kMouseSourceCount> mouseButtons{kInCross, kInCircle, kMouseOtherStick, kInTriangle,
+                                                        kInSquare, kInL1, kInR1};
     };
 
     Settings defaultSettings();
@@ -77,6 +92,9 @@ namespace kessen2
     const char *inputName(int input);              // "Cross", "Stick up", ...
     std::string keyName(int key);                  // raylib key -> "Space", "F", "Num 0"; "-" for none
     std::string padButtonName(int button);         // raylib gamepad button -> "A", "LB", "D-pad up"; "-" for none
+
+    const char *mouseSourceName(int source);       // "Left button", ...
+    std::string mouseActionName(int action);       // "Cross", "Other stick", "-"
 
     // The settings this run uses (after command-line overrides); set once by main before the game starts.
     Settings &activeSettings();

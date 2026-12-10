@@ -2457,3 +2457,34 @@ Content: our own design text and measured numbers only. SOP checklist: survey/re
 - Codex review of the uncommitted hitch counters, frame log and run-ahead pacing (`work/commit-review-result*.md`, 4 rounds). Fixed: counters now run only with `PS2X_PERF_LOG`; the lead applies only to VBlank events (alarms kept their time); host catch-up uses the same effective deadline; the lead is rounded up to whole periods in the re-anchor test. Rebuilt (exe 13:51), 563 of 563 toolkit tests pass; not play-tested.
 - **Not fixed, run-ahead only (parked, `PS2X_RUN_AHEAD_MS` unset = no effect):** (1) with `PS2X_VBLANK_BACKLOG=0` any lead switches to whole-period re-anchoring; (2) `waitForEvent()` and `updateNextDeadline()` pick the next event by guest cycle, so an alarm due just before a shifted VBlank can delay it by up to the lead. Fix both before reviving the picture queue.
 - The `K2_FRAME_TIMING` lines in the fork's `ps2_runtime.cpp` stay uncommitted.
+
+## Mouse support (2026-12-09; user chose "mouse as controller", not point-and-click)
+- **Scope:** the mouse drives a PS2 stick and mouse buttons and wheel press PS2 buttons, beside the keyboard and a
+  controller. The game still sees a DualShock; nothing in the game is mouse-aware (no mouse or USB driver on the disc).
+  True point-and-click (reverse engineering the game's cursor per screen) is not part of this.
+- **Design:** pure logic in `app/mouse_pad.cpp`; the window thread feeds it once per host frame, the game thread reads
+  the result in the input mapper, so `--record`/`--replay` hold mouse play too. Off by default (`mouse = on`).
+  **Remapping:** every mouse button and wheel direction picks its PS2 button on the launcher's Mouse page; the
+  keyboard page gains four right-stick keys (number pad 8/2/4/6), so both sticks are bindable. F2 is fixed.
+  Defaults: moves the **right** stick (IJKL is the left stick), left Cross, right
+  Circle, middle held = the other stick, side back Triangle, side forward Square, wheel L1 / R1.
+- **Chosen values:** full deflection at 6000 / sensitivity px/s (sensitivity 1-10, default 5 = 1200 px/s); smallest
+  deflection 0.3 (past the game's dead zone, not measured: the eye test judges it); movement kept over fast flicks up
+  to 0.2 s of full deflection; a click or wheel notch is held at least 70 ms (two reads at 30 per second).
+- **Capture:** a click in the window takes the mouse (that click is not sent to the game); F2 or losing focus gives it
+  back.
+- **Test plan:** (1) `--selftest` checks the pure logic: steady speed gives the expected stick byte, a flick ends
+  within 0.35 s, a short click lasts at least two game reads, two wheel notches give two presses, middle switches
+  sticks. (2) One launcher screenshot for the new page. (3) The user's play test: which stick the cursor and camera
+  want, dead zone and speed, F2 and Alt+Tab. (2) and (3) need the user's approval before any launch.
+- **Not covered:** the host cursor's Windows acceleration applies (no raw input); no pointer or click-on-target.
+- **Known limits (Codex review, rejected as fixes):** in Lossless Scaling mode on a still picture, movement alone or a
+  focus loss reaches the game at the next present (up to 100 ms): forcing a present on every mouse move would send the
+  frame generator duplicate pictures. Both wheel directions bound to one PS2 button can merge into one press. The
+  mouse goes to both ports like the keyboard (the runtime gives port 1 port 0's pad; replays rely on it).
+- **Built and checked 2026-12-09** (exe 19:08; committed, the fork's mouse hunk on `kessen2-next`; not pushed): Codex review to
+  "no issues" (`work/mouse-codex*.md`); `--selftest` 0 failures with the mouse checks (the 5 HLE audit mismatches are in
+  earlier logs too); toolkit tests 563 of 563; launcher pictures of the main and Mouse pages
+  (`work/shots/mouse/`, `work/launcher-mouse-shot.ps1`). **Open:** the user's play test (stick per screen, dead zone,
+  speed, F2 and Alt+Tab); the keyboard page with the new rows has not been looked at.
+- **User's verdict 2026-12-09:** "I like it" (play of the dev build; which stick, speed and release keys were not reported one by one).

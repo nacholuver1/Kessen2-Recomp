@@ -80,6 +80,7 @@ game's executable with PS2Recomp. The game files come from the player's own disc
     `K2_READBACK_SIZE=off` reads it at internal resolution, `WxH` fixes the box size (use one of the two for
     comparisons: test windows are small). `K2_FRAME_TIMING=1` times the frame path.
   - `kessen2_overrides.cpp`: game-specific hooks, keyed by address.
+  - `mouse_pad.cpp`: the mouse as a controller (`mouse = on`; click captures, F2 releases; docs/plan.md "Mouse support").
   - `probes.cpp` and `screenshots.cpp`: diagnostics.
 - `tools/`: content check, hooks and build scripts. `sh tools/run-pipeline.sh [--from STEP]` goes from
   the disc image to the exe.

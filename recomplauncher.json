@@ -100,6 +100,34 @@
       "defaults": { "fine_depth": "on" }
     },
     {
+      "id": "mouse", "label": "Mouse", "group": "Controls",
+      "help": "Use the mouse beside the keyboard: movement drives a stick, buttons and wheel press PS2 buttons. Click in the game to use it, F2 releases it.",
+      "choices": [
+        { "label": "Off", "set": { "mouse": "off" } },
+        { "label": "On", "set": { "mouse": "on" } }
+      ],
+      "defaults": { "mouse": "off" }
+    },
+    {
+      "id": "mouse_moves", "label": "Mouse movement drives", "group": "Controls",
+      "help": "The stick the mouse pushes. A held button set to Other stick (the middle button unless changed) switches to the other one.",
+      "choices": [
+        { "label": "Right stick", "set": { "mouse_moves": "right_stick" } },
+        { "label": "Left stick", "set": { "mouse_moves": "left_stick" } }
+      ],
+      "defaults": { "mouse_moves": "right_stick" }
+    },
+    {
+      "id": "mouse_sensitivity", "label": "Mouse sensitivity", "group": "Controls",
+      "help": "Higher: the stick reaches full push with slower mouse movement.",
+      "choices": [
+        { "label": "Low", "set": { "mouse_sensitivity": "3" } },
+        { "label": "Normal", "set": { "mouse_sensitivity": "5" } },
+        { "label": "High", "set": { "mouse_sensitivity": "8" } }
+      ],
+      "defaults": { "mouse_sensitivity": "5" }
+    },
+    {
       "id": "sound_engine", "label": "Sound engine", "group": "Audio",
       "help": "PCSX2 has the PS2's reverb and noise effects. Standard lacks them: try it if sound misbehaves.",
       "choices": [
