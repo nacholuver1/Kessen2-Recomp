@@ -328,7 +328,7 @@ namespace kessen2
           << "edge_aa = " << (s.edgeAA ? "on" : "off") << "              # PS2 edge anti-aliasing (AA1)\n"
           << "sharpening = " << (s.sharpening ? "on" : "off") << "          # gentle sharpening of the game picture\n"
           << "fine_depth = " << (s.fineDepth ? "on" : "off") << "           # finer 3D depth: stops armour and clothing flicker (off = as the PS2)\n"
-          << "far_soldiers = " << (s.farSoldiers ? "on" : "off") << "         # battle soldiers stay 3D farther away (off = as the PS2)\n"
+          << "far_soldiers = " << (s.farSoldiers ? "on" : "off") << "         # more battle soldiers in 3D, farther away and up to 70 (off = as the PS2)\n"
           << "volume = " << s.volume << "              # 0 to 100\n"
           << "sound_engine = " << s.soundEngine << "     # pcsx2 (the PS2's reverb and noise effects), standard (older engine)\n"
           << "movies = " << s.movies << "              # 4:3 (black bars) or zoom (fills the width, top and bottom cut)\n"

@@ -68,6 +68,15 @@ PATCHES = [
     (0x001466B4, 0x34428000, 0x8C420000, 'soldier distance: lw v0,0(v0)'),
     (0x001715A0, 0x3C0245BB, 0x3C02000F, 'soldier distance, part switch: lui v0,0x000F'),
     (0x001715A4, 0x34428000, 0x8C420000, 'soldier distance, part switch: lw v0,0(v0)'),
+    # 3D soldier budget (docs/battle-detail.md). FUN_00147100 stops giving soldiers a 3D model when their summed
+    # cost (1.2 or 1.6, plus 0.8) reaches a budget the game sets (50 or 100). Load the three costs from guest words
+    # 0x000F0004/8/C instead: the app writes the game's values, or zeros so only the 70-model cap is left.
+    (0x0014714C, 0x3C023F99, 0x3C02000F, 'soldier cost 1.2: lui v0,0x000F'),
+    (0x00147150, 0x3442999A, 0x8C420004, 'soldier cost 1.2: lw v0,4(v0)'),
+    (0x0014715C, 0x3C023FCC, 0x3C02000F, 'soldier cost 1.6: lui v0,0x000F'),
+    (0x00147160, 0x3442CCCD, 0x8C420008, 'soldier cost 1.6: lw v0,8(v0)'),
+    (0x00147168, 0x3C023F4C, 0x3C02000F, 'soldier cost 0.8: lui v0,0x000F'),
+    (0x0014716C, 0x3442CCCD, 0x8C42000C, 'soldier cost 0.8: lw v0,12(v0)'),
 ]
 
 

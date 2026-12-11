@@ -289,7 +289,7 @@ namespace kessen2
             case gEdgeAA: return "The PS2's own edge smoothing (AA1), where the game asks for it.";
             case gSharpen: return "A little extra crispness for the game picture. Off draws it as before.";
             case gFineDepth: return "Stops armour and clothing flickering. Off draws depth as the PS2 did.";
-            case gFarSoldiers: return "Soldiers stay 3D, with weapons, farther away. Off switches to pictures as the PS2 did.";
+            case gFarSoldiers: return "More battle soldiers drawn in 3D, near and far. Off draws them as the PS2 did.";
             default: return "Back to the main page.";
             }
         }

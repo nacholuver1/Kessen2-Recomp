@@ -63,6 +63,30 @@ strain it**: not checked are a crowded or zoomed-out battle, the 60 fps pictures
 `recomplauncher.json`. `K2_SOLDIER_DISTANCE` still overrides it for tests. Codex reviewed. Waiting on: the user's look
 in a big battle.
 
+#### Second limit: a 3D budget of 50 points (found 2026-12-10 from the user's F9 captures, 21:26-21:30)
+
+Inside the distance limit the game still draws only some soldiers as models. `FUN_00147100` walks the sorted 3D list
+(nearest first), adds 1.6 per model (1.2 for the `+0x1B8 == 1` kind) plus 0.8 if flagged `+0x78`, and stops when the
+total (`0x6B25B4`, starting at `0x6B25B8 + 0x6B25BC`) reaches the budget float at `0x6B25B0` (50.0 in the captures),
+or after 70 models (`0x14712C`/`0x147138`; stack array holds 72, slot table at `0x26CE10` exactly 70: the first-soldier descriptors start at `0x26DF90`). The rest of the
+list is drawn as pictures (`0x149890`). Models actually drawn (byte `0x26E210`): 21 of 85 listed (close-up), 19 of 64,
+39 of 145. So "3D list 88" in the 9,000 replay above was the list, not models drawn.
+Candidate change (not made): read the budget from our own guest word (`0x147188` / `0x147190`) and raise it to about
+170 (70 models), which needs no stack or table change. Frame time at 70 models is unmeasured.
+Codex checked this independently (2026-12-10, `work/lod/cx/answer.md`): same two gates, same counts. Model pools in
+`0x147330` are also 70 slots each, so keep the 70 cap. With the cap as the guard, the budget can simply be high (500);
+170 can fall short because each unit's first soldier (`0x1469E0`) spends part of it.
+
+#### Budget lifted with `far_soldiers`, now on by default (2026-12-10 21:47; built, not launched)
+
+The user asked for it. `far_soldiers = on`: 9,000 distance, and the three per-soldier costs `FUN_00147100` reads
+(patched at `0x14714C`-`0x14716C` to load guest words `0x000F0004/8/C`) are zero, so only the 70-model cap is left.
+Off: the game's costs, bit for bit. The game's own budget at `0x6B25B0` (50 or 100) is never written. Player mode sets
+`K2_FAR_SOLDIERS`; test mode stays as the game unless it is set (stock baseline for replays). Only two generated files
+changed (`FUN_00147100`, `entry_0014713c`). Codex: two findings (test-mode baseline, fixed; the 10-slot type-8 model
+pool), then none. Unverified: the type-8 pool has no check of its own (no type 8 in 81 captures); the 1.5 MB packet
+buffers and frame time with 70 models in a crowded battle.
+
 ## Your last battle could not be used
 
 The 18:26-18:29 battle left no graphics capture, input recording or screenshots. Its log

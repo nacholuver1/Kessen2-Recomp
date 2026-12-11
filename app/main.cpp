@@ -627,6 +627,7 @@ int main(int argc, char *argv[])
         setDefault("K2_GS_EDGEAA", s.edgeAA ? "1" : "0");
         setDefault("K2_GS_SHARPEN", s.sharpening ? "1" : "0"); // PCSX2's lowest step: already as crisp as the movies' cas 0.6
         setDefault("K2_GS_FINE_DEPTH", s.fineDepth ? "1" : "0");
+        setDefault("K2_FAR_SOLDIERS", s.farSoldiers ? "1" : "0");
         setDefault("K2_GS_HD_TEXTURES", s.hdTextures && kessen2::hdTexturesMade() ? "1" : "0");
         // Loop cost (the fork reads PS2X_LOOP_CYCLES once, at its first checkpoint, after this).
         setDefault("PS2X_LOOP_CYCLES", std::to_string(s.eeLoopCycles));
@@ -701,7 +702,7 @@ int main(int argc, char *argv[])
         PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();
         paths.cdImage = std::filesystem::absolute(opt.iso);
         PS2Runtime::setIoPaths(paths);
-        kessen2::writeSoldierDistance(runtime.memory().getRDRAM(), kessen2::activeSettings().farSoldiers); // the recompiled game reads it
+        kessen2::writeSoldierDetail(runtime.memory().getRDRAM()); // the recompiled game reads it
         kessen2::installOverlays();
         kessen2::installFrameRateOverlayHooks(); // needs the overlay tables
         kessen2::installProbes(runtime);

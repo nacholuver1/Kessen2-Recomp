@@ -133,12 +133,12 @@
     },
     {
       "id": "far_soldiers", "label": "Far soldiers", "group": "Display",
-      "help": "Battle soldiers stay 3D, with their weapons, farther away. Off switches to flat pictures where the PS2 did.",
+      "help": "Draws more battle soldiers as 3D models, near and far. Off draws them as the PS2 did.",
       "choices": [
         { "label": "Off", "set": { "far_soldiers": "off" } },
         { "label": "On", "set": { "far_soldiers": "on" } }
       ],
-      "defaults": { "far_soldiers": "off" }
+      "defaults": { "far_soldiers": "on" }
     },
     {
       "id": "button_icons", "label": "Button icons", "group": "Controls",
