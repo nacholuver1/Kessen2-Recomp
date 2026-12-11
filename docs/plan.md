@@ -2605,3 +2605,17 @@ sheet 31 ms at first, 5 to 11 ms after drawing its words in parallel (same pixel
   Brightness alone left blotches on the buildings: their colours do not follow the index.
 - Checked: `kzgs_replay` of the same capture at 3x and 6x with the sheet and palette uploads added (`work/look/inject2.py`),
   and the building sheet rendered under every table palette. Open: the user's look in game.
+
+### Battle ability icons and character pictures (asked 2026-12-10; built, checked offline, not yet seen in play)
+
+- The ability names and their two 16x16 icons (drop, shield; coloured per ability, grey once used) are one more
+  sprite sheet (`b6e537755a74e290`), handled as above. Checked in `kzgs_replay` of the battle capture with the sheet
+  and a stand-in palette added (`work/look/inject4.py`).
+- The characters are full-colour pictures (`ff ff 00 ff`): 91 at 256x511, 44 at 256x256, 13 at 512x255, 5 others.
+  The pack makes them like other textures (PNG, 4x). 511 and 255 rows are one short of their texture and the last
+  row holds whatever video memory had (portraits load where map tiles and battle art do), so the renderer names
+  those two shapes by the disc's rows only (`tools/patches/pcsx2-sharp-portraits.patch`).
+- Checked: replay of a capture of the generals, repeated six times because replacements load in the background.
+- Faces (the user, same day): `realesrgan-x4plus` redrew eyes. These pictures take `realesr-animevideov3` and are
+  then matched to the original (back-projection: the 4x picture shrunk back differs by under 1 of 255). Compared on
+  seven faces (`work/look/others.py`). Open: the user's look in game.

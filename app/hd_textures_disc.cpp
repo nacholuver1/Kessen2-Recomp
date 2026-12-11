@@ -4,6 +4,7 @@
 //     u16 colours, u16 palette size in qwords. Then the palette and the pixel indices. When byte 3 is 0 the
 //     palette is 32-bit and the two are wrapped in ready-made upload packets: palette at +0x30, indices 0x40
 //     bytes after the palette ends.
+//     Full-colour pictures (the characters) are ff ff 00 ff, 32-bit pixels at +0x30, no palette.
 //  B, a ready-made upload packet: a TEX0 register write (format and size), a GIF IMAGE tag, the indices, and
 //     within 0x100 bytes another IMAGE tag followed by the palette.
 //
@@ -64,6 +65,19 @@ namespace kessen2
                             else
                                 out[block + gs::columnTable8[y][x]] = v;
                         }
+        }
+
+        // 32-bit pixels as the chip stores them: blocks of 8x8, left to right, top down.
+        void asStored32(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &out)
+        {
+            out.resize(size_t(w) * size_t(h) * 4);
+            size_t block = 0;
+            for (int by = 0; by < h; by += 8)
+                for (int bx = 0; bx < w; bx += 8, block += 256)
+                    for (int y = 0; y < 8; ++y)
+                        for (int x = 0; x < 8; ++x)
+                            std::memcpy(&out[block + size_t(gs::columnTable32[y][x]) * 4],
+                                        rgba + (size_t(by + y) * size_t(w) + size_t(bx + x)) * 4, 4);
         }
 
         // The palette in the order the chip looks it up, as 32-bit colours.
@@ -140,9 +154,46 @@ namespace kessen2
             found(std::move(t));
         };
 
+        // A full-colour picture. 511 and 255 rows are one short of their texture: the last row of video memory then
+        // holds whatever was there, so the renderer names those two shapes by the rows the disc has, as they are
+        // (tools/patches/pcsx2-sharp-portraits.patch).
+        auto emit32 = [&](int w, int h, const uint8_t *pixels)
+        {
+            const bool cut = (w == 256 && h == 511) || (w == 512 && h == 255);
+            const int tw = log2Exact(w), th = log2Exact(cut ? h + 1 : h);
+            if (tw < 0 || th < 0)
+                return;
+            const size_t bytes = size_t(w) * size_t(h) * 4;
+            if (!cut)
+                asStored32(pixels, w, h, stored);
+            char name[48];
+            std::snprintf(name, sizeof name, "%llx-%08x",
+                          static_cast<unsigned long long>(XXH3_64bits(cut ? pixels : stored.data(), bytes)),
+                          unsigned((tw << 6) | (th << 10)));
+            if (!seen.insert(name).second)
+                return;
+            DiscTexture t;
+            t.name = name;
+            t.width = w;
+            t.height = 1 << th;
+            t.colours = 0;
+            t.offset = size_t(pixels - data);
+            t.rgba.assign(size_t(t.width) * size_t(t.height) * 4, 0);
+            std::memcpy(t.rgba.data(), pixels, bytes);
+            ++count;
+            found(std::move(t));
+        };
+
         for (size_t o = 0; o + 16 <= size; o += 16)
         {
             const uint8_t *p = data + o;
+            if (p[0] == 0xff && p[1] == 0xff && p[2] == 0 && p[3] == 0xff) // layout A, full colour
+            {
+                const int w = u16(p + 6), h = u16(p + 8);
+                if (w >= 8 && w <= 1024 && h >= 8 && h <= 1024 && o + 0x30 + size_t(w) * size_t(h) * 4 <= size)
+                    emit32(w, h, p + 0x30);
+                continue;
+            }
             if (p[0] == 0xff && p[1] == 0xff && (p[2] == 3 || p[2] == 4)) // layout A
             {
                 const int w = u16(p + 6), h = u16(p + 8), colours = u16(p + 12), qwords = u16(p + 14);
@@ -240,8 +291,9 @@ namespace kessen2
     {
         // The renderer's hashes of the 128-row slices the game loads: four of the place names, one of the buildings.
         constexpr uint64_t kBuildings = 0xe07bbb5cd7773d34ull;
+        constexpr uint64_t kAbilities = 0xb6e537755a74e290ull; // battle: the ability names and their icons
         constexpr uint64_t kSheets[] = {0x77c1e60a899a8067ull, 0xd795500669c4b643ull, 0x07e733219f94e7f3ull,
-                                        0xc0458b20cc6c697full, kBuildings};
+                                        0xc0458b20cc6c697full, kBuildings, kAbilities};
         constexpr int W = 512, H = 128;
         constexpr size_t kBytes = size_t(W) * H / 2;
         std::set<uint64_t> seen;

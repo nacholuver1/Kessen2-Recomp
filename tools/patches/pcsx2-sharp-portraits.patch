@@ -1,0 +1,21 @@
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+--- a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
++++ b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+@@ -9288,6 +9288,17 @@ static void HashTextureLevel(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, GST
+ 	GSLocalMemory& mem = g_gs_renderer->m_mem;
+ 	const GSOffset off = mem.GetOffset(TEX0.TBP0, TEX0.TBW, TEX0.PSM);
+ 
++	// The character pictures are one row short of their texture (256x511, 512x255), and the last row is whatever video
++	// memory still holds: it is left out of the name, so that a replacement is found (app/hd_textures_disc.cpp).
++	if (GSConfig.LoadTextureReplacements && TEX0.PSM == PSMCT32 && !region.HasX() && !region.HasY() &&
++		((TEX0.TW == 8 && TEX0.TH == 9) || (TEX0.TW == 9 && TEX0.TH == 8)))
++	{
++		const u32 pitch = static_cast<u32>(tw) * 4;
++		psm.rtx(mem, off, block_rect, temp, pitch, TEXA);
++		BlockHashAccumulate(hash_st, temp, pitch * static_cast<u32>(th - 1));
++		return;
++	}
++
+ 	// For textures which are smaller than the block size, we expand and then hash.
+ 	// This is because otherwise we get the padding bytes, which can be random junk.
+ 	// We also expand formats where the bits contributing to the texture do not cover

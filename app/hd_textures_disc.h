@@ -30,7 +30,7 @@ namespace kessen2
     // with `indices` and `palette` filled and `name` "<pixel hash>-<palette hash>". Returns the number reported.
     size_t scanDiscMaps(const uint8_t *data, size_t size, const std::function<void(DiscTexture &&)> &found);
 
-    // The sheets with the map's buildings and place names (US disc): 512x128, 16 colours, which the game draws under
+    // The sheets with the map's buildings, place names and the battle's ability names and icons (US disc): 512x128, 16 colours, which the game draws under
     // changing palettes. Each once, with `indices` filled, `palette` empty, `name` the renderer's hash of the pixels
     // and `rgba` the reference picture the upscaler sees (index as brightness, index 0 blue). Returns the number.
     size_t scanDiscSheets(const uint8_t *data, size_t size, const std::function<void(DiscTexture &&)> &found);

@@ -28,7 +28,7 @@ namespace kessen2
     namespace
     {
         // Change with anything that changes the pictures: they are then all made again.
-        constexpr const char *kRecipe = "5: realesrgan-x4plus x4, pad 8 (wrap where it repeats), hidden colours kept, colour level of the original, originals where grain is lost; maps whole, 2x; sprite sheets as palette blends, 4x, 2";
+        constexpr const char *kRecipe = "5: realesrgan-x4plus x4, pad 8 (wrap where it repeats), hidden colours kept, colour level of the original, originals where grain is lost; maps whole, 2x; sprite sheets as palette blends, 4x, 3; full-colour pictures: realesr-animevideov3, matched to the original";
         constexpr int kPad = 8, kScale = 4, kBatch = 32;
         constexpr int kBlur = 8; // radius, in pack pixels, of what counts as "colour level"; finer detail stays the upscaler's
         constexpr size_t kMaxTexels = size_t(128) << 20; // all wanted textures together; the US disc has about a quarter
@@ -330,6 +330,66 @@ namespace kessen2
             return kept;
         }
 
+        // The upscaler redraws what is only a few texels across, and a face comes out as another face (eyes moved). The
+        // 4x picture is therefore made to give the original again when shrunk back: what it differs by is enlarged
+        // smoothly and added, a few times over. The upscaler's sharp edges stay.
+        void matchOriginal(const DiscTexture &t, std::vector<uint8_t> &big)
+        {
+            constexpr int kRounds = 8;
+            const int w = t.width, h = t.height, bw = w * kScale, bh = h * kScale;
+            // The four neighbours a 4x pixel lies between, and their weights (Catmull-Rom), per position in a texel.
+            int first[kScale];
+            float weight[kScale][4];
+            for (int p = 0; p < kScale; ++p)
+            {
+                const float u = (p + 0.5f) / kScale - 0.5f, f = u < 0 ? u + 1 : u;
+                first[p] = u < 0 ? -2 : -1;
+                weight[p][0] = ((-0.5f * f + 1.0f) * f - 0.5f) * f;
+                weight[p][1] = (1.5f * f - 2.5f) * f * f + 1.0f;
+                weight[p][2] = ((-1.5f * f + 2.0f) * f + 0.5f) * f;
+                weight[p][3] = (0.5f * f - 0.5f) * f * f;
+            }
+            std::vector<float> x(size_t(bw) * bh), error(size_t(w) * h), wide(size_t(bw) * h);
+            for (int c = 0; c < 3; ++c)
+            {
+                for (size_t i = 0; i < x.size(); ++i)
+                    x[i] = big[i * 4 + c];
+                for (int round = 0; round < kRounds; ++round)
+                {
+                    for (int y = 0; y < h; ++y)
+                        for (int tx = 0; tx < w; ++tx)
+                        {
+                            float sum = 0.0f;
+                            for (int dy = 0; dy < kScale; ++dy)
+                                for (int dx = 0; dx < kScale; ++dx)
+                                    sum += std::clamp(x[size_t(y * kScale + dy) * bw + tx * kScale + dx], 0.0f, 255.0f);
+                            error[size_t(y) * w + tx] = float(t.rgba[(size_t(y) * w + tx) * 4 + c]) - sum / (kScale * kScale);
+                        }
+                    for (int y = 0; y < h; ++y)
+                        for (int bx = 0; bx < bw; ++bx)
+                        {
+                            const int p = bx % kScale, from = bx / kScale + first[p];
+                            float v = 0.0f;
+                            for (int k = 0; k < 4; ++k)
+                                v += weight[p][k] * error[size_t(y) * w + std::clamp(from + k, 0, w - 1)];
+                            wide[size_t(y) * bw + bx] = v;
+                        }
+                    for (int by = 0; by < bh; ++by)
+                    {
+                        const int p = by % kScale, from = by / kScale + first[p];
+                        for (int k = 0; k < 4; ++k)
+                        {
+                            const float *row = &wide[size_t(std::clamp(from + k, 0, h - 1)) * bw];
+                            for (int bx = 0; bx < bw; ++bx)
+                                x[size_t(by) * bw + bx] += weight[p][k] * row[bx];
+                        }
+                    }
+                }
+                for (size_t i = 0; i < x.size(); ++i)
+                    big[i * 4 + c] = uint8_t(std::clamp(x[i] + 0.5f, 0.0f, 255.0f));
+            }
+        }
+
         // The upscaled colours with the border cut off, with the original's colour level and transparency; or the
         // original picture at its own size where the upscaler lost its grain.
         bool writeResult(const DiscTexture &t, const fs::path &upscaled, const fs::path &out)
@@ -406,7 +466,9 @@ namespace kessen2
             UnloadImage(up);
             if (picture)
                 return t.palette.empty() ? writeSheet(t, px, out) : writeMap(t, px, out);
-            if (grainLost(t, px))
+            if (t.colours == 0) // a character's picture: faces
+                matchOriginal(t, px);
+            else if (grainLost(t, px))
             {
                 std::vector<uint8_t> original = t.rgba;
                 return writePng(out, original, t.width, t.height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
@@ -523,9 +585,16 @@ namespace kessen2
         const size_t total = textures.size();
         size_t done = total - todo.size(), failed = 0;
         const fs::path in = workDir() / "in", out = workDir() / "out";
-        for (size_t first = 0; first < todo.size(); first += kBatch)
+        // The characters' pictures (no palette) take the light model, which keeps faces as they are; the rest the
+        // detailed one. A batch is one run of the upscaler, so it holds one kind.
+        const auto person = [](const DiscTexture *t) { return t->colours == 0; };
+        std::stable_partition(todo.begin(), todo.end(), person);
+        for (size_t first = 0, end = 0; first < todo.size(); first = end)
         {
-            const size_t end = std::min(first + kBatch, todo.size());
+            const bool people = person(todo[first]);
+            for (end = first + 1; end < todo.size() && end < first + kBatch && person(todo[end]) == people; ++end)
+            {
+            }
             progress(0.02 + 0.98 * double(done) / double(total),
                      "Upscaling textures: " + std::to_string(done) + " of " + std::to_string(total));
             fs::remove_all(workDir(), ec);
@@ -536,7 +605,8 @@ namespace kessen2
             for (size_t i = first; i < end; ++i)
                 if (!writeInput(*todo[i], in / (todo[i]->name + ".png")))
                     return fail("Could not write into the textures folder (is the disk full?).");
-            if (!aiUpscalerRun(L"-i " + q(in) + L" -o " + q(out) + L" -n realesrgan-x4plus -s 4 -f png") && first == 0 && fs::is_empty(out, ec)) // nothing at all came out
+            const wchar_t *const model = people ? L"realesr-animevideov3" : L"realesrgan-x4plus";
+            if (!aiUpscalerRun(L"-i " + q(in) + L" -o " + q(out) + L" -n " + model + L" -s 4 -f png") && first == 0 && fs::is_empty(out, ec)) // nothing at all came out
                 return fail("Real-ESRGAN failed (it needs a Vulkan graphics driver).");
             for (size_t i = first; i < end; ++i, ++done)
                 failed += !writeResult(*todo[i], out / (todo[i]->name + ".png"), madeFile(*todo[i]));

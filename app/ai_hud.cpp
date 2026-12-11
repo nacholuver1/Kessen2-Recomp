@@ -49,7 +49,8 @@ namespace kessen2
         {
             std::error_code ec;
             for (const char *f : {"realesrgan-ncnn-vulkan.exe", "models/realesrgan-x4plus-anime.param", "models/realesrgan-x4plus-anime.bin",
-                                  "models/realesrgan-x4plus.param", "models/realesrgan-x4plus.bin"}) // the second pair: hd_textures
+                                  "models/realesrgan-x4plus.param", "models/realesrgan-x4plus.bin",
+                                  "models/realesr-animevideov3-x4.param", "models/realesr-animevideov3-x4.bin"}) // after the first pair: hd_textures
             {
                 const uintmax_t bytes = fs::file_size(dir / f, ec); // an error for a folder or a missing file
                 if (ec || bytes == 0)
