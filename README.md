@@ -53,18 +53,6 @@ keyboard and mouse. Battles run at the game's own speed at about 28-30 fps (the 
 that draws in-between pictures without speeding up the game logic. The full list, including how battles were made
 fast and smooth, is in [docs/improvements.md](docs/improvements.md).
 
-## Before and after
-Left: the original PS2 game (1x resolution, 4:3, original textures, no filtering). Right: this port (8x resolution,
-16:9 widescreen, HD textures, SMAA, sharpening). Both are screenshots from the same replay of the author's own game;
-the HD textures are made on your PC from your own disc.
-
-**War council**
-![War council: original PS2 and this port](docs/images/before-after-council-1.jpg)
-![War council, second scene: original PS2 and this port](docs/images/before-after-council-2.jpg)
-
-**Portrait banner**
-![Portrait: original PS2 and this port](docs/images/before-after-portrait-2.jpg)
-
 ## Known issues
 See `docs/release-notes-1.0.0.md` (draft) for the current list.
 
