@@ -86,7 +86,83 @@ already proved, and measures neither compile time nor fps. Accepted changes:
    BAR (set before the run): over ~30 min on 8 cores, or over ~2 GB per job, means redesign (lazy overlays, smaller
    batches) before anything else. (b) Clean-folder regeneration from the ISO with the committed inputs: resident set and
    one hard overlay, byte-equal to `generated/`; and PS2Recomp's analyzer against the Ghidra baseline.
+   **Step 0 pass bar, written 2026-12-11 BEFORE the run** (Sonnet implementer; judgment call): per-batch cost from ~20
+   random resident batches (64 files) at each of -O1 and -O2, one job each; extrapolated total = mean per-batch seconds x
+   (resident batches + overlay batches, counted from the file lists) / jobs, plus registrar and largest-overlay batch.
+   PASS: total <= 30 min at 8 jobs AND peak RAM <= 2 GB per job (mean and max). FAIL on either = redesign first.
+   Clang must accept the existing headers; if not, report the first errors and stop. Extrapolation is linear and ignores
+   link time, disk and Defender; a pass within 20% of the bar is "marginal", not a pass.
 1. Clang-built static library in the existing exe (no ABI change): fps and A/A-controlled equivalence.
 2. Slim header and DLLs (only if 0 and 1 pass).
 3. First-start UI, stamps, errors, updater skip list, launcher manifest, allowlist packaging, clean-folder test.
 4. Codex and Fable review; only then a binary release.
+
+## Step 0 results (2026-12-11, Sonnet; no game launch, no header change; scratch under `work/s0`, `work/s0b`, gitignored)
+
+### 0(a) Clang compile timing: GO (large margin), with caveats
+Tool: Crimson Skies 1.11.0 `compiler\clang.exe`, clang 23.1.6, target x86_64-pc-windows-msvc, GNU driver
+(`-std=c++20 -march=x86-64-v2 -DNDEBUG -w`), existing headers unchanged (`ps2_runtime.h` etc.). Clang accepted them with
+no errors. One job per compile, wall seconds and peak pagefile (RAM) per unity batch of 64 files built by `#include`
+(the way CMake does it), no PCH. Harness: `work/s0/bench.py`, `ovr.py` (copies and raw CSVs in the shared notes folder).
+
+| sample | O1 mean / max s | O2 mean / max s | peak RAM (max) |
+|---|---|---|---|
+| 20 random resident batches (seed 1234) | 2.77 / 6.6 | 2.98 / 7.0 | 382 MB (O1), 374 MB (O2) |
+| resident `register_functions.cpp` (6.6 MB) | 2.4 | 2.2 | 401 MB |
+| 12 random overlay batches (seed 99) | 1.80 / 2.9 | 1.91 / 3.2 | 224 / 232 MB |
+| 6 random overlay registrars | 1.23 | 1.35 | ~200 MB |
+| largest overlay (003, 3,023 functions), batch 0 | 3.5 | 4.2 | 244 MB |
+
+Unit count reconciled: 34,221 resident function files (+ registrar) = 535 batches at 64; 113 overlay sets hold 33,120
+function files = 578 batches, plus 113 registrars; about 1,227 translation units in all (the "~1,120" was an older
+count). Extrapolated (mean x units, linear, no link): O1 about 2,670 CPU-s = 44 min; O2 about 2,860 = 48 min.
+**At 4 jobs 11 (O1) / 12 (O2) min, at 8 jobs 5.6 / 6.0 min; RAM under 0.4 GB per job.** Bar (30 min at 8 jobs,
+2 GB per job): passed by 5x on time and 5x on RAM. O2 costs about 7% over O1, so use O2 (Crimson Skies' flag set) unless
+the replay says otherwise. For comparison our MSVC build is about 30 min at 4 jobs.
+
+Caveats (what this does not prove): (1) Clang here found MSVC's STL and the Windows SDK on this PC, which a player
+lacks; the slim-header work (step 2) must be re-timed, and could be faster still (about 1.6 s of each 2 s batch is
+header parsing: a PCH or the slim header would cut that). (2) Compile only: no link, no object-code equivalence, no
+fps (step 1). (3) Linear extrapolation from 20 + 12 batches; resident batch times range 1.6 to 7 s, so the real total
+has maybe +-15%. (4) Warm disk and no Defender scanning; a cold HDD player PC will be slower, but the 5x margin covers it.
+Disk: the generated sources are 504 MB (resident and overlays), objects are about 0.1-0.8 MB per batch.
+
+### 0(b) Clean-folder regeneration: GO (byte-equal)
+From `Kessen II (USA).iso` only, into `work/s0b`: `iso_extract.py` + `bns_overlays.py` (1.4 s) gave the boot ELF
+(SHA-256 8eb60179...) and all 113 overlay files identical to `game/`; `make_combined_elf.py` gave the resident ELF
+(2ff3758a...) and the overlay-003 ELF (bb0431b5...) identical to the Ghidra inputs. `make_recomp_config.py` with the
+fresh ELF reproduced the recompiler config (it carries the 15 current patch words; `work/recomp/kessen2.toml` was
+just stale). `ps2_recomp.exe` (29 s): **resident set 34,224 files, 0 differing bytes against `generated/`**
+(0 unhandled, 0 skipped). Overlay 003: 3,026 files, 0 differing against `generated/ovl/003` (3 s).
+Not covered: the Ghidra stage itself (so the `fix_ghidra_csv`, `merge_resident_csv` and overlay row rules were
+not rerun; they take the Ghidra CSV as input, and `make_overlay_sets.py` has its own manifest check).
+So the player-side pipeline reduces to: extract, combine ELF, config script, recompiler, with the function rows as
+the only analysis input.
+
+### 0(b) Analyzer instead of Ghidra: NO-GO
+`ps2_analyzer.exe` on the resident ELF (4 s): 4,198 functions against Ghidra's 34,221 (**recall 12.2%, precision
+99.5%**; 4,177 common starts, 21 analyzer-only). Recompiling from the analyzer config alone: 26,592 unhandled
+instructions. The analyzer is fine for SDK names and stub candidates, not for function boundaries here (the code
+is reached through vtables, jump tables and overlay slots). Dropping Ghidra needs either committed rows or a new
+boundary finder; the rows are the practical route.
+
+### Real analysis inputs, and which hold game bytes (decision for the user)
+| input | content | game bytes? | size |
+|---|---|---|---|
+| resident function rows (`kessen2_ghidra.merged.csv`) | Name, Start, End, Size per function (34,221) | no bytes: addresses and Ghidra/SDK names | 1.35 MB |
+| 113 overlay row files (`ovl/NNN/overlay.csv`) | the same columns per overlay set | no bytes | 1.31 MB total |
+| analyzer config (`kessen2_analyzer.toml`; the stubs, MMIO and entry lists) | SDK function names with addresses | no bytes; reproduced by `ps2_analyzer` from the ELF in 4 s, so need not be committed | 142 KB |
+| `make_recomp_config.py` `PATCHES` (15 entries, already committed) | address, **original instruction word** (checked at build), replacement | yes: 15 original 32-bit words (60 bytes of code) | in the script |
+| overlay toml (`symbol_prefix`, prefix names) | generated by `make_overlay_sets.py` from the index | no | tiny |
+| ELFs, `overlays\*.bin`, disc files | game | yes | never committed; rebuilt from the ISO |
+Row files are not covered by the content check today (it would have to learn the CSV format and the SHA-256 guard
+that ties them to the boot ELF and `LINKDATA.BNS`). The 15 patch words are the only byte-level content, and they are
+already in the public source; if that is not acceptable, the check can compare a hash of the words instead.
+The user decides: commit the row files (2.7 MB, or about 0.7 MB zipped), or keep them out and ship nothing, in which
+case the first-start build needs Ghidra and cannot work for players.
+
+### Go / no-go
+- 0(a) compile time and RAM: **GO**. Redesign (lazy overlays, smaller batches) not needed.
+- 0(b) regeneration from the ISO with the committed script plus row inputs: **GO**.
+- Analyzer replaces Ghidra: **NO-GO**; rows must ship or be re-derived by a new tool.
+- Next: step 1 (Clang static library in the existing exe, fps and A/A-controlled equivalence), after the user rules on committing the rows.
