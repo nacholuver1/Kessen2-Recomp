@@ -29,3 +29,6 @@ Repo stays private until the user says go. Nothing is published before the user 
 
 - [x] Japanese disc: README steps, optional launcher input, `--japanese-iso=PATH` (2026-12-11).
 - [x] Before/after images in docs/images (user waived the no-images rule once, 2026-12-11; do not add more without asking).
+
+## Decision 2026-12-11: SOURCE-ONLY public release
+The user chose option (a): make the repo public with no binary or zip. B1 (exe contains recompiled game code) and B2 (build from clean public tree) apply only to a later binary; the binary route is a first-start translation step on the player's PC, like Crimson Skies (not yet built). README and release notes now say so. Before flipping the repo public still to do (user's calls): push the main repo and the PS2Recomp fork branch `kessen2-next` publicly (the pin 2986af0 must be fetchable via .gitmodules), check git history with content-check, decide on the three before/after images (Koei art), and keep `.gitmodules` pointing at a fork that carries the pinned commit. B3 (licence texts) is needed when binaries or DLLs are shipped.

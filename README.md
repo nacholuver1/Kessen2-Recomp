@@ -6,9 +6,13 @@ game's executable with [PS2Recomp](https://github.com/ran-j/PS2Recomp) and a rei
 > **AI-assisted.** This project was written with Claude (Anthropic) as a coding assistant, with
 > independent review by other AI tools and testing by a human. See "Credits".
 
-**You need your own copy of the game.** This repository and its releases contain no game data: no disc
-image, no executable, no assets, no generated game code. The program reads the US disc image
-(SLUS-20275) that you dump from your own disc.
+**You need your own copy of the game.** This repository contains no game data: no disc image, no game
+executable, no assets, no generated game code.
+
+> **Status: source only.** There is no download yet. The program contains the game's code translated to
+> native code, so it is built on your own PC from your own disc, and a first-start build step that does this
+> for you (as in the Crimson Skies PC port) is still to be written. Until then you can build it yourself:
+> see "Building". Release notes in `docs/` are drafts for that future release.
 
 ## Features
 - Runs the recompiled game natively, with the PS2's graphics, vector units and sound chip handled by
@@ -22,11 +26,11 @@ image, no executable, no assets, no generated game code. The program reads the U
 - Keyboard and mouse as a controller.
 - Input record and replay for testing.
 
-## Using it
+## Using it (once built)
 1. Dump your own US Kessen II disc to an `.iso`.
 2. Start `kessen2.exe` (or use [RecompLauncher](https://recomplauncher.com), which reads
    `recomplauncher.json`) and choose the `.iso`.
-3. The first start builds what the game needs from the disc; this can take a while.
+3. The first start reads the boot program and sound modules from the disc; this can take a moment.
 
 Everything stays in the program's folder (portable). Settings and logs are written there; send the log
 file when you report a problem.
@@ -45,7 +49,7 @@ Only reads from your discs are used: nothing on either disc is changed or copied
 
 ## Improvements over the original
 Widescreen, up to 8x resolution, more soldiers in battle, sharper maps, movies, textures and HUD, better sound,
-keyboard and mouse. Battles run at the game's own speed with steady 30 fps frames and an optional **Smooth 60**
+keyboard and mouse. Battles run at the game's own speed at about 28-30 fps (the game's own 30, with occasional dips) and an optional **Smooth 60**
 that draws in-between pictures without speeding up the game logic. The full list, including how battles were made
 fast and smooth, is in [docs/improvements.md](docs/improvements.md).
 
@@ -62,7 +66,7 @@ the HD textures are made on your PC from your own disc.
 ![Portrait: original PS2 and this port](docs/images/before-after-portrait-2.jpg)
 
 ## Known issues
-See the release notes for the current list.
+See `docs/release-notes-1.0.0.md` (draft) for the current list.
 
 ## Building
 Needs Visual Studio 2022, CMake and the PS2Recomp toolchain. `sh tools/run-pipeline.sh` goes from the disc
@@ -79,7 +83,7 @@ and credits: `THIRD_PARTY_NOTICES.md`.
   requests are carried in our fork; authors kept, see `THIRD_PARTY_NOTICES.md`).
 - [PCSX2](https://pcsx2.net) (GS, microVU and SPU2 code), via KillzoneRecomp.
 - [Real-ESRGAN ncnn Vulkan](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan) and FFmpeg for the
-  optional upscaling steps (downloaded on your PC, not shipped).
-- Written with Claude (Anthropic); reviewed with Codex.
+  optional upscaling steps (downloaded on your PC, not part of this repository).
+- Written with Claude (Anthropic); code reviewed with Codex and challenged by another Claude model.
 
 Kessen II is a trademark of its owner. This project is not affiliated with Koei Tecmo.

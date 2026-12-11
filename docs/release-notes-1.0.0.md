@@ -1,7 +1,9 @@
+**DRAFT, not released. The first public version is source only; these notes are for a later binary release.**
+
 First public release: Kessen II (PS2, 2001) as a native Windows program, statically recompiled from your own disc. Windows only.
 
 - **Native, widescreen, sharp.** 16:9, 16:10, 21:9 or 32:9 with the HUD, map, march arrows and place names moved to match; 1x to 8x resolution (default 6x); FXAA or SMAA; 16x anisotropic filtering; gentle sharpening; finer 3D depth that stops armour flicker.
-- **Battles at the game's own speed.** Steady 30 fps frames (profiling and timing fixes took battles from about 19 to about 28-30 game frames a second, with no stutter from late VBlanks), more soldiers kept in 3D (to 9,000 units, up to 70 models), and **Smooth 60**: in-between pictures for soldiers, generals and ships, so the picture is 60 per second while the game logic still runs at 30. Nothing moves faster than on the PS2.
+- **Battles at the game's own speed.** About 30 fps frames (profiling and timing fixes took battles from about 19 to about 28-30 game frames a second, with no stutter from late VBlanks), more soldiers kept in 3D (to 9,000 units, up to 70 models), and **Smooth 60**: in-between pictures for soldiers, generals and ships, so the picture is 60 per second while the game logic still runs at 30. Nothing moves faster than on the PS2.
 - **Made on your PC from your disc:** HD textures (4x) and sharper movies (all 85) are off by default; sharp maps and place names come with the HD textures; the sharper battle HUD and smooth menu text are settings you can switch.
 - **Sound.** PCSX2's sound chip emulation (reverb and noise), a fix for battle music that fell silent after a few fights, and fixed movie sound gaps.
 - **Japanese voices** from your own Japanese disc (SLPM-65015): see the README.

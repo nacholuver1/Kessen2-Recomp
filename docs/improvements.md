@@ -6,7 +6,7 @@ Options that make new pictures or movies work from your own disc on your own PC;
 ## Picture
 | Improvement | Original PS2 | This port |
 |---|---|---|
-| Resolution | 640x448 interlaced | 1x to 8x internal resolution (default 6x), Direct3D 11, 12 or Vulkan |
+| Resolution | 640x448 interlaced | 1x to 8x internal resolution (default 6x), Direct3D 11 (Windows) |
 | Widescreen | 4:3 only | 16:9, 16:10, 21:9, 32:9 or auto. The 3D view is widened, the HUD, map, march arrows and place names are moved with it. Optional `wide_2d` keeps menus and portraits in shape |
 | Anti-aliasing | none | FXAA or SMAA, plus the PS2's own edge anti-aliasing |
 | Texture filtering | PS2 bilinear | up to 16x anisotropic filtering, or forced/nearest options |
@@ -39,7 +39,7 @@ more pictures between them.
 - Profiled the game thread and fixed the biggest costs one at a time, measured on the same replay each time:
   battles went from 19.4 to 27.5, then 28.4 game frames a second (memory-pool allocation, the VBlank backlog, loop cost).
 - Long DMA sends made VBlanks arrive late and be re-anchored, which showed as stutter. A bounded VBlank backlog
-  (up to 3 periods) now gives a steady 60 VBlanks a second with no audio underruns.
+  (up to 3 periods) now gives 60 VBlanks a second with no audio underruns in the replay we measured.
 - Cheaper guest loop accounting (`ee_loop_cycles`), which removed the game's allocator hitches.
 - Shorter freezes at the land-mine attack and before special moves, and a faster idle scheduler pass.
 - The sound processor's poll loops are fast-forwarded when nothing changes; without that, 3D scenes ran at two thirds speed.
@@ -50,7 +50,7 @@ more pictures between them.
 - The game still runs 30 logic steps a second. Between two real pictures the port draws an in-between picture:
   soldiers, generals and ships are blended from the two neighbouring frames' poses, with whole figures kept together
   so limbs never detach. Camera motion and ship bobbing come out smooth; nothing about game logic or timing changes.
-- Proved before it was built: an offline replay of the in-between method reproduced all 692 logged real frames
+- Checked offline before it was built (replay fidelity for one formation view, not proof that every in-between picture is right): an offline replay of the in-between method reproduced all 692 logged real frames
   byte for byte, and the in-betweens were judged against the real motion in videos and in play.
 - Fixes along the way: stretched faces and hands, twitching ships (now blended), and a faster helper for heavy special attacks.
 - Works with `present_new_only` and frame-generation tools such as Lossless Scaling if you prefer those.
