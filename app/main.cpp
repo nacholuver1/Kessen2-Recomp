@@ -39,6 +39,8 @@
 #include "launcher.h"
 #include "updater.h"
 #include "boot_elf.h"
+#include <fstream>
+#include <iterator>
 #include "sysinfo.h"
 #include "player.h"
 #include "settings.h"
@@ -508,7 +510,11 @@ int main(int argc, char *argv[])
     {
         // A player has only the disc image: read the boot ELF from it, once, into the program folder.
         const std::filesystem::path dest = kessen2::exeDir() / "game" / "disc" / "SLUS_202.75";
-        if (std::filesystem::is_regular_file(dest, ec) && std::filesystem::is_directory(dest.parent_path() / "MODULES", ec))
+        const std::string want = "image_size=" + std::to_string(std::filesystem::file_size(opt.iso, ec)) + "\n";
+        std::string have;
+        if (std::ifstream mk(dest.parent_path() / "extracted.ok", std::ios::binary); mk)
+            have.assign(std::istreambuf_iterator<char>(mk), std::istreambuf_iterator<char>());
+        if (std::filesystem::is_regular_file(dest, ec) && have == want) // the same image, fully extracted
             opt.elf = dest;
         else
         {

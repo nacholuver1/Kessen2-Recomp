@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 
+#include <cctype>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -55,9 +56,9 @@ namespace kessen2
             uint32_t lba = 0, size = 0;
         };
 
-        bool readDir(std::ifstream &f, uint32_t lba, uint32_t size, std::vector<Entry> &out)
+        bool readDir(std::ifstream &f, uint64_t imageSize, uint32_t lba, uint32_t size, std::vector<Entry> &out)
         {
-            if (!lba || size == 0 || size > (1u << 20))
+            if (!lba || size == 0 || size > (1u << 20) || uint64_t(lba) * kSector + size > imageSize)
                 return false;
             std::vector<uint8_t> dir(size);
             f.clear();
@@ -73,7 +74,9 @@ namespace kessen2
                     continue;
                 }
                 const uint8_t nameLen = dir[pos + 32];
-                if (pos + 33 + nameLen <= dir.size() && nameLen > 0 && dir[pos + 33] > 1)
+                // the whole record (name included) must lie inside its own length and inside the directory
+                if (len >= 34 && pos + len <= dir.size() && 33u + nameLen <= len && nameLen > 0 && dir[pos + 33] > 1 &&
+                    uint64_t(le32(&dir[pos + 2])) * kSector + le32(&dir[pos + 10]) <= imageSize)
                 {
                     Entry e;
                     e.name.assign(reinterpret_cast<const char *>(&dir[pos + 33]), nameLen);
@@ -86,6 +89,17 @@ namespace kessen2
                 }
                 pos += len;
             }
+            return true;
+        }
+
+        // A name from the disc becomes a file name: letters, digits, '_', '-' and '.', no path parts.
+        bool safeName(const std::string &n)
+        {
+            if (n.empty() || n.size() > 64 || n == "." || n == ".." || n.find("..") != std::string::npos)
+                return false;
+            for (char c : n)
+                if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '.'))
+                    return false;
             return true;
         }
 
@@ -107,8 +121,12 @@ namespace kessen2
             {
                 std::ofstream o(part, std::ios::binary | std::ios::trunc);
                 o.write(reinterpret_cast<const char *>(data.data()), std::streamsize(data.size()));
+                o.close();
                 if (!o)
+                {
+                    fs::remove(part, ec);
                     return false;
+                }
             }
             fs::rename(part, dest, ec); // whole or not at all
             if (ec)
@@ -131,11 +149,14 @@ namespace kessen2
         f.seekg(16 * kSector);
         if (!f.read(reinterpret_cast<char *>(pvd), sizeof pvd) || std::memcmp(pvd + 1, "CD001", 5) != 0)
             return error = "not an ISO 9660 disc image: " + iso.string(), false;
+        f.seekg(0, std::ios::end);
+        const uint64_t imageSize = uint64_t(f.tellg());
         std::vector<Entry> root;
-        if (!readDir(f, le32(pvd + 156 + 2), le32(pvd + 156 + 10), root))
+        if (!readDir(f, imageSize, le32(pvd + 156 + 2), le32(pvd + 156 + 10), root))
             return error = "unreadable disc directory", false;
         const fs::path folder = dest.parent_path();
-        bool haveElf = false;
+        bool haveElf = false, haveCnf = false;
+        int modules = 0;
         std::vector<uint8_t> data;
         for (const Entry &e : root)
         {
@@ -152,20 +173,33 @@ namespace kessen2
             }
             else if (!e.dir && _stricmp(e.name.c_str(), "SYSTEM.CNF") == 0)
             {
-                if (readFile(f, e, data))
-                    writeWhole(folder / "SYSTEM.CNF", data);
+                if (!readFile(f, e, data) || !writeWhole(folder / "SYSTEM.CNF", data))
+                    return error = "could not extract SYSTEM.CNF", false;
+                haveCnf = true;
             }
             else if (e.dir && _stricmp(e.name.c_str(), "MODULES") == 0)
             {
                 std::vector<Entry> mods;
-                if (readDir(f, e.lba, e.size, mods))
-                    for (const Entry &m : mods)
-                        if (!m.dir && readFile(f, m, data))
-                            writeWhole(folder / "MODULES" / m.name, data);
+                if (!readDir(f, imageSize, e.lba, e.size, mods))
+                    return error = "unreadable MODULES folder on the disc", false;
+                for (const Entry &m : mods)
+                {
+                    if (m.dir || !safeName(m.name))
+                        continue; // never a path from the disc
+                    if (!readFile(f, m, data) || !writeWhole(folder / "MODULES" / m.name, data))
+                        return error = "could not extract MODULES\\" + m.name, false;
+                    ++modules;
+                }
             }
         }
         if (!haveElf)
             return error = "SLUS_202.75 not found on this disc: it is not the US release of Kessen II (SLUS-20275)", false;
+        if (!haveCnf || modules == 0)
+            return error = "SYSTEM.CNF or the MODULES folder is missing on this disc", false;
+        // Completion marker, written last and tied to this image: an interrupted or older extraction is redone.
+        const std::string marker = "image_size=" + std::to_string(imageSize) + "\n";
+        if (!writeWhole(folder / "extracted.ok", std::vector<uint8_t>(marker.begin(), marker.end())))
+            return error = "could not write the extraction marker", false;
         return true;
     }
 }

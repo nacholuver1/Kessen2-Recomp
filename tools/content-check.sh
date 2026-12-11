@@ -37,7 +37,11 @@ check_file() {
         # An unpacked release (K2_RELEASE_BIG set by tools/package-release.py) may hold our exe and the named
         # runtime DLLs above 5 MB; nothing else. The exe is compiled code, not generated source. (User-approved 2026-12-11.)
         big_ok=0
-        for ok in $K2_RELEASE_BIG; do [ "${name##*/}" = "$ok" ] && big_ok=1; done
+        # Only when a folder is checked (never --staged or --tracked), only a top-level file of that folder listed in
+        # K2_RELEASE_BIG, and only a Windows program (MZ header): a data file named like a DLL stays blocked.
+        if [ "$K2_MODE" = folder ] && [ "$(head -c 2 "$f")" = "MZ" ]; then
+            for ok in $K2_RELEASE_BIG; do [ "${name#*/}" = "$ok" ] && big_ok=1; done
+        fi
         [ "$big_ok" = 1 ] || { report "$name" "larger than 5 MB ($size bytes)"; return; }
     fi
     magic=$(head -c 4 "$f" | od -An -c | tr -d ' \n')
@@ -87,6 +91,7 @@ case "$1" in
     ""|-h|--help)
         sed -n '2,8p' "$0"; exit 2 ;;
     *)
+        K2_MODE=folder
         for root in "$@"; do
             [ -e "$root" ] || { report "$root" "does not exist"; continue; }
             nl=$(find "$root" -name '*

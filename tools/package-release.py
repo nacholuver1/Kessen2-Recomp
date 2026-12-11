@@ -21,8 +21,17 @@ if "--out" in sys.argv:
 
 version = re.search(r"project\(Kessen2PC VERSION ([0-9.]+)", (root / "CMakeLists.txt").read_text()).group(1)
 files = [(rel / "kessen2.exe", "kessen2.exe"), (rel / "ffmpeg.exe", "ffmpeg.exe")]
-files += [(p, p.name) for p in sorted(rel.glob("*.dll"))]
-files += [(p, "resources/" + p.relative_to(rel / "resources").as_posix()) for p in sorted((rel / "resources").rglob("*")) if p.is_file()]
+# Explicit inventory: the DLLs the build copied next to the exe (no links), and shader sources only under resources/.
+RUNTIME_DLLS = sorted(p for p in rel.glob("*.dll") if not p.is_symlink())
+SHADER_EXT = {".h", ".fx", ".hlsl", ".glsl", ".txt", ".json", ".ini"}
+files += [(p, p.name) for p in RUNTIME_DLLS]
+for p in sorted((rel / "resources").rglob("*")):
+    if p.is_symlink():
+        sys.exit(f"refusing a link in resources: {p}")
+    if p.is_file():
+        if p.suffix.lower() not in SHADER_EXT:
+            sys.exit(f"unexpected file in resources (not a shader/text file): {p}")
+        files.append((p, "resources/" + p.relative_to(rel / "resources").as_posix()))
 for name in ("recomplauncher.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"):
     files.append((root / name, name))
 
@@ -32,6 +41,8 @@ if missing:
 
 out.mkdir(parents=True, exist_ok=True)
 zip_path = out / f"Kessen2PC-{version}-Windows-x64.zip"
+final_path = zip_path
+zip_path = out / (final_path.name + ".candidate")   # published under the final name only after the check passes
 if zip_path.exists():
     zip_path.unlink()
 with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -50,4 +61,11 @@ big = [n for _, n in files if "/" not in n and n.endswith((".exe", ".dll"))
 env = dict(os.environ, K2_RELEASE_BIG=" ".join(big))
 print("allowed above 5 MB:", ", ".join(big))
 r = subprocess.run(["sh", str(root / "tools" / "content-check.sh"), str(check)], env=env)
+if r.returncode == 0:
+    if final_path.exists():
+        final_path.unlink()
+    zip_path.rename(final_path)
+    print(f"published {final_path}")
+else:
+    print(f"BLOCKED: kept as {zip_path}, not published")
 sys.exit(r.returncode)

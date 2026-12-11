@@ -112,6 +112,29 @@ namespace kessen2
             return t.substr(p + 1, e - p - 1);
         }
 
+        // Production: https only (also after redirects), no curl config file. The K2_UPDATE_URL test override may use file://.
+        std::wstring protoArgs(bool testOverride)
+        {
+            return testOverride ? L"--proto =https,file --proto-redir =https" : L"--proto =https --proto-redir =https";
+        }
+
+        // Stable releases only: "v1.2.3" or "1.2.3"; "1.0.1-rc.1" and anything else is ignored.
+        bool stableTag(const std::string &t)
+        {
+            size_t i = (!t.empty() && (t[0] == 'v' || t[0] == 'V')) ? 1 : 0;
+            int dots = 0;
+            if (i >= t.size())
+                return false;
+            for (; i < t.size(); ++i)
+            {
+                if (t[i] == '.')
+                    ++dots;
+                else if (t[i] < '0' || t[i] > '9')
+                    return false;
+            }
+            return dots == 2 && t.back() != '.' && t.find("..") == std::string::npos;
+        }
+
         std::vector<int> parseVersion(std::string v)
         {
             if (!v.empty() && (v[0] == 'v' || v[0] == 'V'))
@@ -141,9 +164,10 @@ namespace kessen2
             const fs::path json = exeDir() / "update" / "latest.json";
             std::error_code ec;
             fs::create_directories(json.parent_path(), ec);
-            std::wstring url(api.begin(), api.end());
+            std::wstring url = L"\"" + std::wstring(api.begin(), api.end()) + L"\"";
             if (!runTool(systemTool(L"curl.exe"),
-                         L"-L --fail --silent --max-time 6 -H \"Accept: application/vnd.github+json\" -A Kessen2PC -o " +
+                         L"-q " + protoArgs(override_ && *override_) +
+                             L" -L --globoff --fail --silent --max-time 6 -H \"Accept: application/vnd.github+json\" -A Kessen2PC -o " +
                              q(json) + L" " + url, 10000))
                 return false;
             std::ifstream f(json, std::ios::binary);
@@ -151,7 +175,7 @@ namespace kessen2
             f.close();
             fs::remove(json, ec);
             r.tag = jsonString(t, "tag_name", 0);
-            if (r.tag.empty())
+            if (r.tag.empty() || !stableTag(r.tag))
                 return false;
             // Each asset lists "digest" before "browser_download_url": look back from the URL, within its own asset.
             size_t pos = 0, prev = 0;
@@ -165,11 +189,17 @@ namespace kessen2
                 if (u.size() > std::strlen(kAssetSuffix) &&
                     u.compare(u.size() - std::strlen(kAssetSuffix), std::string::npos, kAssetSuffix) == 0)
                 {
-                    const size_t d = t.rfind("\"digest\"", at);
-                    if (d != std::string::npos && d >= prev)
+                    size_t d = t.rfind("\"digest\"", at);
+                    if (d == std::string::npos || d < prev)
+                    {
+                        const size_t next = t.find("\"browser_download_url\"", at + 1);
+                        const size_t f = t.find("\"digest\"", at);
+                        d = (f != std::string::npos && (next == std::string::npos || f < next)) ? f : std::string::npos;
+                    }
+                    if (d != std::string::npos)
                     {
                         std::string dg = jsonString(t, "digest", d);
-                        if (dg.rfind("sha256:", 0) == 0)
+                        if (dg.rfind("sha256:", 0) == 0 && dg.size() == 7 + 64)
                         {
                             r.url = u;
                             r.sha256 = dg.substr(7);
@@ -185,8 +215,13 @@ namespace kessen2
 
         bool skipped(const fs::path &rel)
         {
-            const std::string first = rel.begin()->string();
-            const std::string name = rel.filename().string();
+            auto lower = [](std::string t) {
+                for (char &c : t)
+                    c = char(std::tolower(static_cast<unsigned char>(c)));
+                return t;
+            };
+            const std::string first = lower(rel.begin()->string());
+            const std::string name = lower(rel.filename().string());
             return name == "kessen2.ini" || first == "logs" || first == "mc0" || first == "mc1" || first == "backups" ||
                    first == "game" || first == "update" || first == "movies" || first == "textures" || first == "maps";
         }
@@ -196,7 +231,8 @@ namespace kessen2
         bool apply(const Release &r)
         {
             const fs::path root = exeDir(), work = root / "update";
-            const fs::path zip = work / "release.zip", stage = work / "stage";
+            const std::string tag = std::to_string(GetTickCount64());
+            const fs::path zip = work / ("release-" + tag + ".zip"), stage = work / ("stage-" + tag);
             std::error_code ec;
             fs::remove_all(stage, ec);
             fs::create_directories(stage, ec);
@@ -208,8 +244,10 @@ namespace kessen2
                             MB_OK | MB_ICONWARNING);
                 return false;
             };
-            std::wstring url(r.url.begin(), r.url.end());
-            if (!runTool(systemTool(L"curl.exe"), L"-L --fail --silent -A Kessen2PC -o " + q(zip) + L" " + url, 20 * 60 * 1000))
+            std::wstring url = L"\"" + std::wstring(r.url.begin(), r.url.end()) + L"\"";
+            if (!runTool(systemTool(L"curl.exe"),
+                         L"-q " + protoArgs(std::getenv("K2_UPDATE_URL") != nullptr) +
+                             L" -L --globoff --fail --silent -A Kessen2PC -o " + q(zip) + L" " + url, 20 * 60 * 1000))
                 return bail("download failed");
             if (sha256File(zip) != r.sha256)
                 return bail("the download did not match GitHub's SHA-256: not installed");
@@ -229,12 +267,26 @@ namespace kessen2
             bool ok = true;
             for (const auto &e : fs::recursive_directory_iterator(src, ec))
             {
-                if (!e.is_regular_file())
-                    continue;
-                const fs::path rel = fs::relative(e.path(), src);
+                if (e.is_symlink() || !e.is_regular_file())
+                    continue; // links in an archive are never followed
+                const fs::path rel = e.path().lexically_relative(src);
+                bool bad = rel.empty() || rel.is_absolute() || rel.has_root_name();
+                for (const auto &part : rel)
+                    if (part == ".." || part == ".")
+                        bad = true;
+                if (bad)
+                {
+                    ok = false;
+                    break;
+                }
                 if (skipped(rel))
                     continue;
                 const fs::path dst = root / rel, old = fs::path(dst.wstring() + L".old");
+                if (fs::is_symlink(dst, ec) || fs::is_symlink(dst.parent_path(), ec))
+                {
+                    ok = false; // an existing link at the target could point anywhere
+                    break;
+                }
                 fs::create_directories(dst.parent_path(), ec);
                 bool existed = fs::exists(dst);
                 if (existed)
@@ -246,6 +298,7 @@ namespace kessen2
                 fs::copy_file(e.path(), dst, fs::copy_options::overwrite_existing, ec);
                 if (ec)
                 {
+                    fs::remove(dst, ec); // a partial copy is never left behind
                     if (existed)
                         fs::rename(old, dst, ec);
                     ok = false;
@@ -285,9 +338,16 @@ namespace kessen2
             return;
         std::string line;
         bool all = true;
+        const fs::path root = fs::weakly_canonical(exeDir(), ec);
         while (std::getline(f, line))
-            if (!line.empty() && !fs::remove(fs::path(line), ec) && fs::exists(fs::path(line)))
+        {
+            // Only "<program folder>\...\*.old" files are ours to delete; any other line is ignored.
+            const fs::path p = fs::weakly_canonical(fs::path(line), ec);
+            const auto rel = p.lexically_relative(root);
+            const bool inside = !rel.empty() && *rel.begin() != ".." && !rel.is_absolute() && p.extension() == ".old";
+            if (inside && !fs::remove(p, ec) && fs::exists(p))
                 all = false;
+        }
         f.close();
         if (all)
             fs::remove(list, ec);
@@ -298,6 +358,9 @@ namespace kessen2
         const char *managed = std::getenv("RECOMPLAUNCHER");
         if (!enabled || (managed && *managed && std::string(managed) != "0"))
             return false;
+        const HANDLE once = CreateMutexW(nullptr, TRUE, L"Local\\KessenIIUpdater");
+        if (once && GetLastError() == ERROR_ALREADY_EXISTS)
+            return false; // another copy is already checking or installing
         Release r;
         if (!fetchLatest(r))
         {
@@ -312,7 +375,7 @@ namespace kessen2
         const std::wstring msg = L"Kessen II PC " + std::wstring(r.tag.begin(), r.tag.end()) +
                                  L" is available (you have " + std::wstring(K2_VERSION, K2_VERSION + std::strlen(K2_VERSION)) +
                                  L").\n\nUpdate now? Your settings, saves and game files are not changed.";
-        if (MessageBoxW(nullptr, msg.c_str(), L"Kessen II PC update", MB_YESNO | MB_ICONINFORMATION) != IDYES)
+        if (MessageBoxW(nullptr, msg.c_str(), L"Kessen II PC update", MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION) != IDYES)
             return false;
         if (!apply(r))
             return false;
@@ -320,8 +383,10 @@ namespace kessen2
         si.cb = sizeof si;
         PROCESS_INFORMATION pi{};
         std::wstring cmd = GetCommandLineW();
+        wchar_t cwd[MAX_PATH] = {};
+        GetCurrentDirectoryW(MAX_PATH, cwd); // relative paths in the arguments keep their meaning
         if (!CreateProcessW((exeDir() / "kessen2.exe").c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                            exeDir().c_str(), &si, &pi))
+                            cwd, &si, &pi))
         {
             MessageBoxW(nullptr, L"Updated. Please start the game again.", L"Kessen II PC", MB_OK);
             return true;
