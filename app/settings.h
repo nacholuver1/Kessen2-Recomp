@@ -40,7 +40,7 @@ namespace kessen2
         std::string aspect = "16:9";             // auto (the screen's shape), 4:3, 16:10, 16:9, 21:9, 32:9
         DisplayMode display = DisplayMode::Borderless;
         int resWidth = 0, resHeight = 0;          // Fullscreen: the display mode; Windowed: the window. 0 = desktop
-        int upscale = 6;                          // internal resolution, 1..6 x native
+        int upscale = 6;                          // internal resolution, 1..8 x native
         std::string renderer = "d3d11";           // d3d11, d3d12, vulkan
         std::string antiAliasing = "fxaa";        // off, fxaa, smaa
         std::string textureFilter = "ps2";        // ps2, forced, forced_sprites, nearest

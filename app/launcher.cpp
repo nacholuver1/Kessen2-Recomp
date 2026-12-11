@@ -299,7 +299,7 @@ namespace kessen2
             auto cycle = [dir](int v, int n) { return (v + dir + n) % n; };
             switch (r)
             {
-            case gUpscale: s.upscale = std::clamp(s.upscale + dir, 1, 6); break;
+            case gUpscale: s.upscale = std::clamp(s.upscale + dir, 1, 8); break;
             case gRenderer: s.renderer = kRenderers[cycle(indexIn(kRenderers, s.renderer), 3)]; break;
             case gAntiAliasing: s.antiAliasing = kAAs[cycle(indexIn(kAAs, s.antiAliasing), 3)]; break;
             case gFilter: s.textureFilter = kFilters[cycle(indexIn(kFilters, s.textureFilter), 4)]; break;

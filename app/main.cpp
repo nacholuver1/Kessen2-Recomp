@@ -26,7 +26,7 @@
 //                  4:3 widens the 3D view (Hor+, as PCSX2's 16:9 patch) and the window
 // Player options (a normal start; ignored by test runs with --seconds, --replay, --input or --selftest): they
 // override kessen2.ini for one run. --launcher / --no-launcher, --display borderless|fullscreen|windowed,
-// --resolution desktop|WIDTHxHEIGHT, --internal-res 1-6, --movies 4:3|stretch, --wide-2d on|off, --fps-counter on|off, --rumble on|off,
+// --resolution desktop|WIDTHxHEIGHT, --internal-res 1-8, --movies 4:3|stretch, --wide-2d on|off, --fps-counter on|off, --rumble on|off,
 // --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --sharpening on|off, --button-icons auto|playstation|xbox|original, --menu-font sharp|original, --fine-depth on|off, --far-soldiers on|off, --smooth-60 on|off, --vsync on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
@@ -186,7 +186,7 @@ namespace
                 else if (a == "--window-height")
                     ok = parseCount(s.c_str(), 4320, opt.windowHeight) && opt.windowHeight >= 360;
                 else
-                    ok = parseCount(s.c_str(), 6, opt.internalRes);
+                    ok = parseCount(s.c_str(), 8, opt.internalRes);
                 if (!ok)
                 {
                     std::cerr << "[kessen2] bad value for " << a << ": " << s << std::endl;
@@ -354,7 +354,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-8] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }

@@ -237,7 +237,7 @@ namespace kessen2
             else if (k == "window_height" && (n = std::atoi(v.c_str())) >= 360 && n <= 4320 &&
                      s.display == DisplayMode::Windowed && s.resWidth == 0)
                 s.resWidth = (n * 16 / 9 + 1) & ~1, s.resHeight = n; // older files: it sized windowed mode only
-            else if (k == "internal_resolution" && (n = std::atoi(v.c_str())) >= 1 && n <= 6)
+            else if (k == "internal_resolution" && (n = std::atoi(v.c_str())) >= 1 && n <= 8)
                 s.upscale = n;
             else if (k == "renderer" && (v == "d3d11" || v == "d3d12" || v == "vulkan"))
                 s.renderer = v;
@@ -320,7 +320,7 @@ namespace kessen2
           << "          # borderless, fullscreen, windowed\n"
           << "resolution = " << (s.resWidth > 0 ? std::to_string(s.resWidth) + "x" + std::to_string(s.resHeight) : std::string("desktop"))
           << "       # desktop or WIDTHxHEIGHT: Fullscreen's display mode, Windowed's window size\n"
-          << "internal_resolution = " << s.upscale << "     # 1 (original 640x448) to 6\n"
+          << "internal_resolution = " << s.upscale << "     # 1 (original 640x448) to 8 (7 and 8 are for 4K screens)\n"
           << "renderer = " << s.renderer << "            # d3d11, d3d12, vulkan\n"
           << "anti_aliasing = " << s.antiAliasing << "         # off, fxaa, smaa\n"
           << "texture_filtering = " << s.textureFilter << "     # ps2, forced, forced_sprites, nearest\n"

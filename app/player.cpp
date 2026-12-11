@@ -434,7 +434,7 @@ namespace kessen2
         if (IsKeyPressed(KEY_F3) || IsKeyPressed(KEY_F4))
         {
             Settings &s = activeSettings();
-            const int wanted = std::clamp(s.upscale + (IsKeyPressed(KEY_F4) ? 1 : -1), 1, 6);
+            const int wanted = std::clamp(s.upscale + (IsKeyPressed(KEY_F4) ? 1 : -1), 1, 8);
             if (const int applied = setGsUpscale(wanted); applied > 0)
             {
                 s.upscale = applied;
