@@ -27,7 +27,7 @@
 // Player options (a normal start; ignored by test runs with --seconds, --replay, --input or --selftest): they
 // override kessen2.ini for one run. --launcher / --no-launcher, --display borderless|fullscreen|windowed,
 // --resolution desktop|WIDTHxHEIGHT, --internal-res 1-6, --movies 4:3|stretch, --wide-2d on|off, --fps-counter on|off, --rumble on|off,
-// --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --sharpening on|off, --button-icons auto|playstation|xbox|original, --menu-font sharp|original, --fine-depth on|off, --smooth-60 on|off, --vsync on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
+// --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --sharpening on|off, --button-icons auto|playstation|xbox|original, --menu-font sharp|original, --fine-depth on|off, --far-soldiers on|off, --smooth-60 on|off, --vsync on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
 #include "ps2_runtime.h"
 
@@ -52,6 +52,7 @@
 #include "runtime/ee_scheduler.h"
 #include "screenshots.h"
 #include "selftest.h"
+#include "soldier_distance.h"
 #include "spu2_pcsx2.h"
 
 #include <atomic>
@@ -85,7 +86,7 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, spu2Set = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, hdTextures, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, smooth60, vsync, wide2d, sharpening, buttonIcons, menuFont, battleHud;
+        std::string aspectText, display, movies, hdTextures, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, farSoldiers, smooth60, vsync, wide2d, sharpening, buttonIcons, menuFont, battleHud;
         std::string voice;                  // english or japanese
         std::filesystem::path japaneseIso;
         bool checkJapaneseVoice = false;    // --check-japanese-voice: compare every clip, then exit
@@ -139,7 +140,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--hd-textures" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--sharpening" || a == "--button-icons" || a == "--menu-font" || a == "--battle-hud" || a == "--smooth-60" || a == "--vsync" || a == "--wide-2d" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--hd-textures" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--far-soldiers" || a == "--sharpening" || a == "--button-icons" || a == "--menu-font" || a == "--battle-hud" || a == "--smooth-60" || a == "--vsync" || a == "--wide-2d" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -174,6 +175,8 @@ namespace
                     ok = onOff(opt.sharpening);
                 else if (a == "--fine-depth")
                     ok = onOff(opt.fineDepth);
+                else if (a == "--far-soldiers")
+                    ok = onOff(opt.farSoldiers);
                 else if (a == "--rumble")
                     ok = onOff(opt.rumble);
                 else if (a == "--card-backup")
@@ -351,7 +354,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-6] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -567,6 +570,8 @@ int main(int argc, char *argv[])
             s.sharpening = opt.sharpening == "on";
         if (!opt.fineDepth.empty())
             s.fineDepth = opt.fineDepth == "on";
+        if (!opt.farSoldiers.empty())
+            s.farSoldiers = opt.farSoldiers == "on";
         if (!opt.smooth60.empty())
             s.smooth60 = opt.smooth60 == "on";
         if (!opt.wide2d.empty())
@@ -696,6 +701,7 @@ int main(int argc, char *argv[])
         PS2Runtime::IoPaths paths = PS2Runtime::getIoPaths();
         paths.cdImage = std::filesystem::absolute(opt.iso);
         PS2Runtime::setIoPaths(paths);
+        kessen2::writeSoldierDistance(runtime.memory().getRDRAM(), kessen2::activeSettings().farSoldiers); // the recompiled game reads it
         kessen2::installOverlays();
         kessen2::installFrameRateOverlayHooks(); // needs the overlay tables
         kessen2::installProbes(runtime);

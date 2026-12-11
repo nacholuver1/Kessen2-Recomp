@@ -7,6 +7,62 @@ upscale trial below.
 
 Keep these findings for later. Do not start any of the options below without the user's go-ahead.
 
+## Switch found (2026-12-10, static reading and the wide snapshot; not yet run)
+
+The user asked to find it. Nothing is changed in the game yet.
+
+- **Per-soldier record:** 0x1C0 bytes, 50 per unit (unit block 0x5790 bytes, array at 0x6B2780; count at +0x5788 of the
+  block). Position at +0x30, visible flag +0x78, **camera distance +0x7C** (copied from +0x10C). In the wide snapshot
+  every picture soldier reads 6,074 or more.
+- **The switch:** in the resident soldier draw loop, the instructions at **0x1466B0/0x1466B4** load 6000.0 (0x45BB8000;
+  **0x1466A4**, a `lui` in a branch delay slot, is the one normal soldiers use: that branch skips 0x1466B0 and lands on
+  0x1466B4, so all three must change). Distance below it calls 0x1468E0 (3D), else 0x149CF0 (picture). Record
+  byte +0x1B8 == 2 forces distance 0, so those are always 3D.
+- **Emulator test (2026-12-10):** with only 0x1466B0/B4 changed, the threshold became 6004 and the wide view came out
+  identical (33 3D soldiers, none beyond 5,931). With 0x1466A4 included (patched into a copy of the save state, no
+  cheat file): the 3D list went from 33 to **89**, out to 8,955 units. The far pictures carry **no weapons** (no bows,
+  quivers or spears) and are blurry; the 3D soldiers show them and cast ground shadows. Looks only: speed in the port
+  is not measured. Comparison: `work/lod/zoom-6000-left-9000-right.png` (game data, never commit).
+- **A second 6000** at 0x1715A0/0x1715A4 reads the same distance (0x171540, calls 0x1717A0 with 1 or 0). Its role is
+  not yet confirmed; it probably has to move together with the first.
+- For 9,000.0 the words are `lui 0x460C` (0x3C02460C, was 0x3C0245BB) and `ori 0xA000` (0x3442A000, was
+  0x34428000).
+- **The 1,800 swap** (detailed figure or normal soldier model) is `lui 0x44E1` at 0x145324 and 0x14562C, on the same
+  field. Leave it alone.
+- **3D list size:** 0x1468E0 adds to a list at 0x26B650, 12 bytes an entry, count at 0x26CDC8, with no check. The space
+  up to the next variables holds 500 entries, which is 10 units of 50 soldiers.
+- **Frame drawing buffers:** 1.5 MB each, two of them (docs/plan.md, Ghidra reading of 0x14D6E0; not measured here).
+  The wide view used about 480 KB and one 3D soldier costs about 4 KB, so 89 3D soldiers come to about 0.7 MB. A close,
+  crowded view with several hundred soldiers within 9,000 has not been checked and could be much heavier.
+- **Test scripts:** `work/soldrec*.py` (records), `work/lodscan.py`, `work/lodread.py`, `work/dis.py`, `work/bufuse.py`.
+
+### Test build in the port (2026-12-10 20:30; not yet run)
+
+The recompiler config (`make_recomp_config.py` PATCHES) now loads the constant from guest word 0x000F0000, written at
+start by `app/soldier_distance.h`: 6000 by default, `K2_SOLDIER_DISTANCE=9000` for the test (6000 to 9000 accepted).
+Only five generated files changed; they match a fresh recompile. Codex reviewed it ("no findings" after one fix: a file
+left uncopied). Previous exe: `out/kessen2-before-lod/`. Still open: speed, buffer use in big battles, and a player
+setting.
+
+#### First speed check (2026-12-10 20:32-20:45; `sh work/lod/ab.sh`, one run each)
+
+Ru Nan tutorial replay (`runan-play4.rec`, 360 s, 4x, 16:9), 165 s from the battle start in each:
+
+| Switch distance | VBlank/s | game fps | slow frames | underruns | VU1 worker busy, mean / max |
+|---|---|---|---|---|---|
+| 6,000 | 59.98 | 30.0 | 0 | 0 | 27.2% / 33.1% |
+| 9,000 | 60.00 | 30.0 | 0 | 0 | 26.1% / 33.6% |
+
+Both stayed on course and showed no glitches in the sampled screenshots. At exit the 9,000 run listed 88 3D soldiers,
+out to 8,542 units, so the setting works in the port. The load is about the same in both, so **this battle does not
+strain it**: not checked are a crowded or zoomed-out battle, the 60 fps pictures option, and 6x resolution.
+
+#### Player setting (2026-12-10 20:47; built, not yet launched)
+
+`far_soldiers = on|off` (default off = 6,000; on = 9,000): launcher Graphics row "Far Soldiers", `--far-soldiers`,
+`recomplauncher.json`. `K2_SOLDIER_DISTANCE` still overrides it for tests. Codex reviewed. Waiting on: the user's look
+in a big battle.
+
 ## Your last battle could not be used
 
 The 18:26-18:29 battle left no graphics capture, input recording or screenshots. Its log

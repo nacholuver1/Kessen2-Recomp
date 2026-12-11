@@ -249,6 +249,7 @@ namespace kessen2
                 s.anisotropy = std::atoi(v.c_str());
             else if (k == "edge_aa" && parseBool(v, b)) s.edgeAA = b;
             else if (k == "fine_depth" && parseBool(v, b)) s.fineDepth = b;
+            else if (k == "far_soldiers" && parseBool(v, b)) s.farSoldiers = b;
             else if (k == "sharpening" && parseBool(v, b)) s.sharpening = b;
             else if (k == "volume" && !v.empty() && v.size() <= 3 && v.find_first_not_of("0123456789") == std::string::npos && (n = std::atoi(v.c_str())) <= 100)
                 s.volume = n;
@@ -327,6 +328,7 @@ namespace kessen2
           << "edge_aa = " << (s.edgeAA ? "on" : "off") << "              # PS2 edge anti-aliasing (AA1)\n"
           << "sharpening = " << (s.sharpening ? "on" : "off") << "          # gentle sharpening of the game picture\n"
           << "fine_depth = " << (s.fineDepth ? "on" : "off") << "           # finer 3D depth: stops armour and clothing flicker (off = as the PS2)\n"
+          << "far_soldiers = " << (s.farSoldiers ? "on" : "off") << "         # battle soldiers stay 3D farther away (off = as the PS2)\n"
           << "volume = " << s.volume << "              # 0 to 100\n"
           << "sound_engine = " << s.soundEngine << "     # pcsx2 (the PS2's reverb and noise effects), standard (older engine)\n"
           << "movies = " << s.movies << "              # 4:3 (black bars) or zoom (fills the width, top and bottom cut)\n"

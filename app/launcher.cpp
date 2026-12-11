@@ -175,7 +175,7 @@ namespace kessen2
         enum Page { kMain, kKeys, kPad, kGfx, kMouse };
         enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kHdTextures, kVoice, kFps, kSmooth60, kVsync, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
                        kButtonIcons, kMenuFont, kBattleHud, kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
-        enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gBack, kGfxRows };
+        enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gFarSoldiers, gBack, kGfxRows };
 
         // The mouse page: three settings, one row per mouse button or wheel direction, Back.
         enum MouseRows { mOn, mStick, mSens, mFirstButton, mBack = mFirstButton + kMouseSourceCount, kMouseRowCount };
@@ -251,6 +251,7 @@ namespace kessen2
             case gEdgeAA: return "Edge Anti-Aliasing";
             case gSharpen: return "Sharpening";
             case gFineDepth: return "Fine Depth";
+            case gFarSoldiers: return "Far Soldiers";
             default: return "Back";
             }
         }
@@ -269,6 +270,7 @@ namespace kessen2
             case gEdgeAA: return s.edgeAA ? "On" : "Off";
             case gSharpen: return s.sharpening ? "On" : "Off";
             case gFineDepth: return s.fineDepth ? "On" : "Off";
+            case gFarSoldiers: return s.farSoldiers ? "On" : "Off";
             default: return "";
             }
         }
@@ -287,6 +289,7 @@ namespace kessen2
             case gEdgeAA: return "The PS2's own edge smoothing (AA1), where the game asks for it.";
             case gSharpen: return "A little extra crispness for the game picture. Off draws it as before.";
             case gFineDepth: return "Stops armour and clothing flickering. Off draws depth as the PS2 did.";
+            case gFarSoldiers: return "Soldiers stay 3D, with weapons, farther away. Off switches to pictures as the PS2 did.";
             default: return "Back to the main page.";
             }
         }
@@ -304,6 +307,7 @@ namespace kessen2
             case gEdgeAA: s.edgeAA = !s.edgeAA; break;
             case gSharpen: s.sharpening = !s.sharpening; break;
             case gFineDepth: s.fineDepth = !s.fineDepth; break;
+            case gFarSoldiers: s.farSoldiers = !s.farSoldiers; break;
             default: return;
             }
             saveSettings(s);

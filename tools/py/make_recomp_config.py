@@ -59,6 +59,15 @@ PATCHES = [
     (0x0016EFB4, 0x30848000, 0x4BE521AC, 'PCSX2 COP2 patch: vsub.xyzw vf6,vf4,vf5'),
     (0x0016EFB8, 0x4BE72B3C, 0x30848000, 'PCSX2 COP2 patch: andi a0,a0,0x8000'),
     (0x0016EFBC, 0x48438800, 0x4BE72B3C, 'PCSX2 COP2 patch: vmove.xyzw vf7,vf5'),
+    # Soldier 3D-to-picture distance (docs/battle-detail.md). The game compares each soldier's camera distance
+    # with the constant 6000.0f; read it instead from the guest word 0x000F0000, which the app writes at start
+    # (app/soldier_distance.h; 6000.0f unless asked otherwise). 0x1466A4 is a branch delay slot whose path
+    # joins at 0x1466B4, so it must change together with 0x1466B0.
+    (0x001466A4, 0x3C0245BB, 0x3C02000F, 'soldier distance: lui v0,0x000F (delay slot)'),
+    (0x001466B0, 0x3C0245BB, 0x3C02000F, 'soldier distance: lui v0,0x000F'),
+    (0x001466B4, 0x34428000, 0x8C420000, 'soldier distance: lw v0,0(v0)'),
+    (0x001715A0, 0x3C0245BB, 0x3C02000F, 'soldier distance, part switch: lui v0,0x000F'),
+    (0x001715A4, 0x34428000, 0x8C420000, 'soldier distance, part switch: lw v0,0(v0)'),
 ]
 
 

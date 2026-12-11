@@ -48,6 +48,7 @@ namespace kessen2
         bool edgeAA = true;                       // PS2 AA1 edge anti-aliasing
         bool sharpening = true;                   // gentle contrast-adaptive sharpening of the game picture
         bool fineDepth = true;                    // 16x finer 3D depth: stops armour and clothing flicker
+        bool farSoldiers = false;                 // battle soldiers stay 3D to 9000 units instead of the game's 6000
         int volume = 100;                         // 0..100
         std::string soundEngine = "pcsx2";       // pcsx2 (PCSX2's SPU2: reverb and noise), standard (the toolkit's SPU2)
         // Guest EE cycles a recompiled loop iteration costs (the runtime's default is 32). 4 (8 before) removes the game's
