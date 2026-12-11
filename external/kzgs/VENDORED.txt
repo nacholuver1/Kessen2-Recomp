@@ -24,3 +24,5 @@ Copied unmodified except:
   file; kzgsSetBattleHud; hooked in by tools/patches/pcsx2-sharp-hud.patch).
 It compiles PCSX2 source from external/pcsx2 (PCSX2 commit 646df006a4688063e56c0826e7ea4b8bb0c112c4, GPL-3.0+), which is
 fetched, not committed, and needs PCSX2's Windows dependency bundle (tools/fetch-pcsx2-deps.sh, never committed).
+- tools/patches/pcsx2-trim-name-plate.patch: the mirrored battle name plate no longer samples the neighbouring
+  HUD-sheet column (a short line beside the dragon).

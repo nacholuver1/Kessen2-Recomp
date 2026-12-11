@@ -1,0 +1,50 @@
+diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+--- a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
++++ b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+@@ -70,6 +70,34 @@ static bool KzTexelCentreQuads(const GSVertex* v, const u16* index, u32 tail, in
+ 	return matched != 0;
+ }
+ 
++// Kessen II PC: the battle HUD's dragon name plate is a nearest-filtered 2D sprite 200 texels wide, about one texel
++// per pixel, from U 0.5 to 200.5. Mirrored (the right-hand general), its first column samples texel 200, which
++// belongs to the next piece on the HUD sheet: a short line beside the dragon's nose. Only the mirrored plate is
++// trimmed: its edge past U 200 is cut off, position and U together, so the other pixels sample as before.
++static void KzTrimNamePlate(GSVertex* v, const u16* index, u32 tail)
++{
++	// RoundSprite moves U and V by up to half a texel before this, hence the slack.
++	constexpr int top = 32 * 16 + 8, height = 72 * 16, width = 200 * 16, limit = width - 1, slack = 16;
++	for (u32 i = 0; i + 2 <= tail; i += 2)
++	{
++		GSVertex& a = v[index[i]];
++		GSVertex& b = v[index[i + 1]];
++		const int u0 = std::min<int>(a.U, b.U), u1 = std::max<int>(a.U, b.U);
++		const int v0 = std::min<int>(a.V, b.V), v1 = std::max<int>(a.V, b.V);
++		if (std::abs(v0 - top) > slack || std::abs(v1 - v0 - height) > slack || u0 > slack || std::abs(u1 - width) > slack ||
++			u1 <= limit)
++			continue;
++		GSVertex& end = (a.U > b.U) ? a : b;
++		const GSVertex& other = (a.U > b.U) ? b : a;
++		const int wide = static_cast<int>(other.XYZ.X) - static_cast<int>(end.XYZ.X);
++		if (std::abs(wide - (u1 - u0)) > 1) // not mirrored, or not at this scale
++			continue;
++		const int cut = end.U - limit;
++		end.XYZ.X = static_cast<u16>(end.XYZ.X + cut);
++		end.U = static_cast<u16>(limit);
++	}
++}
++
+ void GSRendererHW::SetTCOffset()
+ {
+ 	m_userhacks_tcoffset_x = std::max<s32>(GSConfig.UserHacks_TCOffsetX, 0) / -1000.0f;
+@@ -8350,6 +8378,11 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt,
+ 		m_conf.ps.automatic_lod = 1;
+ 	}
+ 
++	// Kessen II PC: only the HUD sheet's shape (see KzTrimNamePlate).
++	if (GSConfig.UpscaleMultiplier > 1.0f && PRIM->FST && m_vt.m_primclass == GS_SPRITE_CLASS && !m_vt.IsLinear() &&
++		m_cached_ctx.TEX0.PSM == PSMT4 && m_cached_ctx.TEX0.TW == 9 && m_cached_ctx.TEX0.TH == 7)
++		KzTrimNamePlate(m_vertex->buff, m_index->buff, m_index->tail);
++
+ 	// TC Offset Hack
+ 	float tcoffset_y = m_userhacks_tcoffset_y;
+ 	if (GSConfig.UpscaleMultiplier > 1.0f && PRIM->FST && m_vt.m_primclass == GS_TRIANGLE_CLASS && !m_vt.IsLinear() &&
