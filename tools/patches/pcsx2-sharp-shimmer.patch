@@ -1,0 +1,284 @@
+diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+index 1b8d2fd..371f8e0 100644
+--- a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
++++ b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+@@ -2309,6 +2309,10 @@ void GSRendererHW::HandleManualDeswizzle()
+ 
+ void GSRendererHW::InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GSVector4i& r)
+ {
++	// Kessen II: an upload (not a copy) may overwrite what the shimmer strip stands for.
++	if (m_env.TRXDIR.XDIR == 0)
++		g_texture_cache->K2Written(BITBLTBUF.DBP, BITBLTBUF.DBW, BITBLTBUF.DPSM, r);
++
+ 	// printf("HW: [%d] InvalidateVideoMem %d,%d - %d,%d %05x (%d)\n", static_cast<int>(g_perfmon.GetFrame()), r.left, r.top, r.right, r.bottom, static_cast<int>(BITBLTBUF.DBP), static_cast<int>(BITBLTBUF.DPSM));
+ 
+ 	// This is gross, but if the EE write loops, we need to split it on the 2048 border.
+@@ -3125,6 +3129,12 @@ void GSRendererHW::Draw()
+ 		return;
+ 	}
+ 
++	// Kessen II: a draw into the shimmer strip's memory ends what the strip stands for.
++	if (!no_rt)
++		g_texture_cache->K2Written(m_cached_ctx.FRAME.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.FRAME.PSM, m_r);
++	if (!no_ds && !m_cached_ctx.ZBUF.ZMSK)
++		g_texture_cache->K2Written(m_cached_ctx.ZBUF.Block(), m_cached_ctx.FRAME.FBW, m_cached_ctx.ZBUF.PSM, m_r);
++
+ 	m_process_texture = PRIM->TME && !(NeedsBlending() && m_context->ALPHA.IsBlack() && !m_cached_ctx.TEX0.TCC) && !(no_rt && (!m_cached_ctx.TEST.ATE || m_cached_ctx.TEST.ATST <= ATST_ALWAYS));
+ 
+ 	// We trigger the sw prim render here super early, to avoid creating superfluous render targets.
+@@ -3602,7 +3612,10 @@ void GSRendererHW::Draw()
+ 		}
+ 		else
+ 		{
+-			src = tex_psm.depth ? g_texture_cache->LookupDepthSource(true, TEX0, m_cached_ctx.TEXA, MIP_CLAMP, tmm.coverage, possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME, req_color, req_alpha)
++			// Kessen II: the heat shimmer's tiles, from the strip kept at the picture's resolution.
++			src = (PRIM->FST && (m_vt.m_primclass == GS_TRIANGLE_CLASS || m_vt.m_primclass == GS_SPRITE_CLASS) && !m_vt.IsLinear() && GSConfig.TriFilter != TriFiltering::Forced && !tex_psm.depth && m_cached_ctx.CLAMP.WMS < CLAMP_REGION_CLAMP && m_cached_ctx.CLAMP.WMT < CLAMP_REGION_CLAMP) ? g_texture_cache->K2StripSource(TEX0, m_cached_ctx.TEXA, tmm.coverage) : nullptr;
++			if (!src)
++				src = tex_psm.depth ? g_texture_cache->LookupDepthSource(true, TEX0, m_cached_ctx.TEXA, MIP_CLAMP, tmm.coverage, possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME, req_color, req_alpha)
+ 			                    : g_texture_cache->LookupSource(true, TEX0, m_cached_ctx.TEXA, MIP_CLAMP, tmm.coverage, (GSConfig.HWMipmap || GSConfig.TriFilter == TriFiltering::Forced) ? &hash_lod_range : nullptr,
+ 			                         possible_shuffle, m_vt.IsLinear(), m_cached_ctx.FRAME, req_color, req_alpha);
+ 
+@@ -5076,7 +5089,7 @@ void GSRendererHW::Draw()
+ 			ds->m_age = 0;
+ 	}
+ 
+-	if (src && src->m_shared_texture && src->m_texture != src->m_from_target->m_texture)
++	if (src && src->m_shared_texture && src->m_from_target && src->m_texture != src->m_from_target->m_texture)
+ 	{
+ 		// Target texture changed, update reference.
+ 		src->m_texture = src->m_from_target->m_texture;
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+index 05da9ff..682e972 100644
+--- a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
++++ b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
+@@ -88,6 +88,8 @@ void GSTextureCache::RemoveAll(bool sources, bool targets, bool hash_cache)
+ 
+ 	if (targets)
+ 	{
++		K2ReleaseStrip();
++
+ 		for (int type = 0; type < 2; type++)
+ 		{
+ 			for (auto t : m_dst[type])
+@@ -5275,8 +5277,177 @@ void GSTextureCache::InvalidateLocalMem(const GSOffset& off, const GSVector4i& r
+ 	}
+ }
+ 
++void GSTextureCache::K2ReleaseStrip()
++{
++	if (m_k2_strip.texture)
++		g_gs_device->Recycle(m_k2_strip.texture);
++	if (m_k2_strip.spare)
++		g_gs_device->Recycle(m_k2_strip.spare);
++	m_k2_strip = K2Strip();
++}
++
++void GSTextureCache::K2Strip::Forget()
++{
++	std::memset(x0, 0, sizeof(x0));
++	std::memset(x1, 0, sizeof(x1));
++}
++
++bool GSTextureCache::K2Strip::Holds(const GSVector4i& r) const
++{
++	if (r.rempty() || r.x < 0 || r.y < 0 || r.w > static_cast<int>(std::size(x0)))
++		return false;
++	for (int y = r.y; y < r.w; y++)
++	{
++		if (r.x < x0[y] || r.z > x1[y])
++			return false;
++	}
++	return true;
++}
++
++void GSTextureCache::K2Strip::Add(const GSVector4i& r)
++{
++	for (int y = r.y; y < r.w; y++)
++	{
++		const bool joins = x1[y] > x0[y] && r.x <= x1[y] && r.z >= x0[y];
++		x0[y] = joins ? std::min(x0[y], r.x) : r.x;
++		x1[y] = joins ? std::max(x1[y], r.z) : r.z;
++	}
++}
++
++void GSTextureCache::K2Written(u32 bp, u32 bw, u32 psm, const GSVector4i& r)
++{
++	K2Strip& k = m_k2_strip;
++	if (!k.texture || r.rempty())
++		return;
++
++	// The strip stays only if the write is provably elsewhere: an ordinary layout (a whole number of pages per row, the
++	// rectangle inside it, nothing running past the end of video memory) whose pages all lie before or after the strip.
++	// Pages are counted whole, since the order of the blocks within one depends on the format.
++	const GSVector2i& page = GSLocalMemory::m_psm[psm].pgs;
++	const u32 width = bw * 64;
++	if (width >= static_cast<u32>(page.x) && width % page.x == 0 && r.x >= 0 && r.y >= 0 && r.z <= static_cast<int>(width) && r.z <= 2048 && r.w <= 2048)
++	{
++		const u32 per_row = width / page.x;
++		const u32 first = (bp + (r.y / page.y * per_row + r.x / page.x) * 32) & ~31u; // depth formats reorder within 32 blocks
++		const u32 end = (bp + ((r.w - 1) / page.y * per_row + (r.z - 1) / page.x) * 32 + 31) | 31u;
++		if (end < GS_MAX_BLOCKS && (end < k.bp || first >= k.bp + k.bw * 32))
++			return;
++	}
++	k.Forget();
++}
++
++// The strip is at most one page row high (32 lines), and within a page row an address does not depend on the buffer
++// width. So (x, y) means the same texel to the copies (width of the scratch area) and to the tiles (width of the
++// picture), and one texture can stand for both. The usual copy still runs afterwards; this only adds a second one,
++// and changes nothing it reads from.
++void GSTextureCache::K2MirrorMove(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h)
++{
++	static const bool off = [] { const char* v = std::getenv("K2_SHARP_SHIMMER"); return v && v[0] == '0'; }();
++	constexpr int HEIGHT = 32; // one page row of 32-bit pixels
++	K2Strip& k = m_k2_strip;
++	const GSVector4i from(sx, sy, sx + w, sy + h);
++	const GSVector4i to(dx, dy, dx + w, dy + h);
++
++	// A copy far from the last one (in draws) starts a new chain: what the strip held may be stale.
++	const bool chained = k.texture && k.bp == DBP && GSState::s_n - k.draw <= 2;
++	const bool candidate = !off && SPSM == PSMCT32 && DPSM == PSMCT32 && w > 0 && h > 0 && dy + h <= HEIGHT && sx + w <= 2048 && dx + w <= 2048;
++
++	if (candidate && SBP == DBP)
++	{
++		// Shifting rows up within the strip, and only that: read top down, the console's copy never reads a row it has
++		// already written, so it equals this copy of a snapshot. Other overlaps depend on the order of the transfer.
++		if (chained && dx == sx && dy <= sy && !g_gs_renderer->m_env.TRXPOS.DIRY && k.Holds(from) && dx + w <= static_cast<int>(k.bw * 64))
++		{
++			const GSVector4i scaled = GSVector4i(GSVector4(from) * GSVector4(k.scale));
++			g_gs_device->CopyRect(k.texture, k.spare, scaled, scaled.x, scaled.y);
++			g_gs_device->CopyRect(k.spare, k.texture, scaled, static_cast<int>(dx * k.scale), static_cast<int>(dy * k.scale));
++			k.Add(to);
++			k.draw = GSState::s_n;
++			return;
++		}
++	}
++	else if (candidate && DBW < SBW && dx + w <= static_cast<int>(SBW * 64) && DBP + SBW * 32 <= GS_MAX_BLOCKS &&
++		// ... whose rows lie apart from the strip in video memory, so the copy never reads what it has written.
++		(SBP + ((sy + h - 1) / HEIGHT + 1) * SBW * 32 <= DBP || (SBP >= DBP + SBW * 32 && SBP + ((sy + h - 1) / HEIGHT + 1) * SBW * 32 <= GS_MAX_BLOCKS)))
++	{
++		// From the picture: a render target, at a higher resolution than the console's, wider than the scratch area.
++		Target* src = GetExactTarget(SBP, SBW, RenderTarget, SBP);
++		if (src && src->m_TEX0.TBP0 == SBP && src->m_TEX0.PSM == PSMCT32 && src->m_scale > 1.0f && src->m_scale == std::floor(src->m_scale) && from.rintersect(src->m_valid).eq(from) &&
++			!GetExactTarget(DBP, DBW, RenderTarget, DBP))
++		{
++			const int scale = static_cast<int>(src->m_scale);
++			const int tw = static_cast<int>(SBW * 64) * scale;
++			const int th = HEIGHT * scale;
++			if (!k.texture || k.texture->GetWidth() != tw || k.texture->GetHeight() != th)
++			{
++				K2ReleaseStrip();
++				k.texture = g_gs_device->CreateRenderTarget(tw, th, GSTexture::Format::Color, true);
++				k.spare = g_gs_device->CreateRenderTarget(tw, th, GSTexture::Format::Color, true);
++				if (!k.texture || !k.spare)
++				{
++					K2ReleaseStrip();
++					return;
++				}
++			}
++
++			src->UpdateIfDirtyIntersects(from);
++
++			const GSVector4i scaled(sx * scale, sy * scale, (sx + w) * scale, (sy + h) * scale);
++			if (src->m_texture->GetFormat() == k.texture->GetFormat() && sx >= 0 && sy >= 0 && dx >= 0 && dy >= 0 &&
++				scaled.z <= src->m_texture->GetWidth() && scaled.w <= src->m_texture->GetHeight())
++			{
++				if (src->m_rt_alpha_scale)
++				{
++					// The frame keeps its alpha doubled; the copy gets the game's values, the frame stays as it is.
++					const GSVector4 uv = GSVector4(scaled) / GSVector4(src->m_texture->GetSize()).xyxy();
++					const GSVector4 dst(dx * scale, dy * scale, (dx + w) * scale, (dy + h) * scale);
++					g_gs_device->StretchRect(src->m_texture, uv, k.texture, dst, ShaderConvert::RTA_DECORRECTION, Nearest);
++				}
++				else
++				{
++					g_gs_device->CopyRect(src->m_texture, k.texture, scaled, dx * scale, dy * scale);
++				}
++
++				if (!chained || k.bw != SBW || k.scale != src->m_scale)
++					k.Forget();
++				k.bp = DBP;
++				k.bw = SBW;
++				k.scale = src->m_scale;
++				k.Add(to);
++				k.draw = GSState::s_n;
++				return;
++			}
++		}
++	}
++
++	K2Written(DBP, DBW, DPSM, to);
++}
++
++GSTextureCache::Source* GSTextureCache::K2StripSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GSVector4i& coverage)
++{
++	const K2Strip& k = m_k2_strip;
++	if (!k.texture || TEX0.TBP0 != k.bp || TEX0.TBW != k.bw || TEX0.PSM != PSMCT32 || GSState::s_n - k.draw > 2 ||
++		(1u << TEX0.TW) < k.bw * 64 || TEX0.TH < 5 || // the game's own clamp or repeat must lie outside the strip
++		!k.Holds(coverage))
++	{
++		return nullptr;
++	}
++
++	InvalidateTemporarySource();
++	Source* src = new Source(TEX0, TEXA);
++	src->m_texture = k.texture;
++	src->m_shared_texture = true; // the strip stays ours
++	src->m_scale = k.scale;
++	src->m_unscaled_size = GSVector2i(static_cast<int>(k.bw * 64), 32);
++	src->m_valid_rect = coverage;
++	m_temporary_source = src;
++	return src;
++}
++
+ bool GSTextureCache::Move(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h)
+ {
++	K2MirrorMove(SBP, SBW, SPSM, sx, sy, DBP, DBW, DPSM, dx, dy, w, h);
++
+ 	if (SBP == DBP && SPSM == DPSM && !GSLocalMemory::m_psm[SPSM].depth && ShuffleMove(SBP, SBW, SPSM, sx, sy, dx, dy, w, h))
+ 		return true;
+ 
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureCache.h b/pcsx2/GS/Renderers/HW/GSTextureCache.h
+index 605fe1d..babd850 100644
+--- a/pcsx2/GS/Renderers/HW/GSTextureCache.h
++++ b/pcsx2/GS/Renderers/HW/GSTextureCache.h
+@@ -453,6 +453,27 @@ protected:
+ 	std::unordered_map<SurfaceOffsetKey, SurfaceOffset, SurfaceOffsetKeyHash, SurfaceOffsetKeyEqual> m_surface_offset_cache;
+ 
+ 	Source* m_temporary_source = nullptr; // invalidated after the draw
++
++	// Kessen II: the heat shimmer round fire copies a strip of the picture aside, shifts it and draws it back in
++	// 16x16 tiles. The place it is copied to is no render target, so the copy went through local memory at the
++	// console's resolution. These keep the same strip at the picture's resolution (see K2MirrorMove).
++	struct K2Strip
++	{
++		GSTexture* texture = nullptr;
++		GSTexture* spare = nullptr; // for copies within the strip
++		u32 bp = 0;                 // where the game puts it
++		u32 bw = 0;                 // the picture's buffer width, which the tiles are drawn with
++		float scale = 1.0f;
++		int x0[32] = {}, x1[32] = {}; // per line: the texels mirrored since the chain of copies began
++		u64 draw = 0;                 // GSState::s_n at the last copy
++
++		void Forget();
++		bool Holds(const GSVector4i& r) const;
++		void Add(const GSVector4i& r);
++	} m_k2_strip;
++
++	void K2MirrorMove(u32 SBP, u32 SBW, u32 SPSM, int sx, int sy, u32 DBP, u32 DBW, u32 DPSM, int dx, int dy, int w, int h);
++	void K2ReleaseStrip();
+ 	GSTexture* m_temporary_z = nullptr; // invalidated after the draw
+ 	TempZAddress m_temporary_z_info;
+ 
+@@ -604,6 +625,11 @@ public:
+ 
+ 	/// Invalidates a temporary source, a partial copy only created from the current RT/DS for the current draw.
+ 	void InvalidateTemporarySource();
++
++	/// Kessen II: the shimmer's strip as the texture of this draw, or nullptr for the usual lookup.
++	Source* K2StripSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GSVector4i& coverage);
++	/// Kessen II: video memory was written by something the strip does not mirror.
++	void K2Written(u32 bp, u32 bw, u32 psm, const GSVector4i& r);
+ 	void SetTemporaryZ(GSTexture* temp_z);
+ 	GSTexture* GetTemporaryZ();
+ 	TempZAddress GetTemporaryZInfo();
