@@ -38,6 +38,8 @@
 #include "kessen2_overrides.h"
 #include "launcher.h"
 #include "updater.h"
+#include "boot_elf.h"
+#include "sysinfo.h"
 #include "player.h"
 #include "settings.h"
 #include "ai_hud.h"
@@ -502,6 +504,26 @@ int main(int argc, char *argv[])
     };
     if (opt.checkJapaneseVoice)
         return kessen2::jpVoiceCheck(opt.iso, japaneseIso(kessen2::loadSettings().japaneseDisc));
+    if (std::filesystem::is_regular_file(opt.iso, ec) && !std::filesystem::is_regular_file(opt.elf, ec))
+    {
+        // A player has only the disc image: read the boot ELF from it, once, into the program folder.
+        const std::filesystem::path dest = kessen2::exeDir() / "game" / "disc" / "SLUS_202.75";
+        if (std::filesystem::is_regular_file(dest, ec) && std::filesystem::is_directory(dest.parent_path() / "MODULES", ec))
+            opt.elf = dest;
+        else
+        {
+            std::string err, warn;
+            if (kessen2::extractBootElf(opt.iso, dest, err, warn))
+            {
+                opt.elf = dest;
+                std::cout << "[kessen2] boot program read from the disc image" << std::endl;
+                if (!warn.empty())
+                    std::cout << "[kessen2] WARNING: " << warn << std::endl;
+            }
+            else
+                std::cerr << "[kessen2] " << err << "\n";
+        }
+    }
     if (!std::filesystem::is_regular_file(opt.iso, ec) || !std::filesystem::is_regular_file(opt.elf, ec))
     {
         std::cerr << "[kessen2] need the disc image (" << opt.iso.string() << ") and the boot ELF ("
@@ -528,7 +550,7 @@ int main(int argc, char *argv[])
         if (kessen2::winStdoutIsConsole())
             kessen2::winRedirectLog(kessen2::exeDir() / "logs" / "kessen2.log");
         kessen2::Settings s = kessen2::loadSettings();
-        std::cout << "[kessen2] version " << kessen2::versionString() << std::endl;
+        kessen2::logSystemInfo();
         kessen2::updaterCleanup();
         if (!opt.checkUpdates.empty())
             s.checkUpdates = opt.checkUpdates == "on";

@@ -44,8 +44,10 @@ Story movies, speeches and battle voices change; there are no English subtitles 
 Only reads from your discs are used: nothing on either disc is changed or copied into the project.
 
 ## Improvements over the original
-Widescreen, up to 8x resolution, smooth 60 pictures, more soldiers in battle, sharper maps, movies, textures
-and HUD, better sound, keyboard and mouse. The full list is in [docs/improvements.md](docs/improvements.md).
+Widescreen, up to 8x resolution, more soldiers in battle, sharper maps, movies, textures and HUD, better sound,
+keyboard and mouse. Battles run at the game's own speed with steady 30 fps frames and an optional **Smooth 60**
+that draws in-between pictures without speeding up the game logic. The full list, including how battles were made
+fast and smooth, is in [docs/improvements.md](docs/improvements.md).
 
 ## Before and after
 Left: the original PS2 game (1x resolution, 4:3, original textures, no filtering). Right: this port (8x resolution,

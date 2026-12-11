@@ -1,0 +1,29 @@
+First public release: Kessen II (PS2, 2001) as a native Windows program, statically recompiled from your own disc. Windows only.
+
+- **Native, widescreen, sharp.** 16:9, 16:10, 21:9 or 32:9 with the HUD, map, march arrows and place names moved to match; 1x to 8x resolution (default 6x); FXAA or SMAA; 16x anisotropic filtering; gentle sharpening; finer 3D depth that stops armour flicker.
+- **Battles at the game's own speed.** Steady 30 fps frames (profiling and timing fixes took battles from about 19 to about 28-30 game frames a second, with no stutter from late VBlanks), more soldiers kept in 3D (to 9,000 units, up to 70 models), and **Smooth 60**: in-between pictures for soldiers, generals and ships, so the picture is 60 per second while the game logic still runs at 30. Nothing moves faster than on the PS2.
+- **Made on your PC from your disc:** HD textures (4x) and sharper movies (all 85) are off by default; sharp maps and place names come with the HD textures; the sharper battle HUD and smooth menu text are settings you can switch.
+- **Sound.** PCSX2's sound chip emulation (reverb and noise), a fix for battle music that fell silent after a few fights, and fixed movie sound gaps.
+- **Japanese voices** from your own Japanese disc (SLPM-65015): see the README.
+- **Keyboard and mouse** as a controller, rebindable; Xbox or PlayStation button pictures; memory card backups at every start.
+- **Launcher, updater, logs.** A launcher for every setting; the program checks GitHub for a newer release and asks before installing (SHA-256 checked, old files kept as `.old`, off with `check_updates = off`); every log starts with a block describing your PC, with no user or device names.
+- **RecompLauncher** is supported (`recomplauncher.json`, optional Japanese disc input).
+
+### Known issues
+- The Meteor Shower attack has a short hitch at its end. It is the game's own work volume, not a stall, and not Smooth 60.
+- Smooth 60 needs Direct3D 11 and costs some CPU in the heaviest battles; turn it off if a battle drops below 30.
+- Windows 10/11 64-bit only. No Linux build: the toolkit path used here is Windows-only. Steam Deck/Proton is untested.
+- The first start prepares things from your disc and takes a while. The optional extras (movies about 15 minutes and 6 GB, textures and the HUD upscaler need a 45 MB download) take longer.
+- Japanese voices have no English subtitles.
+- The updater had only a short test.
+
+### Downloads
+- **Windows** (10/11, 64-bit, Direct3D 11): `Kessen2PC-1.0.0-Windows-x64.zip`
+
+You need your own US Kessen II disc (SLUS-20275) as an `.iso`. This download contains no game data. Updating: the program (or RecompLauncher) offers new releases itself; your settings, saves and game files stay.
+
+Tested on: **[fill in: CPU, GPU, Windows version]**. VirusTotal: **[fill in after the scan]**.
+
+**AI-assisted:** the code was written by Claude (Anthropic's AI, via Claude Code), directed and play-tested by nacholuver1.
+
+SHA-256: win64 zip **[fill in after the final package]**

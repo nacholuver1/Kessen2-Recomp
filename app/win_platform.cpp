@@ -1,4 +1,5 @@
 #include "win_platform.h"
+#include "sysinfo.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -10,6 +11,8 @@
 #include <cstdio>
 #include <io.h>
 #include <iostream>
+#include <mutex>
+#include <string>
 #include <thread>
 
 namespace kessen2
@@ -100,6 +103,57 @@ namespace kessen2
                GetFileType(h) == FILE_TYPE_UNKNOWN;
     }
 
+    namespace
+    {
+        // Masks user names in every line that reaches the log through the C++ streams: whole lines are held until
+        // the newline, masked (maskUserNames), then written on.
+        class MaskBuf : public std::streambuf
+        {
+        public:
+            explicit MaskBuf(std::streambuf *sink) : sink_(sink) {}
+
+        protected:
+            int_type overflow(int_type c) override
+            {
+                if (c == traits_type::eof())
+                    return traits_type::not_eof(c);
+                std::lock_guard<std::mutex> lock(m_);
+                line_ += char(c);
+                if (c == '\n')
+                    flushLine();
+                return c;
+            }
+            std::streamsize xsputn(const char *s, std::streamsize n) override
+            {
+                std::lock_guard<std::mutex> lock(m_);
+                for (std::streamsize i = 0; i < n; ++i)
+                {
+                    line_ += s[i];
+                    if (s[i] == '\n')
+                        flushLine();
+                }
+                return n;
+            }
+            int sync() override
+            {
+                std::lock_guard<std::mutex> lock(m_);
+                return sink_->pubsync();
+            }
+
+        private:
+            void flushLine()
+            {
+                const std::string out = maskUserNames(line_);
+                sink_->sputn(out.data(), std::streamsize(out.size()));
+                sink_->pubsync();
+                line_.clear();
+            }
+            std::streambuf *sink_;
+            std::mutex m_;
+            std::string line_;
+        };
+    }
+
     void winRedirectLog(const std::filesystem::path &file)
     {
         std::error_code ec;
@@ -134,7 +188,9 @@ namespace kessen2
         std::ios::sync_with_stdio(true);
         // 2026-12-01: after the redirect only cerr reached the file (cout lines were lost); cout now writes through
         // cerr's buffer, which is the stream that is known to arrive.
-        std::cout.rdbuf(std::cerr.rdbuf());
+        static MaskBuf mask(std::cerr.rdbuf());
+        std::cerr.rdbuf(&mask);
+        std::cout.rdbuf(&mask);
         std::fputs("[kessen2] log opened\n", stdout);
         std::fflush(stdout);
         std::thread([]
