@@ -1,18 +1,19 @@
 diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
 --- a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
 +++ b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
-@@ -70,6 +70,34 @@ static bool KzTexelCentreQuads(const GSVertex* v, const u16* index, u32 tail, in
+@@ -70,6 +70,36 @@ static bool KzTexelCentreQuads(const GSVertex* v, const u16* index, u32 tail, in
  	return matched != 0;
  }
  
-+// Kessen II PC: the battle HUD's dragon name plate is a nearest-filtered 2D sprite 200 texels wide, about one texel
-+// per pixel, from U 0.5 to 200.5. Mirrored (the right-hand general), its first column samples texel 200, which
-+// belongs to the next piece on the HUD sheet: a short line beside the dragon's nose. Only the mirrored plate is
-+// trimmed: its edge past U 200 is cut off, position and U together, so the other pixels sample as before.
++// Kessen II PC: the battle HUD's dragon name plate is a nearest-filtered 2D sprite of the sheet's texels 0 to 200.
++// The right-hand general's is drawn flipped (X reversed, U 0.5 to 199.5), and RoundSprite then stretches U to 201,
++// so its left edge shows texel 200, which belongs to the next piece on the HUD sheet: a short line beside the
++// dragon's nose. Only the flipped plate is trimmed: its edge past U 200 is cut off, position and U together. wide_2d
++// may have narrowed it, so the position moves in proportion.
 +static void KzTrimNamePlate(GSVertex* v, const u16* index, u32 tail)
 +{
-+	// RoundSprite moves U and V by up to half a texel before this, hence the slack.
-+	constexpr int top = 32 * 16 + 8, height = 72 * 16, width = 200 * 16, limit = width - 1, slack = 16;
++	// slack: RoundSprite has moved U and V by up to a texel before this.
++	constexpr int top = 32 * 16 + 8, height = 72 * 16, width = 200 * 16, limit = width - 1, slack = 24;
 +	for (u32 i = 0; i + 2 <= tail; i += 2)
 +	{
 +		GSVertex& a = v[index[i]];
@@ -25,9 +26,10 @@ diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRe
 +		GSVertex& end = (a.U > b.U) ? a : b;
 +		const GSVertex& other = (a.U > b.U) ? b : a;
 +		const int wide = static_cast<int>(other.XYZ.X) - static_cast<int>(end.XYZ.X);
-+		if (std::abs(wide - (u1 - u0)) > 1) // not mirrored, or not at this scale
++		if (wide <= 0) // not flipped
 +			continue;
-+		const int cut = end.U - limit;
++		const int du = u1 - u0;
++		const int cut = ((end.U - limit) * wide + du / 2) / du;
 +		end.XYZ.X = static_cast<u16>(end.XYZ.X + cut);
 +		end.U = static_cast<u16>(limit);
 +	}
@@ -36,7 +38,7 @@ diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRe
  void GSRendererHW::SetTCOffset()
  {
  	m_userhacks_tcoffset_x = std::max<s32>(GSConfig.UserHacks_TCOffsetX, 0) / -1000.0f;
-@@ -8350,6 +8378,11 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt,
+@@ -8350,6 +8380,11 @@ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt,
  		m_conf.ps.automatic_lod = 1;
  	}
  
