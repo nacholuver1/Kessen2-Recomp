@@ -12,6 +12,7 @@
 #include "game_overrides.h"
 #include "ps2_runtime.h"
 #include "ps2_runtime_macros.h"
+#include "ps2_stubs.h"
 #include "runtime/ps2_memory.h"
 
 #include <atomic>
@@ -687,6 +688,12 @@ namespace
         std::cout << "[kessen2] override sceVu0MulMatrix 0x127928 (PS2 floats): "
                   << (runtime.replaceFunction(0x00127928u, mulMatrix) ? "installed" : "FAILED") << std::endl;
         kessen2::installVu0Ps2(runtime);
+        // The IOP heap's init and allocate calls are the toolkit's host stand-ins, but its free (0x111618, also behind
+        // sceSifFreeIopHeap 0x111690) was left to the game's own code, which sees the heap as never started and frees
+        // nothing. Each movie then leaked a buffer until the sound driver's music buffer no longer fit (no battle music).
+        std::cout << "[kessen2] override sceSifFreeSysMemory 0x111618 (host IOP heap): "
+                  << (runtime.replaceFunction(0x00111618u, ps2_stubs::sceSifFreeSysMemory) ? "installed" : "FAILED")
+                  << std::endl;
         if (g_xScale != 1.0f)
         {
             g_projectionOriginal = runtime.hasFunction(kProjectionBuilder) ? runtime.lookupFunction(kProjectionBuilder) : nullptr;
