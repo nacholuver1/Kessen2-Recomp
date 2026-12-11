@@ -57,10 +57,36 @@ Status 2026-12-11: DESIGN ONLY, nothing built. Decision by the user: source-only
 - Disk: generated sources about GBs; build in a temp folder and delete after the DLLs are linked.
 - Equivalence proof: build both ways, run the same replay, compare VBlank-stamped screenshot hashes and perf lines.
 
+## Review 2026-12-11 (Codex and Fable) and what changed
+Both agreed the route is right and the first step was wrong: a 50-function DLL spike proves only what Crimson Skies
+already proved, and measures neither compile time nor fps. Accepted changes:
+- Kill experiments first (below), with the pass bar written before the run.
+- `-O1` is unevidenced: Crimson Skies uses `-O2 -march=x86-64-v2`. Treat the flag as a variable (O1 vs O2).
+- The slim header is bigger than "stdint + immintrin": generated code uses `std::memcpy` (42,798 sites), `std::signbit`,
+  `SignalException`, `handleBreak`, `executeVU0`; the macros use `<cmath>`, `<bit>`, `bit_cast`, `countl_zero`. Rewrite
+  as builtins with care (float slow paths). `Ps2HostApi` is a frozen ABI: version it, assert layouts on both sides.
+- "Function map" is really 115 configs: resident `kessen2.toml` (stubs, entry points, `[patches]`, instructions) plus 114
+  overlay sets. `PATCHES` hold original instruction words (game bytes) and function names drive HLE binding. The user must
+  decide on that real artifact, not on "address, size, name". First test whether PS2Recomp's own analyzer reproduces the
+  Ghidra result well enough to drop the map entirely. Hash `LINKDATA.BNS` too, not only the boot ELF.
+- Equivalence test was confounded (compiler + header + dispatch at once). Needs an A/A control (same build twice),
+  guest-RAM hashes at fixed VBlanks in menu and movie stretches, `hle_audit` and `--selftest`; fps as three arms in ABBA
+  order (MSVC static, Clang static, Clang DLL).
+- Make Clang-DLL the default developer test path once proven, so tests validate what players run.
+- Timing must allow for a slow disk, Defender scanning, RAM per job; reconcile "~1,120 units" with 34,222 files at batch 64
+  (about 535 batches).
+- Removed: the shared cache of compiled objects (it would distribute game code); porting Python tools to C++ before
+  go/no-go. A local cache keyed by inputs, flags and tool versions, published atomically, is fine.
+- Added: build resident code first and overlays in the background or on first load; check `app/jp_voice.cpp` that the
+  Japanese disc is voice data only; package from an explicit allowlist (a size check misses small game DLLs).
+
 ## Order of work
-1. Spike: slim ABI header + Clang compile of 50 functions into a DLL, call them from the exe (go/no-go on design).
-2. Full Clang build of all sets from the current `generated/`, timing on 4 and 8 cores, replay equivalence.
-3. Function map export + recompiler run on a clean folder from the ISO only; compare against `generated/` (byte equal
-   after the same recompiler version).
-4. First-start UI, stamps, error messages, updater skip list, `recomplauncher.json`, packaging, clean-folder test.
-5. Codex and Fable review; only then a binary release.
+0. **Kill experiments, no game launch:** (a) Crimson Skies' `clang.exe` in MSVC-compatible mode on the existing headers:
+   ~20 random unity batches plus the largest registrar, `-O1` and `-O2`, one job; record seconds and peak RAM; extrapolate.
+   BAR (set before the run): over ~30 min on 8 cores, or over ~2 GB per job, means redesign (lazy overlays, smaller
+   batches) before anything else. (b) Clean-folder regeneration from the ISO with the committed inputs: resident set and
+   one hard overlay, byte-equal to `generated/`; and PS2Recomp's analyzer against the Ghidra baseline.
+1. Clang-built static library in the existing exe (no ABI change): fps and A/A-controlled equivalence.
+2. Slim header and DLLs (only if 0 and 1 pass).
+3. First-start UI, stamps, errors, updater skip list, launcher manifest, allowlist packaging, clean-folder test.
+4. Codex and Fable review; only then a binary release.
