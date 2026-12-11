@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Kessen2PC VERSION 0.0.1 LANGUAGES C CXX)
+project(Kessen2PC VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,11 +25,19 @@ if(NOT K2_GENERATED_SOURCES)
                         "(docs/research.md, 'Analysis pipeline').")
 endif()
 
+# Version from one place (project VERSION): the log line, the updater and the exe's VERSIONINFO.
+set(K2_RC "")
+if(WIN32)
+    string(REPLACE "." "," K2_VERSION_COMMAS "${PROJECT_VERSION}.0")
+    configure_file("${CMAKE_SOURCE_DIR}/app/kessen2.rc.in" "${CMAKE_BINARY_DIR}/kessen2.rc" @ONLY)
+    set(K2_RC "${CMAKE_BINARY_DIR}/kessen2.rc")
+endif()
 add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp app/input_record.cpp app/selftest.cpp app/mouse_pad.cpp
     app/hle_audit.cpp app/vu0_ps2.cpp app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
     app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/fig_engine2.cpp app/flip_counter.cpp app/timeline_log.cpp
     app/ee_sampler.cpp app/settings.cpp app/player.cpp app/launcher.cpp app/win_platform.cpp app/frame_stats.cpp app/early_env.cpp
-    app/ai_hud.cpp app/hd_textures.cpp app/hd_textures_disc.cpp app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp)
+    app/ai_hud.cpp app/hd_textures.cpp app/hd_textures_disc.cpp app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp app/updater.cpp ${K2_RC})
+set_source_files_properties(app/updater.cpp app/main.cpp PROPERTIES COMPILE_DEFINITIONS "K2_VERSION=\"${PROJECT_VERSION}\"")
 add_library(k2_generated STATIC ${K2_GENERATED_SOURCES})
 target_include_directories(k2_generated PUBLIC "${K2_GENERATED_DIR}")
 target_link_libraries(k2_generated PUBLIC ps2_runtime)

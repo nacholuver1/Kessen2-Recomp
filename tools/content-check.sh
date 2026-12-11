@@ -33,7 +33,13 @@ check_file() {
     esac
     [ -f "$f" ] || { report "$name" "could not be read"; return; }
     size=$(wc -c < "$f" | tr -d ' ')
-    [ "$size" -gt "$MAX_BYTES" ] && { report "$name" "larger than 5 MB ($size bytes)"; return; }
+    if [ "$size" -gt "$MAX_BYTES" ]; then
+        # An unpacked release (K2_RELEASE_BIG set by tools/package-release.py) may hold our exe and the named
+        # runtime DLLs above 5 MB; nothing else. The exe is compiled code, not generated source. (User-approved 2026-12-11.)
+        big_ok=0
+        for ok in $K2_RELEASE_BIG; do [ "${name##*/}" = "$ok" ] && big_ok=1; done
+        [ "$big_ok" = 1 ] || { report "$name" "larger than 5 MB ($size bytes)"; return; }
+    fi
     magic=$(head -c 4 "$f" | od -An -c | tr -d ' \n')
     [ "$magic" = "177ELF" ] && { report "$name" "ELF executable"; return; }
     if [ "$size" -gt 32774 ] && [ "$(dd if="$f" bs=1 skip=32769 count=5 2>/dev/null)" = "CD001" ]; then

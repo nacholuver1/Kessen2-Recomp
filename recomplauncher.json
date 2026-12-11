@@ -9,10 +9,19 @@
       "formats": [{ "type": "file", "extensions": ["iso"] }],
       "check": { "iso9660": "SLUS_202.75" }
     }
+    ,{
+      "id": "japanese_disc",
+      "label": "Optional: your Japanese Kessen II disc (SLPM-65015), for Japanese voices.",
+      "help": "Dump your own Japanese disc to an .iso. Without it the game plays with English voices.",
+      "role": "disc",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "iso9660": "SLPM_650.15" }
+    }
   ],
   "start": {
     "program": ["kessen2.exe"],
-    "args": ["--no-launcher", "--iso", "{input:game}"]
+    "args": ["--no-launcher", "--no-update-check", "--iso", "{input:game}", "--japanese-iso={input:japanese_disc}"]
   },
   "prepare": {
     "program": ["kessen2.exe"],

@@ -280,6 +280,7 @@ namespace kessen2
             else if (k == "battle_hud" && (v == "ai" || v == "sharp" || v == "original"))
                 s.battleHud = v;
             else if (k == "card_backup" && parseBool(v, b)) s.cardBackup = b;
+            else if (k == "check_updates" && parseBool(v, b)) s.checkUpdates = b;
             else if (k == "launcher" && parseBool(v, b)) s.launcher = b;
             else if (k == "mouse" && parseBool(v, b)) s.mouse = b;
             else if (k == "mouse_moves" && (v == "right_stick" || v == "left_stick")) s.mouseRightStick = v == "right_stick";
@@ -346,6 +347,7 @@ namespace kessen2
           << "button_icons = " << s.buttonIcons << "      # auto (matches the controller), playstation, xbox (sharp redrawn), original\n"
           << "menu_font = " << s.menuFont << "          # dialog and prompt text: sharp (redrawn smooth), original\n"
           << "battle_hud = " << s.battleHud << "          # battle HUD: ai (redrawn lettering, frames upscaled on this PC), sharp (lettering only), original\n"
+          << "check_updates = " << (s.checkUpdates ? "on" : "off") << "      # at start, ask GitHub whether a newer release exists (you are asked before anything is installed)\n"
           << "card_backup = " << (s.cardBackup ? "on" : "off") << "          # copy the memory card to backups\\ at each start\n"
           << "launcher = " << (s.launcher ? "on" : "off") << "              # show the launcher at start (--launcher shows it anyway)\n"
           << "ee_loop_cycles = " << s.eeLoopCycles << "         # advanced: guest cycles per loop step, 1 to 64 (32 = old timing)\n"

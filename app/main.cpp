@@ -37,6 +37,7 @@
 #include "input_script.h"
 #include "kessen2_overrides.h"
 #include "launcher.h"
+#include "updater.h"
 #include "player.h"
 #include "settings.h"
 #include "ai_hud.h"
@@ -86,7 +87,7 @@ namespace
         // Player options (command line overrides kessen2.ini for this run)
         bool gsSet = false, spu2Set = false, replay = false;
         int launcher = -1;                 // -1 as the settings say, 0 --no-launcher, 1 --launcher
-        std::string aspectText, display, movies, hdTextures, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, farSoldiers, smooth60, vsync, wide2d, sharpening, buttonIcons, menuFont, battleHud;
+        std::string aspectText, display, movies, hdTextures, aiMovies, fpsCounter, rumble, cardBackup, presentNewOnly, fineDepth, farSoldiers, smooth60, checkUpdates, vsync, wide2d, sharpening, buttonIcons, menuFont, battleHud;
         std::string voice;                  // english or japanese
         std::filesystem::path japaneseIso;
         bool checkJapaneseVoice = false;    // --check-japanese-voice: compare every clip, then exit
@@ -122,6 +123,10 @@ namespace
             {
                 opt.selfTest = true;
             }
+            else if (a.rfind("--japanese-iso=", 0) == 0) // the form RecompLauncher passes an optional input in
+                opt.japaneseIso = a.substr(15);
+            else if (a == "--no-update-check")
+                opt.checkUpdates = "off";
             else if (a == "--launcher" || a == "--no-launcher")
             {
                 opt.launcher = a == "--launcher" ? 1 : 0;
@@ -140,7 +145,7 @@ namespace
                     return false;
                 }
             }
-            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--hd-textures" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--far-soldiers" || a == "--sharpening" || a == "--button-icons" || a == "--menu-font" || a == "--battle-hud" || a == "--smooth-60" || a == "--vsync" || a == "--wide-2d" ||
+            else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--hd-textures" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--far-soldiers" || a == "--sharpening" || a == "--button-icons" || a == "--menu-font" || a == "--battle-hud" || a == "--smooth-60" || a == "--check-updates" || a == "--vsync" || a == "--wide-2d" ||
                      a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
             {
                 const char *v = next();
@@ -169,6 +174,8 @@ namespace
                     ok = onOff(opt.vsync);
                 else if (a == "--smooth-60")
                     ok = onOff(opt.smooth60);
+                else if (a == "--check-updates")
+                    ok = onOff(opt.checkUpdates);
                 else if (a == "--wide-2d")
                     ok = onOff(opt.wide2d);
                 else if (a == "--sharpening")
@@ -354,7 +361,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-8] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-8] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--check-updates on|off|--no-update-check] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -521,6 +528,12 @@ int main(int argc, char *argv[])
         if (kessen2::winStdoutIsConsole())
             kessen2::winRedirectLog(kessen2::exeDir() / "logs" / "kessen2.log");
         kessen2::Settings s = kessen2::loadSettings();
+        std::cout << "[kessen2] version " << kessen2::versionString() << std::endl;
+        kessen2::updaterCleanup();
+        if (!opt.checkUpdates.empty())
+            s.checkUpdates = opt.checkUpdates == "on";
+        if (kessen2::updaterCheckAndApply(s.checkUpdates)) // started the new version: this one ends
+            return 0;
         if (opt.launcher == 1 || (opt.launcher == -1 && s.launcher))
         {
             if (!kessen2::runLauncher(s))

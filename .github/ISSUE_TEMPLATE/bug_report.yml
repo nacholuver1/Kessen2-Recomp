@@ -1,0 +1,39 @@
+name: Bug report
+description: Something looks, sounds or plays wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not attach game files or disc images.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in the launcher or the first line of the log.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Where in the game, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to repeat it
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Paste the log file (it starts with a block describing your PC, with no personal names).
+      render: text
+  - type: checkboxes
+    id: own
+    attributes:
+      label: Checks
+      options:
+        - label: I used my own disc dump and attached no game data.
+          required: true
