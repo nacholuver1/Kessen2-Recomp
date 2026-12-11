@@ -181,3 +181,145 @@ The user approved committing the function rows. `analysis/rows/resident.csv`, `a
 `analysis/rows/manifest.json` (boot ELF SHA-256, SHA-256 of each of the 114 overlay files, SHA-256 of each row file) are tracked.
 `tools/content-check.sh` now enforces the exact `Name,Start,End,Size` row schema under `analysis/rows/` and refuses any
 other file there. The first-start build must refuse a row set whose manifest hashes do not match the player's ISO.
+
+## Step 1 design (written 2026-12-11 BEFORE any build or run; Sonnet implementer)
+
+**Question:** does Clang-compiled game code (same generated sources, same headers, no ABI change) run as fast as the
+MSVC `/O2` build, and does it compute the same thing? Only after yes does step 2 (slim header, DLLs) make sense.
+
+**Build.** `tools/build_game_clang.py` compiles the existing `generated/*.cpp` (resident), each `generated/ovl/NNN` set
+and `generated/audit` with Crimson Skies' `clang.exe` into static libs under `out/clang-game/` (unity batches of 64 as
+CMake does, N jobs at BELOW_NORMAL priority). A separate CMake build dir `out/kessen2-clang` is configured with
+`-DK2_CLANG_GAME_DIR=out/clang-game`: `k2_generated`, `k2_ovl_NNN` and `k2_audit` become IMPORTED libs from that folder; every
+other target (runtime, app) is compiled by MSVC exactly as in `out/kessen2`. `out/kessen2` is not touched. Same
+defines as MSVC (`PS2_RUNTIME_LOGS=1`, `PS2X_ENABLE_IOP_RPC_TRACE=1`, `NDEBUG`, `-fms-runtime-lib=dll`), same include dirs.
+No file under `external/PS2Recomp` or any header changes (guard: `git diff --stat external/` identical before/after).
+**Flags:** main arm `-O2 -march=x86-64-v2 -fno-fast-math` (clang default is no fast-math; stated so it stays so, and
+`-ffp-contract=off` so no FMA, matching MSVC's non-contracted /fp:precise float results). O1 only if O2 fails a bar.
+Note: MSVC arm is `/O2` with default /arch (SSE2); v2 adds SSE4.2/popcnt only, no FMA, so results should be bit-equal.
+
+**Arms** (DLL arm is step 2): M = MSVC static (`out/kessen2` exe, built from the current tree), C = Clang static
+(`out/kessen2-clang`). Both exes are built from the same source commit/tree (uncommitted `app/fig_helper.cpp` is in both).
+
+**Equivalence checks (all on identical throwaway settings and the same replay, cards backed up and restored):**
+1. `--selftest` and the `hle_audit` (it runs the audit set; the audit set is Clang-compiled in C): pass/fail counts must be equal
+   to M's (M's counts are the baseline; both must show 0 mismatches beyond M's known ones).
+2. Guest-RAM hash at fixed VBlanks: `--seconds`-bounded runs of a replay through the title menu and the opening movie stretch;
+   hash of the 32 MB guest RAM at VBlank 600, 1800, 3000 (if the existing exit-dump switch can't do mid-run hashes, an
+   env-gated checkpoint hash in a .cpp, not a header). PASS: M vs C equal where the **A/A control (M twice) is also equal**.
+   If A/A itself differs (non-determinism: threads, audio timing), compare only the words that are stable in A/A and
+   report the share excluded; screenshot hashes at the same VBlanks are the second, weaker check.
+3. On-course proof for every run: scene/overlay-load sequence equal to the recording's, per SOP.
+**Equivalence bar:** every checked hash equal between C and M wherever A/A is equal; selftest/audit counts equal. Any other
+difference = FAIL until traced (Clang miscompile vs UB in generated code) before step 2.
+
+**Speed:** per SOP, test under strain with `PS2X_PERF_LOG=1`. Replay = the existing battle/volley replay chosen for the
+game thread being the limit (28 fps scenes), game on 4 cores + SMT / small window. Order **A B B A** inside one session
+(M C C M), then A/A control (M M) for run-to-run noise, 4 + 2 runs of ~100 s each; metric = median guest-VBlank-paced host fps
+after a 20 s settle, plus 5th percentile and `[perf:ee]` game-thread share. **Bars (set now):** C median fps >= 0.95 x M
+(deltas under 5% are noise) = PASS; 0.90-0.95 = marginal (try O1/PGO-free alternatives, report); < 0.90 = FAIL. The A/A
+spread sets the noise floor: if |M-M| > 3% the batch is repeated once and the bar is judged against the larger spread.
+Build bar: Clang full build <= 15 min at 8 jobs (step 0 predicted 6) and every batch exits 0.
+
+**Review:** Codex review of the build tool and CMake change (they affect which code the exe runs) and independent
+examination of equivalence data; no change to recompiler, renderer or timing code.
+
+**Launches needed (ask first):** about 6 speed runs x ~2 min (+ 4 equivalence/selftest runs of ~1-2 min); hands off during runs.
+
+**Speed metric restated 2026-12-11 18:15, BEFORE the speed runs it governs.** The fps bar proved unmeasurable: MSVC holds
+60.0 guest VBlanks/s (median, 5th pct 59.8) on this replay with the game on 8 logical cores (4 runs) and on 2 (1 run), so
+both arms would sit at the cap. Replacement (same replay, deterministic: see equivalence below): CPU seconds of the busiest
+thread (the EE game thread) and of the whole process, sampled at 50 s and 110 s of each 120 s run (the battle stretch from
+about VBlank 3000), no affinity limit. Order M C C M M C (ABBA plus a second pair). PASS: Clang median game-thread CPU <=
+1.05 x MSVC; 1.05-1.10 marginal; > 1.10 FAIL. The MSVC spread across its runs is reported as the noise floor.
+
+## Step 1 results (2026-12-11, Sonnet then Opus; runs approved by the user; scratch in `work/s1`, gitignored)
+
+### Build
+`tools/build_game_clang.py` + CMake option `K2_CLANG_GAME_DIR` (build dir `out/kessen2-clang`; `out/kessen2` untouched).
+Full Clang build of all 1,114 unity batches (resident 535, 113 overlay sets, audit set) at 8 jobs, BELOW_NORMAL:
+**464-482 s over four builds (bar 15 min: PASS)**; the step 0 estimate was 6 min. Linking the exe adds about 1 min (MSVC).
+
+Two problems on the way, both relevant to the player-side design:
+1. **The Crimson Skies `clang.exe` has no resource headers** (`lib\clang\23\include` is absent). Clang then took MSVC's
+   `<intrin.h>`, which only declares the intrinsics, and every `_mm_*` call became an unresolved external (about 30
+   distinct symbols, 1,100 sites each). Clang 19 (VS) and 21 (Android NDK) header sets do not compile with clang 23
+   (removed builtins). A Clang 23 resource folder (copied from another local LLVM 23 toolchain to `work/s1/clang-res`,
+   16 MB, Apache-2.0 WITH LLVM-exception) fixes it via `-resource-dir`. **The first-start package must ship the matching
+   resource headers with clang.** Step 0's timings were taken without them (they still compiled: declarations only), so
+   they slightly understate the cost; the full build above is the real number.
+2. **`__m128i` return ABI mismatch.** MSVC returns `union __m128i` from the member function `PS2Runtime::Load128`
+   through a hidden pointer (`movdqu %xmm0,(%rdx); mov %rdx,%rax`); clang's vector `__m128i` is returned in xmm0.
+   Both mangle the same, so it links silently and the first guest 128-bit load crashed (access violation). Fix without
+   a header change: `app/clang_abi_shim.h`, force-included into every clang unit, redefines `READ128` to call
+   `k2_clang_load128` (`app/clang_abi_thunks.cpp`, MSVC-built, result through a pointer). `__m128i` by-value
+   arguments (`Store128`) are passed by pointer by both compilers (checked on a test file). The only other
+   `__m128`-typed functions with external linkage in the clang libs are the inline helpers `ps2_vadd/vsub/vmul/vslow`;
+   the exe's map shows them taken from clang objects, and no MSVC object defines or references them.
+   **Step 2 rule: the slim ABI header must have no `__m128`/`__m128i` by value in any function that crosses the
+   boundary, and inline vector helpers must be `static` (internal linkage), not `inline`.**
+
+### Equivalence: PASS (exact)
+Replay `work/runan-play3.rec` from its card (title menus, story scene, battle), 90 s, guest RAM (32 MB) dumped at
+VBlanks 1173, 1201, 1801, 2401, 3001, 3601 (`PS2X_RAM_DUMP_AT`); two MSVC runs (M1, M2) and two Clang runs (C1, C2).
+- C1 and C2 are bit-identical to each other and **bit-identical to M2 in all 32 MB at all six points**.
+- M1 differed from M2 (and from C1/C2) by 182,699 words at the first point, falling to 12,449 at the last: M1 was the
+  first game start of the session. A later MSVC run (M3) equals M2 in all 32 MB at all six points, so the replay is
+  deterministic after a first start and M1 is a first-start effect (not traced). Where M1 = M2, Clang differs in 0 words.
+- After the review fixes the libraries were rebuilt (460 s) and re-checked: C3 = M2 = M3 exactly at all six points,
+  same overlay sequence, same selftest/audit result.
+- All runs stayed on course (overlay sequence 4, 2, 5 in every run, same screenshot counts).
+- `--selftest` (including the HLE audit, 45 functions, 460 cases): identical output for both exes except the host RAM
+  address; both show the same 5 known mismatching cases.
+
+### Speed: PASS (Clang faster)
+The fps bar was unmeasurable (both arms hold the 60 VBlank/s cap, see the restated metric). Game-thread CPU over the
+same 60 s of the replay (50-110 s), no affinity limit, order M C C M M C, one session:
+
+| arm | run 1 | run 2 | run 3 | median |
+|---|---|---|---|---|
+| MSVC game thread CPU-s | 24.95 | 25.02 | 25.31 | 25.02 |
+| Clang game thread CPU-s | 22.17 | 22.06 | 22.50 | 22.17 |
+| MSVC process CPU-s | 45.73 | 46.02 | 45.64 | 45.73 |
+| Clang process CPU-s | 42.41 | 42.64 | 42.50 | 42.50 |
+
+**Clang / MSVC = 0.886 on the game thread (-11%), 0.929 on the process.** MSVC spread 1.4%, Clang 2.0%: the gap is
+about 8x the noise. All six runs: guest VBlanks/s median 60.0 (5th pct 59.9), host fps 59.6 (59.5). Caveat (Codex
+review): the Clang arm also uses `-march=x86-64-v2` (SSE4.2, popcnt) where MSVC uses SSE2, and the runtime macros pick
+SSE4.1 paths under `__SSE4_1__`, so the gain is compiler plus ISA, not compiler alone. v2 is the flag set players would
+get, so it is the arm that decides; a `-march=x86-64` arm would split the two if that ever matters.
+
+### Review (Codex, 2026-12-11)
+Seven findings. Fixed: (1) `--resume` could mix stale objects: removed, every build is full into a fresh object folder,
+objects published by rename; (2) partly: CMake refuses `K2_CLANG_GAME_DIR` without MSVC x64; only the Release
+configuration of `out/kessen2-clang` is valid (Debug would mix /MDd with these /MD libraries) and the tool says so;
+(3) libraries from another generated tree: `BUILD.txt` records the SHA-256 of both registrars and CMake refuses a
+mismatch, `--only` removed; (5) define drift: CMake refuses the option unless both runtime log options are on, as the
+tool assumes; (6) archive via a response file and a temp name; (7) dead flag code removed, `--target` and
+`-fno-strict-aliasing` pinned. Recorded, not changed: (4) ISA confound, above. Open (Codex's note): the `handleSyscall`
+delay-slot path throws a host `std::runtime_error` through generated frames; no run exercised a C++ throw through a
+clang frame into MSVC's catch. Step 2 should add a selftest that forces it.
+Round 2 (four findings) and round 3 (five), all about the dev-only build path, fixed: CMake forces the configuration list to
+Release before `project()` and refuses a single-config build type other than Release (also an empty one) and any
+non-x64 MSVC; the tool takes an OS-held lock on the output folder (released even when killed), deletes `BUILD.txt`
+first, hashes every generated `.cpp`/`.h` before and after compiling (about 30 s each) and refuses to stamp if they
+changed, records the registrar hashes from the same digested tree, and publishes the stamp by rename. Rejected, with
+reasons: (a) CMake compares only the two registrar hashes, not the full digest, so a hand edit or a regeneration
+that keeps both registrars byte-identical links stale libraries (a full check costs 30 s per configure; this path is a
+developer A/B tool, and our pipeline regenerates whole sets); (b) a CMake link that starts while the tool is
+replacing archives can mix two builds (needs a developer running both at once). Neither exists on the step 2 player
+path, where one process owns generation, compilation and linking.
+Rounds 4-7 (eleven smaller findings) fixed as well: registrars as configure dependencies, per-process temp names,
+Release as a non-cached configuration list, `CMAKE_MSVC_RUNTIME_LIBRARY` other than the DLL CRT refused, UTF-8 for
+batch, response and stamp files, escaped glob prefixes, case-insensitive digest. Closed without change after round 7:
+brackets in the generated path break the project's own CMake globs (pre-existing, our path has none) and `/MT`
+smuggled into compiler flags (fails loudly with LNK2038, not silently).
+
+### Go / no-go for step 2: **GO**
+Clang 23 at `-O2 -march=x86-64-v2` builds the whole game in 8 min at 8 jobs, runs the replay bit-identical to MSVC
+(32 MB guest RAM at six points, selftest and HLE audit identical) and spends 11% less game-thread CPU. Carry into step 2:
+ship clang's resource headers with clang; no `__m128`/`__m128i` by value across the ABI boundary and `static` inline
+vector helpers; a selftest forcing a C++ throw through a clang frame; time the slim-header build (it should be faster:
+no MSVC STL or Windows SDK headers).
+The Japanese disc plays no part in the build (it only replaces disc reads for voices at run time, `app/jp_voice.cpp`),
+so players without it can build; confirmed in the code, not yet in a clean-folder first start.
