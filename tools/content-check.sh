@@ -32,6 +32,19 @@ check_file() {
             report "$name" "file named like game data"; return ;;
     esac
     [ -f "$f" ] || { report "$name" "could not be read"; return; }
+    case "/$name" in
+        */analysis/rows/*)
+            # Function-row files (addresses only, user-approved 2026-12-11): every line must be exactly the row
+            # schema, or the manifest. Anything else here is refused.
+            case "$name" in
+                *.json) [ "$(basename "$name")" = manifest.json ] || { report "$name" "unexpected file in analysis/rows"; return; } ;;
+                *.csv)
+                    if [ "$(head -n 1 "$f" | tr -d '')" != "Name,Start,End,Size" ] ||                        tr -d '' < "$f" | tail -n +2 | grep -q -v -E '^[A-Za-z0-9_.@]+,0x[0-9A-Fa-f]{8},0x[0-9A-Fa-f]{8},[0-9]+$'; then
+                        report "$name" "function-row file does not match the Name,Start,End,Size schema"; return
+                    fi ;;
+                *) report "$name" "unexpected file in analysis/rows"; return ;;
+            esac ;;
+    esac
     size=$(wc -c < "$f" | tr -d ' ')
     if [ "$size" -gt "$MAX_BYTES" ]; then
         # An unpacked release (K2_RELEASE_BIG set by tools/package-release.py) may hold our exe and the named

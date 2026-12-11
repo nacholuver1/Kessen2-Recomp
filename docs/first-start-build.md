@@ -175,3 +175,9 @@ case the first-start build needs Ghidra and cannot work for players.
 - 0(b) regeneration from the ISO with the committed script plus row inputs: **GO**.
 - Analyzer replaces Ghidra: **NO-GO**; rows must ship or be re-derived by a new tool.
 - Next: step 1 (Clang static library in the existing exe, fps and A/A-controlled equivalence), after the user rules on committing the rows.
+
+### Decision 2026-12-11: rows committed
+The user approved committing the function rows. `analysis/rows/resident.csv`, `analysis/rows/ovl/NNN.csv` (113) and
+`analysis/rows/manifest.json` (boot ELF SHA-256, SHA-256 of each of the 114 overlay files, SHA-256 of each row file) are tracked.
+`tools/content-check.sh` now enforces the exact `Name,Start,End,Size` row schema under `analysis/rows/` and refuses any
+other file there. The first-start build must refuse a row set whose manifest hashes do not match the player's ISO.
