@@ -146,6 +146,15 @@ namespace kessen2::wide2d
             write64(data + v.xyzAt, (reg & ~0xFFFFull) | static_cast<uint64_t>(std::clamp(raw, 0l, 0xFFFFl)));
         }
 
+        void writeXY(uint8_t *data, const Vertex &v, float x, float y)
+        {
+            writeX(data, v, x);
+            const uint64_t reg = read64(data + v.xyzAt);
+            const long raw = static_cast<long>((reg >> 16) & 0xFFFFu) + std::lround((y - v.y) * 16.0f);
+            write64(data + v.xyzAt,
+                    (reg & ~0xFFFF0000ull) | (static_cast<uint64_t>(std::clamp(raw, 0l, 0xFFFFl)) << 16));
+        }
+
         // A background tile reaching past the screen (the title screen's third tile is 512..768): cut the sprite
         // at the screen edge and move its texture coordinate with it, so narrowing does not pull the hidden part
         // into view.
@@ -205,6 +214,51 @@ namespace kessen2::wide2d
                     sides |= v.x == d.x0 ? 4u : v.x == d.x1 ? 8u : 0u;
             }
             return sides == 15u;
+        }
+
+        // A blended untextured strip: the march arrows on the map screens. It is placed to the GS's 1/16 pixel,
+        // not to whole pixels: rounding made its edges stair-stepped and left a gap behind the head.
+        bool isRibbon(const Draw &d) { return (d.prim & 7u) == 4u && !((d.prim >> 4) & 1u) && ((d.prim >> 6) & 1u); }
+
+        // One that enters from past the screen's edge: it must move with the map under it and end at the map's edge.
+        bool isMapArrow(const Draw &d) { return isRibbon(d) && (d.x0 < 0.0f || d.x1 > kWidth); }
+
+        // Cuts a map arrow where the PS2's screen cut it, then narrows it. The two sides of the ribbon are the
+        // strip's even and odd vertices: one past the edge goes to where its own side crosses the edge, so the
+        // outline inside the picture keeps its shape. (Further vertices past the edge land on the same point.)
+        void placeArrow(uint8_t *out, const Scratch &s, const Draw &d, float scale)
+        {
+            const auto inside = [](const Vertex &v) { return v.x >= 0.0f && v.x <= kWidth; };
+            const int n = static_cast<int>(d.count);
+            for (int i = 0; i < n; ++i)
+            {
+                const Vertex &v = s.vertices[d.first + i];
+                float x = std::clamp(v.x, 0.0f, kWidth), y = v.y;
+                // First the rung to the other side, for a side that never comes into the picture.
+                for (int j : {i - 1, i + 1})
+                    if (!inside(v) && j >= 0 && j < n && inside(s.vertices[d.first + j]))
+                    {
+                        const Vertex &a = s.vertices[d.first + j];
+                        y = a.y + (v.y - a.y) * (x - a.x) / (v.x - a.x);
+                        break;
+                    }
+                for (int away = 2; !inside(v) && away < n; away += 2)
+                {
+                    int j = -1; // the nearest vertex of this side that is on the screen
+                    if (i - away >= 0 && inside(s.vertices[d.first + i - away]))
+                        j = i - away;
+                    else if (i + away < n && inside(s.vertices[d.first + i + away]))
+                        j = i + away;
+                    if (j < 0)
+                        continue;
+                    const Vertex &a = s.vertices[d.first + j], &b = s.vertices[d.first + j + (i > j ? 2 : -2)];
+                    x = b.x > kWidth ? kWidth : b.x < 0.0f ? 0.0f : x;
+                    if (!inside(b))
+                        y = a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+                    break;
+                }
+                writeXY(out, v, kWidth / 2.0f + (x - kWidth / 2.0f) * scale, y);
+            }
         }
 
         // The battle's unit banner with the strength bar (top left; the tutorial label may touch it). No map or
@@ -388,7 +442,7 @@ namespace kessen2::wide2d
         uint8_t *out = s.out.data();
         // Sort the draws: unit markers (narrowed in place), left alone, background tiles (centred), the rest (grouped).
         size_t kept = 0;
-        std::vector<Draw> tiles;
+        std::vector<Draw> tiles, arrows;
         for (Draw d : s.draws)
         {
             if (isUnitMarker(s, d))
@@ -398,8 +452,15 @@ namespace kessen2::wide2d
                     writeX(out, s.vertices[k], centre + (s.vertices[k].x - centre) * scale);
                 continue;
             }
-            if (d.x0 <= 1.0f && d.x1 >= kWidth - 1.0f)
-                continue; // screen wide: clears, fades, movie frames
+            const bool screenWide = d.x0 <= 1.0f && d.x1 >= kWidth - 1.0f;
+            const bool fade = screenWide && d.count <= 4u && d.y0 <= 1.0f && d.y1 >= 447.0f;
+            if (isMapArrow(d) && !fade)
+            {
+                arrows.push_back(d); // placed below, once this packet's HUD says whether it is a battle
+                continue;
+            }
+            if (screenWide)
+                continue; // clears, fades, movie frames
             const bool tall = d.y1 - d.y0 >= kTall;
             if (d.x0 < -1.0f || d.x1 > kWidth + 1.0f)
             {
@@ -414,7 +475,11 @@ namespace kessen2::wide2d
         s.draws.resize(kept);
 
         const auto narrow = [&](const Draw &d, float anchor) {
-            const auto place = [&](float x) { return std::round(anchor + (x - anchor) * scale); };
+            const bool exact = isRibbon(d);
+            const auto place = [&](float x) {
+                const float to = anchor + (x - anchor) * scale;
+                return exact ? to : std::round(to);
+            };
             for (uint32_t k = d.first; k < d.first + d.count; ++k)
             {
                 const Vertex &v = s.vertices[k];
@@ -476,6 +541,9 @@ namespace kessen2::wide2d
             const Draw &g = boxes[root(s.parent, i)];
             narrow(s.draws[i], s.draws.size() <= kMaxClustered ? anchorFor(battle, g.x0, g.x1, g.y0, g.y1) : kWidth / 2.0f);
         }
+        if (!battle) // in a battle they are left alone, like any other draw that starts off screen
+            for (const Draw &d : arrows)
+                placeArrow(out, s, d, scale);
         // A clip rectangle (a panel filled by a screen-wide draw inside it) moves like the draws it holds.
         for (uint32_t at : s.scissors)
         {
