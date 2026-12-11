@@ -50,6 +50,7 @@ namespace kessen2::wide2d
         {
             uint32_t xyzAt;  // byte position of the XYZ register in the packet
             uint32_t uvAt, stAt; // byte position of the UV / ST register in front of it, 0 = none in this tag
+            uint64_t tex;          // TEX0 in force at this vertex
             float x, y;      // screen pixels
         };
 
@@ -184,6 +185,37 @@ namespace kessen2::wide2d
             return true;
         }
 
+        // The same for a small textured strip: a vertex past the edge moves to it, and its texture coordinate with
+        // it, along the mark's edge to the corner level with it (whatever the corners' order). `data` is the packet
+        // as the game sent it.
+        void cutStrip(const uint8_t *data, uint8_t *out, Scratch &s, const Draw &d)
+        {
+            const bool uv = (d.prim >> 8) & 1u;
+            const std::vector<Vertex> was(s.vertices.begin() + d.first, s.vertices.begin() + d.first + d.count);
+            const int n = static_cast<int>(d.count);
+            for (int i = 0; i < n; ++i)
+            {
+                const Vertex &v = was[i];
+                const float x = std::clamp(v.x, 0.0f, kWidth);
+                if (x == v.x)
+                    continue;
+                const uint32_t at = uv ? v.uvAt : v.stAt;
+                for (int j = 0; j < n; ++j)
+                {
+                    if (was[j].x == v.x || was[j].y != v.y)
+                        continue;
+                    const uint32_t other = uv ? was[j].uvAt : was[j].stAt;
+                    if (!at || !other || at == other)
+                        continue;
+                    const float a = readU(data, v, uv), b = readU(data, was[j], uv);
+                    writeU(out, v, uv, a + (b - a) * (x - v.x) / (was[j].x - v.x));
+                    break;
+                }
+                writeX(out, v, x);
+                s.vertices[d.first + i].x = x;
+            }
+        }
+
         int root(std::vector<int> &parent, int i)
         {
             while (parent[i] != i)
@@ -259,6 +291,47 @@ namespace kessen2::wide2d
                 }
                 writeXY(out, v, kWidth / 2.0f + (x - kWidth / 2.0f) * scale, y);
             }
+        }
+
+        // Flat art drawn texel for pixel, such as a place name on a map screen. Past the screen's edge it must be cut
+        // and moved with the map. The enlarged smoke of the screen effects is not: it fills the side bars. Its sheet
+        // is 256x128 and some of its sprites start at 1:1, so that size is left out.
+        bool isFlatArt(const uint8_t *data, const Scratch &s, const Draw &d)
+        {
+            if ((d.prim & 7u) != 6u || !((d.prim >> 4) & 1u) || !((d.prim >> 8) & 1u))
+                return false;
+            const Vertex &a = s.vertices[d.first], &b = s.vertices[d.first + 1];
+            const uint32_t tw = (a.tex >> 26) & 15u, th = (a.tex >> 30) & 15u;
+            if (!a.uvAt || !b.uvAt || (tw == 8u && th == 7u))
+                return false;
+            const uint64_t ta = read64(data + a.uvAt), tb = read64(data + b.uvAt);
+            const auto texels = [](uint64_t p, uint64_t q, int shift) {
+                return std::abs(static_cast<int>((p >> shift) & 0x3FFFu) - static_cast<int>((q >> shift) & 0x3FFFu)) / 16.0f;
+            };
+            const auto oneToOne = [](float drawn, float held) { return drawn >= held * 0.85f && drawn <= held * 1.15f; };
+            return oneToOne(d.x1 - d.x0, texels(ta, tb, 0)) && oneToOne(d.y1 - d.y0, texels(ta, tb, 16));
+        }
+
+        // A small textured mark of the map screens: an upright 12x12 strip of four different corners.
+        bool isSmallMark(const Scratch &s, const Draw &d)
+        {
+            if ((d.prim & 7u) != 4u || !((d.prim >> 4) & 1u) || d.count != 4u || d.x1 - d.x0 > 16.0f || d.y1 - d.y0 > 16.0f)
+                return false;
+            uint32_t corners = 0;
+            for (uint32_t k = d.first; k < d.first + d.count; ++k)
+            {
+                const Vertex &v = s.vertices[k];
+                if ((v.x != d.x0 && v.x != d.x1) || (v.y != d.y0 && v.y != d.y1))
+                    return false;
+                corners |= 1u << ((v.x == d.x1 ? 1 : 0) + (v.y == d.y1 ? 2 : 0));
+                const uint32_t at = ((d.prim >> 8) & 1u) ? v.uvAt : v.stAt; // each corner has its own, or cutting one moves another
+                if (!at)
+                    return false;
+                for (uint32_t m = d.first; m < k; ++m)
+                    if (at == (((d.prim >> 8) & 1u) ? s.vertices[m].uvAt : s.vertices[m].stAt))
+                        return false;
+            }
+            return corners == 15u;
         }
 
         // The battle's unit banner with the strength bar (top left; the tutorial label may touch it). No map or
@@ -394,7 +467,7 @@ namespace kessen2::wide2d
                         {
                             const uint32_t ctx = (prim >> 9) & 1u, off = g_state.offset[ctx];
                             s.vertices.push_back(
-                                {i, uvAt, stAt, (static_cast<int>(v & 0xFFFFu) - static_cast<int>(off & 0xFFFFu)) / 16.0f,
+                                {i, uvAt, stAt, tex0[ctx], (static_cast<int>(v & 0xFFFFu) - static_cast<int>(off & 0xFFFFu)) / 16.0f,
                                  (static_cast<int>((v >> 16) & 0xFFFFu) - static_cast<int>(off >> 16)) / 16.0f});
                             if (((prim >> 4) & 1u) && isScreenTexture(tex0[ctx] & 0x3FFFu))
                                 effect = 1;
@@ -442,7 +515,7 @@ namespace kessen2::wide2d
         uint8_t *out = s.out.data();
         // Sort the draws: unit markers (narrowed in place), left alone, background tiles (centred), the rest (grouped).
         size_t kept = 0;
-        std::vector<Draw> tiles, arrows;
+        std::vector<Draw> tiles, arrows, cut;
         for (Draw d : s.draws)
         {
             if (isUnitMarker(s, d))
@@ -462,6 +535,11 @@ namespace kessen2::wide2d
             if (screenWide)
                 continue; // clears, fades, movie frames
             const bool tall = d.y1 - d.y0 >= kTall;
+            if (!tall && (d.x0 < 0.0f || d.x1 > kWidth) && (isFlatArt(data, s, d) || isSmallMark(s, d)))
+            {
+                cut.push_back(d); // placed below, like the arrows
+                continue;
+            }
             if (d.x0 < -1.0f || d.x1 > kWidth + 1.0f)
             {
                 if (!tall || (d.prim & 7u) != 6u || !clampSprite(out, s, d))
@@ -544,6 +622,18 @@ namespace kessen2::wide2d
         if (!battle) // in a battle they are left alone, like any other draw that starts off screen
             for (const Draw &d : arrows)
                 placeArrow(out, s, d, scale);
+        if (!battle)
+            for (Draw &d : cut)
+            {
+                if ((d.prim & 7u) == 6u)
+                {
+                    if (!clampSprite(out, s, d))
+                        continue;
+                }
+                else
+                    cutStrip(data, out, s, d);
+                narrow(d, kWidth / 2.0f);
+            }
         // A clip rectangle (a panel filled by a screen-wide draw inside it) moves like the draws it holds.
         for (uint32_t at : s.scissors)
         {
