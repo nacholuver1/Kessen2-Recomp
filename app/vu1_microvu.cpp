@@ -38,6 +38,7 @@ extern "C" __declspec(dllimport) int __stdcall QueryThreadCycleTime(void *thread
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -382,6 +383,9 @@ namespace kessen2
         // K2_FIG_SENDDUMP=<file> (needs delay mode and K2_FIG_SHADOW_HASH_EVERY=1): big candidates (VU1 state before the
         // send, its bytes, the live kick hash) for the offline second-engine test; written at shutdown, local only.
         std::string g_sendDumpPath;
+        // K2_FIG_SENDDUMP_TRIGGER=<file>: record only while that file exists, to pick the scene during play.
+        std::string g_sendDumpTrigger;
+        std::error_code g_sendDumpTriggerError; // a lookup that fails records nothing
         std::vector<uint8_t> g_sendDump;
         uint32_t g_sendDumpCount = 0;
         size_t g_sendDumpMin = 10000000u;
@@ -507,7 +511,8 @@ namespace kessen2
             g_have = false;
             g_candReady = true;
             ++g_n.candPublished;
-            if (!g_sendDumpPath.empty() && g_cand.hashed && g_sendDumpCount < 60u && g_cand.bytes->size() >= g_sendDumpMin)
+            if (!g_sendDumpPath.empty() && g_cand.hashed && g_sendDumpCount < 60u && g_cand.bytes->size() >= g_sendDumpMin &&
+                (g_sendDumpTrigger.empty() || std::filesystem::exists(g_sendDumpTrigger, g_sendDumpTriggerError)))
                 recordCandidate();
             if (figengine2::active() &&
                 figengine2::submit(g_cand.frame, g_cand.seq, g_cand.fbrst, g_cand.pre, g_cand.bytes, g_cand.hashed,
@@ -1555,6 +1560,8 @@ namespace kessen2
                             {
                                 shadow::g_sendDumpPath = d;
                                 shadow::g_sendDump.reserve(60u * 13000000u);
+                                if (const char *t = std::getenv("K2_FIG_SENDDUMP_TRIGGER"); t && *t)
+                                    shadow::g_sendDumpTrigger = t;
                                 if (const char *m = std::getenv("K2_FIG_SENDDUMP_MIN"); m && std::atoll(m) > 0)
                                     shadow::g_sendDumpMin = static_cast<size_t>(std::atoll(m));
                                 std::cerr << "[fighelper] send dump armed: up to 60 candidates of " << shadow::g_sendDumpMin

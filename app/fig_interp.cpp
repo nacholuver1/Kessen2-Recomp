@@ -276,6 +276,8 @@ namespace kessen2::figinterp
         out.parts.clear();
         out.cameras.clear();
         out.zeroBlocks.clear();
+        out.objects.clear();
+        int object = -1;        // index in out.objects of the object whose vertex blocks follow
         out.entry0Runs = 0;
         out.unknownCodes = 0;
         out.truncated = false;
@@ -339,6 +341,15 @@ namespace kessen2::figinterp
                 const uint32_t dest = imm & 0x3FFu, n = num ? num : 256u;
                 const bool tops = (imm & 0x8000u) != 0u, masked = (op & 0x10u) != 0u;
                 const uint32_t kind = op & 0x6Fu;
+                // Any other write over rows 21-24 replaces the matrix: later vertex blocks no longer belong to it.
+                // (VU1 data memory wraps at 1024 rows; CL > WL skips rows. TOPS-relative blocks are not followed: draws
+                // before such an overwrite used the uploaded matrix, so blending that upload stays right for them.)
+                for (uint32_t i = 0; !tops && object >= 0 && i < n; ++i)
+                {
+                    const uint32_t row = (dest + (cl > wl ? i / wl * cl + i % wl : i)) & 1023u;
+                    if (row >= 21u && row <= 24u)
+                        object = -1;
+                }
                 // plain: payload quadwords land in consecutive VU rows as plain floats (no mask, MODE 0, CL == WL: with
                 // CL != WL the write cycle skips or fills rows, so payload row k is not destination row k).
                 const bool plain = !masked && mode == 0u && cl == wl;
@@ -353,7 +364,19 @@ namespace kessen2::figinterp
                     std::memcpy(zb.q, pay, avail * 16u);
                     out.zeroBlocks.push_back(zb);
                 }
-                if (!tops && dest == 0u && kind == 0x6Cu && n >= 12u)
+                if (!tops && dest == 21u && kind == 0x6Cu && n == 4u && sz >= 64)
+                {
+                    // An object's world matrix (row 21: no figure upload goes there), whatever program ran last.
+                    Object ob;
+                    ob.matOffset = static_cast<uint32_t>(p);
+                    std::memcpy(ob.mat, pay, 64);
+                    ob.patchable = plain && sz == 64;
+                    ob.label = kFnvBasis;
+                    out.objects.push_back(ob);
+                    object = static_cast<int>(out.objects.size()) - 1;
+                    part = -1;
+                }
+                else if (!tops && dest == 0u && kind == 0x6Cu && n >= 12u)
                 {
                     CameraBlock cam;
                     cam.offset = static_cast<uint32_t>(p);
@@ -372,6 +395,7 @@ namespace kessen2::figinterp
                         cont = cur.fourBone ? cur.matCount < 8
                                             : cur.matCount < 3 && (dest == 35u || dest == 39u || dest == 75u || dest == 79u);
                     }
+                    object = -1;
                     if (!cont)
                     {
                         out.parts.emplace_back();
@@ -388,6 +412,16 @@ namespace kessen2::figinterp
                         pt.patchable = false;
                     lastDest = dest;
                     nuv = 0;
+                }
+                else if (object >= 0 && tops && kind == 0x68u && sz >= 12)
+                {
+                    // Block sizes name the mesh; the first vertex of the first block separates equal sizes (the sea's
+                    // later vertices move with the waves).
+                    Object &ob = out.objects[object];
+                    const bool first = ob.label == kFnvBasis;
+                    ob.label = fnvv(ob.label, n);
+                    if (first)
+                        ob.label = fnv(ob.label, pay, 12);
                 }
                 else if (prog && kind == 0x64u)
                     nuv = n;
@@ -818,6 +852,103 @@ namespace kessen2::figinterp
         return true; // viewport (8-11) and lighting/fog (12-20) stay B's: open item in the plan
     }
 
+    namespace
+    {
+        // Objects are placed in the world, so one that bobs or drifts moves a few units a frame while equal meshes lie
+        // thousands apart. A's partner: same mesh, nearly the same turn, within reach, and no other place nearly as close.
+        size_t patchObjects(std::vector<uint8_t> &bytes, const SendScan &b, const SendScan &a, float t, PatchStats &st)
+        {
+            constexpr float kReach = 300.0f, kTurn = 0.2f, kRatio = 2.0f;
+            std::unordered_map<uint64_t, std::vector<int>> byLabel;
+            // Only uploads the VU receives as written, with a vertex block that names the mesh.
+            const auto usable = [](const Object &o)
+            {
+                return o.patchable && o.label != kFnvBasis &&
+                       std::all_of(o.mat, o.mat + 16, [](float v) { return std::isfinite(v); });
+            };
+            for (size_t i = 0; i < a.objects.size(); ++i)
+                if (usable(a.objects[i]))
+                    byLabel[a.objects[i].label].push_back(static_cast<int>(i));
+            std::vector<const Object *> partner(b.objects.size(), nullptr);
+            for (size_t j = 0; j < b.objects.size(); ++j)
+            {
+                const Object &ob = b.objects[j];
+                const auto it = usable(ob) ? byLabel.find(ob.label) : byLabel.end();
+                if (it == byLabel.end())
+                    continue;
+                const Object *best = nullptr;
+                float d1 = kReach * kReach, d2 = -1.0f; // squared; d2: the nearest candidate at another matrix
+                for (const int i : it->second)
+                {
+                    const Object &o = a.objects[i];
+                    float turn = 0.0f;
+                    for (int k = 0; k < 12; ++k)
+                        turn = std::max(turn, std::fabs(o.mat[k] - ob.mat[k]));
+                    if (!(turn <= kTurn))
+                        continue;
+                    float d = 0.0f;
+                    for (int k = 12; k < 15; ++k)
+                        d += (o.mat[k] - ob.mat[k]) * (o.mat[k] - ob.mat[k]);
+                    if (best && std::memcmp(best->mat, o.mat, 64) == 0)
+                        continue; // the same object drawn twice
+                    if (d <= d1)
+                    {
+                        if (best)
+                            d2 = d1;
+                        d1 = d;
+                        best = &o;
+                    }
+                    else if (d2 < 0.0f || d < d2)
+                        d2 = d;
+                }
+                if (best && (d2 < 0.0f || d2 > kRatio * kRatio * d1))
+                    partner[j] = best;
+            }
+            // One A placement belongs to one B placement: if two different ones claim it, both stay at B. Draws of the
+            // same placement share one blend.
+            struct Claim { uint64_t label; const float *from, *to; float m[16]; bool contested, failed; };
+            std::vector<Claim> claims;
+            std::vector<int> claimOf(b.objects.size(), -1);
+            for (size_t j = 0; j < b.objects.size(); ++j)
+            {
+                if (!partner[j])
+                    continue;
+                const float *from = partner[j]->mat, *to = b.objects[j].mat;
+                size_t c = 0;
+                while (c < claims.size() && (claims[c].label != b.objects[j].label || std::memcmp(claims[c].from, from, 64) != 0))
+                    ++c;
+                if (c == claims.size())
+                {
+                    Claim claim{b.objects[j].label, from, to, {}, false, false};
+                    claim.failed = !blendMatrix(from, to, t, claim.m) ||
+                                   !std::all_of(claim.m, claim.m + 16, [](float v) { return std::isfinite(v); });
+                    claims.push_back(claim);
+                }
+                else if (std::memcmp(claims[c].to, to, 64) != 0)
+                    claims[c].contested = true;
+                claimOf[j] = static_cast<int>(c);
+            }
+            size_t written = 0;
+            for (size_t j = 0; j < b.objects.size(); ++j)
+            {
+                const Object &ob = b.objects[j];
+                const Claim *c = claimOf[j] >= 0 ? &claims[claimOf[j]] : nullptr;
+                if (c && !c->contested && std::memcmp(c->from, ob.mat, 64) == 0)
+                    continue; // has not moved
+                if (!c || c->contested || c->failed || !ob.patchable || ob.matOffset > bytes.size() ||
+                    bytes.size() - ob.matOffset < 64)
+                {
+                    ++st.objectsKept;
+                    continue;
+                }
+                std::memcpy(bytes.data() + ob.matOffset, c->m, 64);
+                ++written;
+            }
+            st.objectsWritten += static_cast<uint32_t>(written);
+            return written;
+        }
+    }
+
     size_t patchSend(std::vector<uint8_t> &bytes, const SendScan &b, const SendScan &a, const std::vector<int> &pairs,
                      float t, PatchStats &st)
     {
@@ -973,6 +1104,7 @@ namespace kessen2::figinterp
                 }
             logBones(st);
         }
+        const size_t objects = patchObjects(bytes, b, a, t, st);
         for (const CameraBlock &c : b.cameras)
             if (c.patchable && fits(c.offset, 128) && std::memcmp(c.q[0], b.cameras[0].q[0], 128) == 0)
             {
@@ -988,7 +1120,7 @@ namespace kessen2::figinterp
                 std::memcpy(bytes.data() + z.offset, cam.q[4], 64);
                 ++st.vpFirstWritten;
             }
-        return written;
+        return written + objects; // 0 tells the replay there is nothing to blend
     }
 
     // ---- K2_FIG_INTERP=scan: live measurement on the VU1 worker ------------------------------------------------------

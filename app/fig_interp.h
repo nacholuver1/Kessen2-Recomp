@@ -37,9 +37,20 @@ namespace kessen2::figinterp
         bool patchable = true;
     };
 
+    // A placed object that is not a figure (ships, their buildings, the sea): its world matrix, uploaded to VU1 row 21,
+    // then its vertex blocks.
+    struct Object
+    {
+        uint32_t matOffset = 0;
+        float mat[16] = {};           // row-vector convention, translation in row 3
+        bool patchable = true;
+        uint64_t label = 0;           // vertex block counts and the first vertex
+    };
+
     struct SendScan
     {
         std::vector<Part> parts;
+        std::vector<Object> objects;
         std::vector<CameraBlock> cameras;
         // Every V4-32 upload of 8 to 21 quadwords to VU1 address 0 (camera candidates of any layout). T5 found
         // the figure program's camera is an 8-quadword VP-first block (VP, then viewport), which `cameras` (V first, at
@@ -90,6 +101,7 @@ namespace kessen2::figinterp
     {
         uint32_t matricesWritten = 0, keptUnpaired = 0, keptNotPatchable = 0, keptConflict = 0, keptBlendFailed = 0;
         uint32_t camerasWritten = 0;
+        uint32_t objectsWritten = 0, objectsKept = 0; // object matrices blended / left at B (no clear partner)
         uint32_t vpFirstWritten = 0; // VP-first address-0 blocks (zeroBlocks) given the blended VP
         bool cut = false;
         uint32_t mixedParts = 0;       // parts with some bones blended and some left at B
