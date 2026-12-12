@@ -101,7 +101,7 @@ program. LGPL-2.1-or-later; source at https://ffmpeg.org.
 The step itself follows our own Crimson Skies PC (`src/common/ai_movies.cpp`).
 
 ## LLVM: clang and lld-link (game code built on the player's PC)
-The release's `compiler\` folder holds `clang.exe` and `lld-link.exe` (LLVM 23, the build our Crimson Skies PC ships)
+The release's `compiler\` folder holds `clang.exe` and `lld-link.exe` (LLVM 23.1.6, the official Windows x64 release `llvmorg-23.1.6`, fetched and SHA-256 checked by `tools/fetch-llvm.py`; commit 5b10d2d74929eae78912771222c9855af97496f4)
 and clang's resource headers (`compiler\lib\clang\23\include`). On first start they compile the game code that our
 recompiler (`compiler\ps2_recomp.exe`, `ps2_analyzer.exe`: PS2Recomp, GPL-3.0) makes from the player's own disc.
 License: Apache-2.0 WITH LLVM-exception, text in `compiler\LLVM-LICENSE.txt`; source at https://github.com/llvm/llvm-project.

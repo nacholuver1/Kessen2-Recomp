@@ -31,8 +31,17 @@ def arg(name, default):
 
 rel = arg("--build-dir", root / "out" / "kessen2-player") / "Release"
 out = arg("--out", root / "work" / "release")
-clang_dir = arg("--clang-dir", Path(r"D:\Crimson Skies - High Road to Revenge\dist\CrimsonSkiesRecomp-1.11.0-win64\compiler"))
-resource_dir = arg("--resource-dir", root / "work" / "s1" / "clang-res")
+# The compiler comes from the pinned official LLVM release: python -I tools/fetch-llvm.py (fills work/llvm).
+clang_dir = arg("--clang-dir", root / "work" / "llvm" / "clang-dir")
+resource_dir = arg("--resource-dir", root / "work" / "llvm" / "clang-res")
+if not (clang_dir / "clang.exe").is_file() or not (resource_dir / "include").is_dir():
+    sys.exit("no compiler to ship: run  python tools/fetch-llvm.py  first (or pass --clang-dir and --resource-dir)")
+_FETCH = (root / "tools" / "fetch-llvm.py").read_text(encoding="utf-8")
+for _n in ("clang.exe", "lld-link.exe"):
+    _m = re.search(r'"%s": "([0-9a-f]{64})"' % re.escape(_n), _FETCH)
+    _h = hashlib.sha256((clang_dir / _n).read_bytes()).hexdigest()
+    if not _m or _m.group(1) != _h:
+        sys.exit(f"{clang_dir / _n} is not the pinned official LLVM build (tools/fetch-llvm.py EXPECTED)")
 recomp_dir = root / "out" / "ps2recomp"
 runtime_inc = root / "external" / "PS2Recomp" / "ps2xRuntime" / "include"
 guest_dir = root / "external" / "PS2Recomp" / "ps2xRuntime" / "guest"
