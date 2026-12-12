@@ -47,5 +47,4 @@ The user chose option (a): make the repo public with no binary or zip. B1 (exe c
   launcher's Developer tools; (6) decide the three Koei before/after images (already dropped).
 - Also from the Fable pass (user decisions): fetch script and recorded origin for the bundled Clang (the packager takes it from
   the Crimson Skies dist folder); name main, fork and PCSX2 pins in the zip's notices; build on a low-core / Defender-on /
-  long-path PC (only 16 threads tested); explain the replay's two paths; rerun the killed-build and corrupted-DLL checks on the
-  final zip; settle the FFmpeg DLL licence. lld-link.exe: 1/70 VirusTotal (Trapmine ML).
+  long-path PC (only 16 threads tested); explain the replay's two paths; killed-build and corrupted-DLL checks rerun on the final zip: pass; settle the FFmpeg DLL licence. lld-link.exe: 1/70 VirusTotal (Trapmine ML).
