@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <cstdio>
 #include <fstream>
@@ -195,6 +196,20 @@ namespace kessen2
         std::ifstream in(settingsPath());
         if (!in)
         {
+            // First start on a Steam Deck (Steam sets SteamDeck=1): lighter picture settings, written to the new ini so
+            // the player can change them. CPU imitation 2026-12-12 (docs/testing-notes.md): on a Deck-like CPU these save
+            // about 3 ms per frame at the median and 7 ms at p95 against the desktop defaults. Battle HUD "ai" needs
+            // curl.exe and tar.exe, which Wine does not ship. Never applied once an ini exists.
+            if (const char *deck = std::getenv("SteamDeck"); deck && *deck && *deck != '0')
+            {
+                s.upscale = 2;
+                s.smooth60 = false;
+                s.farSoldiers = false;
+                s.battleHud = "sharp";
+                std::cout << "[kessen2] Steam Deck: first-start preset applied (internal resolution 2x, Smooth 60 off, "
+                             "far soldiers off, battle HUD sharp); change them in the launcher or kessen2.ini"
+                          << std::endl;
+            }
             saveSettings(s);
             return s;
         }

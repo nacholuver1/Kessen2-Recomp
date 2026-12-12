@@ -179,6 +179,10 @@ namespace kessen2
                 return false;
             };
             say("Downloading Real-ESRGAN (45 MB)");
+            std::error_code toolEc;
+            if (!fs::exists(systemTool(L"curl.exe"), toolEc) || !fs::exists(systemTool(L"tar.exe"), toolEc))
+                return fail("This PC has no curl.exe or tar.exe (Wine/Proton does not ship them): "
+                            "download the Battle HUD frames on a Windows PC, or switch the Battle HUD row to off.");
             if (!runTool(systemTool(L"curl.exe"), L"-L --fail --silent -o " + q(zip) + L" " + kEsrganUrl, exeDir()))
                 return fail("Could not download Real-ESRGAN (no internet connection?).");
             if (sha256File(zip) != kEsrganSha256)

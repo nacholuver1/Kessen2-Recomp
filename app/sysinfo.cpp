@@ -24,6 +24,7 @@
 #include <functiondiscoverykeys_devpkey.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -76,6 +77,16 @@ std::string OsVersion() {
     using WineVersion = const char*(__cdecl*)();
     if (auto wine = reinterpret_cast<WineVersion>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version"))))
         name += std::string(" on Wine ") + wine();
+    // Steam Deck: Steam sets SteamDeck=1 for the game's process (also under Proton); the Proton tool's folder name
+    // (STEAM_COMPAT_TOOL_PATHS, e.g. ".../Proton - Experimental") says which build, with the path before it dropped
+    if (const char* deck = std::getenv("SteamDeck"); deck && *deck && *deck != '0') name += ", Steam Deck";
+    if (const char* tools = std::getenv("STEAM_COMPAT_TOOL_PATHS"); tools && *tools) {
+        std::string t = tools;
+        if (auto semi = t.find(';'); semi != std::string::npos) t.erase(semi);  // first entry only
+        while (!t.empty() && (t.back() == '/' || t.back() == '\\')) t.pop_back();
+        t.erase(0, t.find_last_of("/\\") == std::string::npos ? 0 : t.find_last_of("/\\") + 1);
+        if (!t.empty() && t.size() < 64) name += ", " + t;
+    }
     return name;
 }
 
@@ -192,6 +203,24 @@ std::string maskUserNames(std::string text) {
         }
         if (end > name) text.replace(name, end - name, "<user>");
     }
+    // Linux paths seen under Wine/Proton with no drive letter, or on an SD card: /home/<name>/..., /run/media/<name>/...
+    // (Z:\home\<name> above is the drive-letter form). Only a root-level /home or /run/media counts, not "my/home/x".
+    for (const char* root : {"/home/", "/run/media/", "\\home\\", "\\run\\media\\"}) {
+        const size_t rootLen = std::strlen(root);
+        for (size_t at = 0; (at = text.find(root, at)) != std::string::npos; at += rootLen) {
+            const bool atStart = at == 0 || !(std::isalnum((unsigned char)text[at - 1]) || text[at - 1] == '_' ||
+                                              text[at - 1] == '-' || text[at - 1] == '.');
+            const bool afterDrive = at >= 1 && text[at - 1] == ':';  // "Z:/home/x": handled above or kept
+            if (!atStart && !afterDrive) continue;
+            const size_t name = at + rootLen;
+            size_t end = text.find_first_of("\\/", name);
+            if (end == std::string::npos) {
+                end = text.size();
+                while (end > name && (text[end - 1] == '\'' || text[end - 1] == '"')) end--;
+            }
+            if (end > name && text.compare(name, end - name, "<user>") != 0) text.replace(name, end - name, "<user>");
+        }
+    }
     return text;
 }
 
@@ -231,6 +260,21 @@ void logSystemInfo()
     if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &dm))
         std::cout << "[kessen2] Desktop: " << dm.dmPelsWidth << "x" << dm.dmPelsHeight << Refresh() << std::endl;
     std::cout << "[kessen2] Audio output: " << AudioOutput() << std::endl;
+    // which shader compiler the GS renderer will get: the exe folder's own copy (bundled, Microsoft's) is found first
+    // by name; under Wine a missing copy means Wine's own d3dcompiler_47, which failed on Crimson Skies' shaders
+    {
+        HMODULE m = LoadLibraryW(L"d3dcompiler_47.dll");
+        wchar_t path[MAX_PATH] = {};
+        if (m && GetModuleFileNameW(m, path, MAX_PATH)) {
+            std::error_code ec;
+            const bool beside = std::filesystem::equivalent(std::filesystem::path(path).parent_path(), exeDir(), ec);
+            std::cout << "[kessen2] Shader compiler: " << maskUserNames(Utf8(std::filesystem::path(path))) << " ("
+                      << (beside ? "bundled, next to the exe" : "system copy") << ")" << std::endl;
+        } else {
+            std::cout << "[kessen2] Shader compiler: d3dcompiler_47.dll not found" << std::endl;
+        }
+        if (m) FreeLibrary(m);
+    }
     // every setting, as written in kessen2.ini (comments dropped)
     std::ifstream ini(settingsPath());
     std::string line;

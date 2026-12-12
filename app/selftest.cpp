@@ -8,6 +8,7 @@
 #include "game_code.h"
 #include "hle_audit.h"
 #include "mouse_pad.h"
+#include "sysinfo.h"
 
 #include "ps2_runtime.h"
 
@@ -87,6 +88,27 @@ namespace kessen2
             // The mouse as a controller (pure logic; docs/plan.md "Mouse support"), at 60 host frames a second.
             const Settings s = defaultSettings();
             constexpr double dt = 1.0 / 60.0;
+            {
+                // log masking: Windows, Wine drive-letter, drive-less Linux and SD card paths; nothing else touched
+                const struct { const char *in, *out; } masks[] = {
+                    {"C:\\Users\\Anna\\x.log", "C:\\Users\\<user>\\x.log"},
+                    {"Z:\\home\\deck\\k2\\a", "Z:\\home\\<user>\\k2\\a"},
+                    {"Z:/run/media/deck/k2/a", "Z:/run/media/<user>/k2/a"},
+                    {"/home/deck/.steam/x", "/home/<user>/.steam/x"},
+                    {"/run/media/mmcblk0p1/k2", "/run/media/<user>/k2"},
+                    {"opened /home/deck", "opened /home/<user>"},
+                    {"D:\\games\\home\\x", "D:\\games\\home\\x"},
+                    {"/home/<user>/x", "/home/<user>/x"},
+                };
+                int bad = 0;
+                for (const auto &m : masks)
+                    if (kessen2::maskUserNames(m.in) != m.out)
+                    {
+                        std::cout << "[selftest] mask: " << m.in << " -> " << kessen2::maskUserNames(m.in) << std::endl;
+                        ++bad;
+                    }
+                check("log masking: user names in Windows and Linux paths", bad == 0, bad, 0);
+            }
             MousePad pad;
             MouseFrame still;
             still.dt = dt;

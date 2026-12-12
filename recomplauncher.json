@@ -115,6 +115,30 @@
       "defaults": { "smooth_60": "on" }
     },
     {
+      "id": "internal_resolution", "label": "Internal resolution", "group": "Display",
+      "help": "Multiple of the PS2's 640x448 the picture is drawn at. Lower is lighter on weak GPUs and handhelds.",
+      "choices": [
+        { "label": "1x (original)", "set": { "internal_resolution": "1" } },
+        { "label": "2x", "set": { "internal_resolution": "2" } },
+        { "label": "3x", "set": { "internal_resolution": "3" } },
+        { "label": "4x", "set": { "internal_resolution": "4" } },
+        { "label": "6x", "set": { "internal_resolution": "6" } },
+        { "label": "8x", "set": { "internal_resolution": "8" } }
+      ],
+      "defaults": { "internal_resolution": "6" }
+    },
+    {
+      "id": "renderer", "label": "Graphics API", "group": "Display",
+      "advanced": true,
+      "help": "Direct3D 11 is the default and the only one with Smooth 60. Vulkan or Direct3D 12 are for PCs or Proton setups where it fails.",
+      "choices": [
+        { "label": "Direct3D 11", "set": { "renderer": "d3d11" } },
+        { "label": "Direct3D 12", "set": { "renderer": "d3d12" } },
+        { "label": "Vulkan", "set": { "renderer": "vulkan" } }
+      ],
+      "defaults": { "renderer": "d3d11" }
+    },
+    {
       "id": "vsync", "label": "VSync", "group": "Display",
       "help": "Waits for the monitor's refresh, against tearing. Off can cut a little input delay.",
       "choices": [

@@ -245,6 +245,8 @@ namespace kessen2
                 return false;
             };
             std::wstring url = L"\"" + std::wstring(r.url.begin(), r.url.end()) + L"\"";
+            if (!fs::exists(systemTool(L"curl.exe"), ec) || !fs::exists(systemTool(L"tar.exe"), ec))
+                return bail("this PC has no curl.exe or tar.exe (Wine/Proton does not ship them): update by hand");
             if (!runTool(systemTool(L"curl.exe"),
                          L"-q " + protoArgs(std::getenv("K2_UPDATE_URL") != nullptr) +
                              L" -L --globoff --fail --silent -A Kessen2PC -o " + q(zip) + L" " + url, 20 * 60 * 1000))

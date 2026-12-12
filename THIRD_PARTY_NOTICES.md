@@ -152,3 +152,9 @@ A release zip is built from these exact sources; every one is public:
 - **xxHash** (BSD-2-Clause), from the PCSX2 source tree's `3rdparty/include/xxhash.h`, compiled in.
 - **Real-ESRGAN ncnn Vulkan** (see above): the same download, with the `realesrgan-x4plus` model (BSD-3-Clause).
 
+
+## Microsoft shader compiler (d3dcompiler_47.dll)
+The release holds Microsoft's `d3dcompiler_47.dll` next to `kessen2.exe`, taken by `tools/package-release.py` from the
+Windows SDK's redistributable folder (`Redist\D3D\x64`), which the SDK license lists as redistributable. It is there for
+Proton/Wine (Steam Deck, Linux), where the exe folder's copy is used instead of Wine's own, which failed on a sibling
+project's shaders. On Windows the same file is used instead of the system's.

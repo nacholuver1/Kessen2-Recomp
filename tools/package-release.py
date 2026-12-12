@@ -66,6 +66,14 @@ if unknown:
     sys.exit(f"DLLs next to the exe that are not on the allowlist (add them here after checking their licence): {unknown}")
 SHADER_EXT = {".h", ".fx", ".hlsl", ".glsl", ".txt", ".json", ".ini"}
 files += [(p, p.name) for p in RUNTIME_DLLS]
+# Microsoft's shader compiler (Windows SDK redistributable) beside the exe: under Proton/Wine (Steam Deck, Linux) the
+# exe folder's copy is loaded before Wine's own d3dcompiler_47, which failed on Crimson Skies' shaders (black screen).
+# kzgs and PCSX2's DX11 device call D3DCompile. Taken from the SDK's redist folder, never from System32.
+_d3dc = sorted(Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")).glob(
+    "Windows Kits/10/Redist/D3D/x64/d3dcompiler_47.dll"))
+if not _d3dc:
+    sys.exit("d3dcompiler_47.dll not found in the Windows SDK's Redist\\D3D\\x64 folder (install the Windows 10/11 SDK)")
+files.append((_d3dc[0], "d3dcompiler_47.dll"))
 for p in sorted((rel / "resources").rglob("*")):
     if p.is_symlink():
         sys.exit(f"refusing a link in resources: {p}")
