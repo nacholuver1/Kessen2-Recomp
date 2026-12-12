@@ -26,8 +26,8 @@ First public release: Kessen II (PS2, 2001) as a native Windows program, statica
 
 You need your own US Kessen II disc (SLUS-20275) as an `.iso`. This download contains no game data. Updating: the program (or RecompLauncher) offers new releases itself; your settings, saves and game files stay.
 
-Tested on: **AMD Ryzen 7 5700X (8 cores, 16 threads), NVIDIA GeForce RTX 4070 SUPER, 32 GB RAM, Windows 11 (10.0.26300)**. VirusTotal (2026-12-12): `kessen2.exe`, `ps2_recomp.exe`, `ps2_analyzer.exe` 0 of 69; the official LLVM 23.1.6 `clang.exe` 0 of 68; its `lld-link.exe` 1 of 68 (Trapmine machine-learning score; Microsoft: undetected).
+Tested on: **AMD Ryzen 7 5700X (8 cores, 16 threads), NVIDIA GeForce RTX 4070 SUPER, 32 GB RAM, Windows 11 (10.0.26300)**. VirusTotal (2026-12-12): `kessen2.exe` 0 of 68; `ps2_recomp.exe`, `ps2_analyzer.exe` 0 of 69; the official LLVM 23.1.6 `clang.exe` 0 of 68; its `lld-link.exe` 1 of 68 (Trapmine machine-learning score; Microsoft: undetected).
 
 **AI-assisted:** the code was written by Claude (Anthropic's AI, via Claude Code), directed and play-tested by nacholuver1.
 
-SHA-256: win64 zip **FDBB47684F740E0B6E4F203F49A6D10602232F453C1A773474D377F330866068** (package of 2026-12-12; repackaging changes it)
+SHA-256: win64 zip **E5EF40DA80BCE67215D18FF7D87C97DEC66300D6AA7FBA31581594233878A6C0** (package of 2026-12-12; repackaging changes it)
