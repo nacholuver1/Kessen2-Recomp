@@ -708,3 +708,5 @@ killed-build and corrupted-DLL checks were rerun on the final zip (2026-12-12): 
 build-only start in `cf-Ünï` with ISO `Käse Ünï.iso`: rc 0, 261 s, three DLLs byte-identical to `expected_dlls.txt`; the
 Japanese ISO: exit 21. VirusTotal: kessen2.exe 0/69; clang.exe 0/69; ps2_recomp.exe 0/69; ps2_analyzer.exe 0/69;
 lld-link.exe 1/70 (Trapmine `malicious.moderate.ml.score`, stock LLVM binary; Microsoft undetected).
+
+**Condition 1 met (user, 2026-12-12):** the user watched a real first start from the final zip (`work/first-start-test`): the window built the game code and the game ran fine. Condition 2 (fork source published) is still open.
