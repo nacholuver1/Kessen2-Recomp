@@ -111,6 +111,19 @@ Not shipped: downloaded on the player's PC when asked (the launcher's Battle HUD
 SHA-256: `realesrgan-ncnn-vulkan` v0.2.5.0 from https://github.com/xinntao/Real-ESRGAN/releases (program MIT; ncnn
 BSD-3-Clause; the `realesrgan-x4plus-anime` model BSD-3-Clause). The download step follows our own Crimson Skies PC.
 
+## Corresponding source of a release (GPL-3.0)
+A release zip is built from these exact sources; every one is public:
+- **This project:** https://github.com/nacholuver1/Kessen2-Recomp at the release's tag (`v<version>`); the tag's commit is
+  named in the release notes.
+- **PS2Recomp fork** (recompiler, analyzer, runtime headers, runtime): https://github.com/nacholuver1/PS2Recomp,
+  branch `kessen2-next`, commit `a7e07ff1d93363810099256fd26ebcff0d7755a3` (the submodule pin of this project).
+- **PCSX2 source used by kzgs, kzvu and kzspu2:** https://github.com/PCSX2/pcsx2 at commit
+  `646df006a4688063e56c0826e7ea4b8bb0c112c4`, fetched and trimmed by `tools/fetch-pcsx2.sh`.
+- **LLVM** (`compiler\clang.exe`, `lld-link.exe`): the official release `llvmorg-23.1.6`
+  (https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.6), source commit
+  `5b10d2d74929eae78912771222c9855af97496f4`; fetched by `tools/fetch-llvm.py`.
+- **FFmpeg** (`ffmpeg.exe` and DLLs): System233/ffmpeg-msvc-prebuilt n7.1 (see its section); LGPL source at https://ffmpeg.org.
+
 ## Studied, not copied
 - **PCSX2** (https://github.com/PCSX2/pcsx2, GPL-3.0+): used as the reference for correct behaviour.
   Game database notes on the Kessen II COP2 patch.
