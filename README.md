@@ -9,10 +9,11 @@ game's executable with [PS2Recomp](https://github.com/ran-j/PS2Recomp) and a rei
 **You need your own copy of the game.** This repository contains no game data: no disc image, no game
 executable, no assets, no generated game code.
 
-> **Status.** The Windows zip contains no game code. The game's code is translated to native code on **your own PC,
-> from your own disc**, the first time you start it (as in our Crimson Skies PC port): the zip carries our recompiler
-> and a compiler (Clang/LLD, Apache-2.0 with LLVM exception; licence text in `compiler\LLVM-LICENSE.txt`), and the
-> program uses them with your disc image. You can also build everything yourself: see "Building".
+> **Status: source only for now; there is no download yet.** A Windows zip will follow. It will contain no game code:
+> the game's code is translated to native code on **your own PC, from your own disc**, the first time you start it
+> (as in our Crimson Skies PC port). The zip will carry our recompiler and a compiler (Clang/LLD, Apache-2.0 with LLVM
+> exception), and the program will use them with your disc image. Until then you can build everything yourself:
+> see "Building". Release notes in `docs/` are drafts for that release.
 
 ## Features
 - Runs the recompiled game natively, with the PS2's graphics, vector units and sound chip handled by
@@ -26,7 +27,7 @@ executable, no assets, no generated game code.
 - Keyboard and mouse as a controller.
 - Input record and replay for testing.
 
-## Using it
+## Using it (the Windows zip, once released)
 1. Dump your own US Kessen II disc (SLUS-20275) to an `.iso`.
 2. Start `kessen2.exe` (or use [RecompLauncher](https://recomplauncher.com), which reads
    `recomplauncher.json`) and choose the `.iso`. Windows 10/11 64-bit, a CPU with AVX2 (any since about 2015).
