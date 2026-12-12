@@ -183,3 +183,36 @@ Two earlier attempts the same evening missed (script path; fixed VBlank after th
 
 ## 2026-12-03 05:40: A+C, one replay (`work/freeze-fix/runs/20261203-0539`)
 - Valid, no crash, freeze 855 ms (base 1306), 59.9+ VBlank/s, 0 underruns, mine effect on screen. Card restored.
+
+## 2026-12-12 09:02: Steam Deck CPU imitation, proof of concept (`work/deck-sim.sh`, results `work/deck-sim/20261212-0902`)
+Exe 08:42 (dirty tree: `app/fig_helper.cpp`), replay `dev-20261202-1621`, 150 s, 1280x800, windows VBlank 1500-9000,
+bars from `docs/steam-deck-plan.md` 1b / section 6, analysed with `work/deck-analyze.py`. All three runs passed the
+instrument checks (clock A 122%, B 99%; overlay loads a prefix of the recording's; settings file unchanged).
+- A (16 threads, boost on, Deck preset): guest_vps 60.0 (min 59.8), 0 underruns, game_fps 30.0, busy p95 73% -> PASS.
+- B1 (4 cores + SMT, boost off, release defaults): 60.0 (min 59.8), 0 underruns, game_fps 28.7, busy p95 83%, median 75% -> FAIL (fps bar 29.0).
+- B2 (same CPU, Deck preset): 60.0 (min 59.8), 0 underruns, game_fps 27.8, busy p95 82%, median 67% -> FAIL.
+- Reading: the limit costs about 1-2 game fps in this stretch. B2 (lighter) has lower busy share but not higher fps, so the
+  preset's benefit is not shown; one run per arm cannot separate that from noise (3% fps, 8 points median busy).
+**CORRECTION (same day, Fable review; verified in the logs):** the entry above is VOID. A replay is a "test run":
+`main.cpp:624-625` skips all player settings and ignores `--internal-res`, `--smooth-60`, `--far-soldiers`, `--resolution`,
+so all three arms ran one config (`[gs] ... upscale 1`, screen 717x448, VU1 inline with `worker_ms=0`, toolkit sound), not
+6x vs 2x. The process used about 1.0 core, so the 4-core affinity limited nothing; only boost-off differed between A and B.
+B1 vs B2 was an accidental A/A test: it shows the replay's noise (mean fps 27.08 vs 26.96, median 28.7 vs 27.8). What the
+batch does show: boost-off costs about 1.35x per game frame (median 18 -> 23-26 ms, heavy windows 23-24 -> 32-36 ms), with VU1
+inline (not the release config). The busy-share bar was also unsound (VBlank quantisation); replaced by ms per game frame
+(`work/deck-analyze.py`). `work/deck-sim.sh` now exports the player settings as environment variables and the analyser
+discards a run whose `[gs]` upscale or VU1 worker does not match its arm. Not yet re-run.
+
+## 2026-12-12 09:21: Steam Deck CPU imitation, valid batch (`work/deck-sim.sh`, results `work/deck-sim/20261212-0921`)
+Exe 08:42, replay `dev-20261202-1621`, 150 s, windows VBlank 1500-9000, player settings exported as env vars, analysed with
+`work/deck-analyze.py` (bars: `docs/steam-deck-plan.md` section 6 and its correction). All instrument checks passed (`[gs]`
+upscale 2/6/2, VU1 worker on, clock A 121% / B 99%, overlay loads a prefix of the recording's, settings file unchanged).
+One run per arm. All arms: 60.0 guest VBlank/s (min 59.8-59.9), 0 underruns.
+- A (16 threads, boost on, Deck preset): game_fps mean 29.5, ms/frame median 13.8, p95 18.1, max 21.5 -> PASS.
+- B1 (4 cores + SMT, boost off, release defaults 6x + Smooth 60 + far soldiers): mean 29.2, ms/frame median 20.7, p95 27.7, max 30.9 -> MARGINAL.
+- B2 (same CPU, Deck preset 2x, Smooth 60 off, far soldiers off): mean 29.3, median 17.8, p95 20.9, max 27.3 -> PASS.
+- Reading: boost-off costs about 1.5x per frame (A 13.8 -> B2 17.8 on the same preset, B1 20.7). The preset saves about 3 ms
+  median and 7 ms at p95 against release defaults on this CPU. Every arm has the same fps dips (min 22): scene content in the
+  replay, not cost. B1's worst window (30.9 ms) is under the 33.3 ms budget by 7%; a Deck (inferred slower than this boost-off
+  Zen 3, not measured) would likely cross it with release defaults in big battles and stay under with the preset.
+- Not shown: GPU, Wine/DXVK, memory, power sharing at 15 W. Single runs; the earlier same-config noise was about 3 ms median.

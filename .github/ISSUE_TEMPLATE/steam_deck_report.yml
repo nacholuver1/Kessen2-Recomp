@@ -1,0 +1,49 @@
+name: Steam Deck report
+description: You tried Kessen II PC on a Steam Deck (or another Proton/Linux setup), whether it worked or not
+labels: [steam-deck]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying this: we have no Deck, so every report helps, even a partial one. Please do not attach game files or disc images.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: First line of logs\kessen2.log.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device, SteamOS and Proton
+      description: LCD or OLED, SteamOS version, and the Proton version (Properties > Compatibility).
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far did it get?
+      options:
+        - It did not start / closed at once
+        - Black screen
+        - The first-start build failed or never finished
+        - It runs, but slowly or with stutter
+        - It runs well
+    validations:
+      required: true
+  - type: textarea
+    id: build
+    attributes:
+      label: First-start build
+      description: Did "Building the game code" finish, and about how many minutes? If not, attach logs\build-game-code.log. Was the folder on internal storage or an SD card?
+  - type: textarea
+    id: play
+    attributes:
+      label: In a big battle
+      description: Roughly what fps does the in-game counter (F1) show? Does the picture look like slow motion? Does the sound crackle or skip? Which settings did you change from the first-start ones?
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Attach logs\kessen2.log (it starts with a block describing the device and holds no user names). A screenshot of a battle helps (Steam + R1).

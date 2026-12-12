@@ -41,6 +41,23 @@ executable, no assets, no generated game code.
 Everything stays in the program's folder (portable). Settings and logs are written there; send the log
 file when you report a problem.
 
+## Steam Deck and Linux (untested, experimental)
+There is no native Linux build. The Windows zip may run on a Steam Deck through Proton, but **nobody has tried it yet**:
+we have no Deck, so we cannot say it starts, how long the first-start build takes under Proton, or how fast it runs.
+Reports are welcome (see below). What is prepared:
+- The zip carries Microsoft's `d3dcompiler_47.dll` next to the exe. A sibling project's Deck players needed it
+  (Proton's own copy gave a black screen there); whether it matters here is unknown.
+- On a first start where Steam sets `SteamDeck=1`, the new `kessen2.ini` gets lighter picture settings: 2x resolution,
+  Smooth 60 off, far soldiers off, battle HUD "sharp". On a PC with a Deck-like CPU (a 4-core limit, boost off) they
+  cut the game thread's time per frame in battles by about 15 to 25%; that is not a Deck measurement. Change them in the launcher.
+- The log starts with a block that names Steam Deck and the Proton version when it can tell, and the shader compiler
+  it loaded. The updater and the HUD download need Windows' `curl.exe` and `tar.exe`, which Proton may not have; the
+  program says so instead of failing silently.
+
+To try it, as other recomp projects' Deck players do: extract the zip in Desktop Mode (Ark), add `kessen2.exe` to
+Steam as a non-Steam game, force Proton Experimental (or the newest) under Compatibility, and start it in Gaming Mode.
+Then open an issue with the **Steam Deck report** form and attach `logs\kessen2.log`.
+
 ## Japanese voices (optional)
 You need your **own Japanese Kessen II disc** (Koei, PS2, product code **SLPM-65015**) next to the US one.
 1. Dump the Japanese disc to an `.iso`, the same way as the US disc.
