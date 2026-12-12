@@ -174,7 +174,9 @@ if(K2_SYMBOLS AND MSVC)
             target_compile_options(${K2_SYM_TARGET} PRIVATE /Zi /FS)
         endif()
     endforeach()
-    target_link_options(kessen2 PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+    # /Brepro: reproducible link (no timestamp). The release exe linked without it drew Microsoft's machine-learning verdict
+    # Trojan:Win32/Wacatac.B!ml on VirusTotal (1.0.1 candidates, 2026-12-12); with it, and with /OPT:NOICF, 0 of 68-69.
+    target_link_options(kessen2 PRIVATE /DEBUG /OPT:REF /OPT:ICF /Brepro)
 endif()
 
 # VU1 through PCSX2's microVU: the kzvu library (external/kzvu, GPL-3.0+) compiles the VU sources of
