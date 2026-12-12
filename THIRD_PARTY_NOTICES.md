@@ -100,6 +100,12 @@ program. LGPL-2.1-or-later; source at https://ffmpeg.org.
 
 The step itself follows our own Crimson Skies PC (`src/common/ai_movies.cpp`).
 
+## LLVM: clang and lld-link (game code built on the player's PC)
+The release's `compiler\` folder holds `clang.exe` and `lld-link.exe` (LLVM 23, the build our Crimson Skies PC ships)
+and clang's resource headers (`compiler\lib\clang\23\include`). On first start they compile the game code that our
+recompiler (`compiler\ps2_recomp.exe`, `ps2_analyzer.exe`: PS2Recomp, GPL-3.0) makes from the player's own disc.
+License: Apache-2.0 WITH LLVM-exception, text in `compiler\LLVM-LICENSE.txt`; source at https://github.com/llvm/llvm-project.
+
 ## Real-ESRGAN (battle HUD frames, optional)
 Not shipped: downloaded on the player's PC when asked (the launcher's Battle HUD row or `--get-ai-hud`), pinned by
 SHA-256: `realesrgan-ncnn-vulkan` v0.2.5.0 from https://github.com/xinntao/Real-ESRGAN/releases (program MIT; ncnn

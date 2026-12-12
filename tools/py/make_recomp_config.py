@@ -12,72 +12,33 @@ import csv as csvmod, os, re, struct, sys, tomllib
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))).replace(os.sep, '/')
 GENERATED = ROOT + '/generated/'
 
-# Ranges that must never be recompiled, as ("@0xADDRESS", reason): address only.
-# NEVER write "name@0xADDR" here: ps2_recomp then also skips EVERY function with that name.
-# Two entries named caseD_3/caseD_5 once skipped 128 real switch-case blocks across the game.
-# Empty now: the officer-name table that needed skipping was only mistaken for code while
-# app.bin was extracted 0x80 bytes off (docs/research.md, boot 4).
-SKIP = [
-]
+# The overrides live in analysis/recomp_overrides.json, which the player-side build (app/first_start_build.cpp)
+# reads too, so both make the same config. What they are:
+# - skip: ranges never recompiled, address only ("@0xADDRESS"). NEVER "name@0xADDR": ps2_recomp then also skips EVERY
+#   function with that name (two entries named caseD_3/caseD_5 once skipped 128 real switch-case blocks). Empty now.
+# - extra_stubs: library functions the SCE symbol database does not match, bound by hand to runtime handlers
+#   (sceCdDiskReady: spins forever on the IOP without CDVDFSV).
+# - unbind: library functions the analyzer binds that must stay the game's own code. The toolkit's pow and fabs take
+#   floats in $f12/$f14, but the game's are soft-float doubles in GPRs: bound to the host, the message formatter at
+#   0x13E750 lost its numbers. sprintf, rand, _mbtowc_r and __ieee754_rem_pio2f: the --selftest HLE audit
+#   (app/hle_audit.cpp, 2026-11-28) found host and game copy disagree.
+# - patches: (address, original word, patched word). The original word is checked in the ELF: a site that does not hold
+#   it stops the script. PCSX2's COP2 MAC-flag patch for SLUS-20275 (cfc2 before the vsub at 0x16EFB0); the soldier
+#   3D distance and soldier budget patches (docs/battle-detail.md; app/soldier_distance.h writes the guest words).
+OVERRIDES = os.path.join(ROOT, 'analysis', 'recomp_overrides.json')
 
 
-# Library functions the SCE symbol database does not match, bound by hand to runtime handlers.
-EXTRA_STUBS = [
-    ('sceCdDiskReady@0x00114C80', 'libcdvd: delay loop, then SIF RPC bind to 0x8000059A with the '
-                                  'mode as a 4-byte request; spins forever on the IOP without CDVDFSV'),
-]
+def load_overrides(path=OVERRIDES):
+    import json
+    with open(path, encoding='utf-8') as f:
+        d = json.load(f)
+    assert d.get('format') == 1, f'{path}: unknown format'
+    pairs = lambda key: [(e['entry'], e['why']) for e in d[key]]
+    patches = [(int(e['address'], 16), int(e['original'], 16), int(e['value'], 16), e['why']) for e in d['patches']]
+    return pairs('skip'), pairs('extra_stubs'), pairs('unbind'), patches
 
 
-# Library functions the analyzer binds to runtime handlers that must stay the game's own code, as
-# ("name@0xADDRESS", reason). The toolkit's pow and fabs take floats in $f12/$f14 and answer in $f0,
-# but the game's are the C library's double versions: on the EE a double is software floating point,
-# passed and returned in one 64-bit GPR (a0, a1 -> v0). Bound to the host, every result was garbage:
-# the message formatter at 0x13E750 builds each digit as value / pow(10.0, n), so post-battle messages
-# lost their numbers ("from / to =/"). Unbound, they are recompiled like the rest of the double maths
-# (dpadd, dpmul, litodp, dptoli are game code already).
-UNBIND = [
-    ('pow@0x0011C038', 'double pow: soft-float ABI in GPRs, the host handler reads $f12/$f14'),
-    ('fabs@0x0011B198', 'double fabs: soft-float ABI in GPRs, the host handler reads $f12'),
-    # Found by the --selftest HLE audit (app/hle_audit.cpp, 2026-11-28): host handler and game copy
-    # called with the same inputs disagree.
-    ('sprintf@0x00122180', 'host %f/%e print 0.00 (doubles read from the wrong place) and %hd ignores h'),
-    ('rand@0x00122028', 'host generator differs and ignores the seed the game keeps at 0x1CB1E8'),
-    ('_mbtowc_r@0x00120100', 'host returns 0 for n=0 where newlib returns -1'),
-    ('__ieee754_rem_pio2f@0x00119DF0', 'host loses precision for large angles (12345 rad: other remainder)'),
-]
-
-
-# Instruction patches as (address, original word, patched word, reason). The original word is
-# checked in the ELF: a patch site that does not hold it stops the script (another build of the
-# game, or a stale table).
-# PCSX2's GameIndex patch for SLUS-20275 (and every other region): in entry_0016ef70, cfc2 v1,vi17
-# reads the MAC flags; on hardware a macro-mode op's flags show up a few cycles late, so the game
-# reads the flags of the op BEFORE the vsub at 0x16EFB0. With instant flags (PCSX2, and our
-# recompiler since the fork's MAC-flag commit) the cfc2 must move in front of the vsub.
-PATCHES = [
-    (0x0016EFB0, 0x4BE521AC, 0x48438800, 'PCSX2 COP2 patch: cfc2 v1,vi17 before the vsub'),
-    (0x0016EFB4, 0x30848000, 0x4BE521AC, 'PCSX2 COP2 patch: vsub.xyzw vf6,vf4,vf5'),
-    (0x0016EFB8, 0x4BE72B3C, 0x30848000, 'PCSX2 COP2 patch: andi a0,a0,0x8000'),
-    (0x0016EFBC, 0x48438800, 0x4BE72B3C, 'PCSX2 COP2 patch: vmove.xyzw vf7,vf5'),
-    # Soldier 3D-to-picture distance (docs/battle-detail.md). The game compares each soldier's camera distance
-    # with the constant 6000.0f; read it instead from the guest word 0x000F0000, which the app writes at start
-    # (app/soldier_distance.h; 6000.0f unless asked otherwise). 0x1466A4 is a branch delay slot whose path
-    # joins at 0x1466B4, so it must change together with 0x1466B0.
-    (0x001466A4, 0x3C0245BB, 0x3C02000F, 'soldier distance: lui v0,0x000F (delay slot)'),
-    (0x001466B0, 0x3C0245BB, 0x3C02000F, 'soldier distance: lui v0,0x000F'),
-    (0x001466B4, 0x34428000, 0x8C420000, 'soldier distance: lw v0,0(v0)'),
-    (0x001715A0, 0x3C0245BB, 0x3C02000F, 'soldier distance, part switch: lui v0,0x000F'),
-    (0x001715A4, 0x34428000, 0x8C420000, 'soldier distance, part switch: lw v0,0(v0)'),
-    # 3D soldier budget (docs/battle-detail.md). FUN_00147100 stops giving soldiers a 3D model when their summed
-    # cost (1.2 or 1.6, plus 0.8) reaches a budget the game sets (50 or 100). Load the three costs from guest words
-    # 0x000F0004/8/C instead: the app writes the game's values, or zeros so only the 70-model cap is left.
-    (0x0014714C, 0x3C023F99, 0x3C02000F, 'soldier cost 1.2: lui v0,0x000F'),
-    (0x00147150, 0x3442999A, 0x8C420004, 'soldier cost 1.2: lw v0,4(v0)'),
-    (0x0014715C, 0x3C023FCC, 0x3C02000F, 'soldier cost 1.6: lui v0,0x000F'),
-    (0x00147160, 0x3442CCCD, 0x8C420008, 'soldier cost 1.6: lw v0,8(v0)'),
-    (0x00147168, 0x3C023F4C, 0x3C02000F, 'soldier cost 0.8: lui v0,0x000F'),
-    (0x0014716C, 0x3442CCCD, 0x8C42000C, 'soldier cost 0.8: lw v0,12(v0)'),
-]
+SKIP, EXTRA_STUBS, UNBIND, PATCHES = load_overrides()
 
 
 def elf_word(elf_bytes, address):
@@ -113,7 +74,8 @@ def main():
     t = sub_once(r'^output = ".*?"$', f'output = "{GENERATED}"', t, 'output')
     # Guest ABI (docs/first-start-build.md step 2): generated code includes ps2_guest_abi.h only and registers through
     # k2RegisterResident (k2_register in kessen2_game.dll); the host owns the function table.
-    t = sub_once(r'^\[general\]\n', lambda m: m.group(0) + 'guest_abi = true\ntable_register_function = "k2RegisterResident"\n',
+    t = sub_once(r'^\[general\]\n', lambda m: m.group(0) + 'guest_abi = true\nguest_set_id = "resident"\n'
+                 'table_register_function = "k2RegisterResident"\n',
                  t, 'guest_abi')
     # The analyzer NOPs stores it thinks are self-modifying code; on this game they are stores to
     # data (e.g. 0x1C85C0 in sceMpegAddBs), so every one of them would break the game.
@@ -151,7 +113,8 @@ def main():
     g = cfg['general']
     assert g['input'] == fwd(elf) and g['ghidra_output'] == fwd(csv), 'input paths not applied'
     assert g['output'] == GENERATED, 'output path not applied'
-    assert g['guest_abi'] is True and g['table_register_function'] == 'k2RegisterResident', 'guest ABI not applied'
+    assert g['guest_abi'] is True and g['table_register_function'] == 'k2RegisterResident' and g['guest_set_id'] == 'resident', \
+        'guest ABI not applied'
     wanted = [{'address': f'0x{a:08X}', 'value': f'0x{v:08X}'} for a, _, v, _ in PATCHES]
     assert cfg['patches'] == {'instructions': wanted}, f'patches section differs: {cfg["patches"]}'
     assert g['skip'] == [s for s, _ in SKIP], f'skip list differs: {g["skip"]}'

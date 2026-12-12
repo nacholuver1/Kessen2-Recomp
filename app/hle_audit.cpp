@@ -120,7 +120,7 @@ namespace kessen2
     {
         const Ps2GuestRegisterFn registerAudit = kessen2::auditRegisterFn();
         uint32_t auditBegin = 0u, auditEnd = 0u;
-        if (!registerAudit || ps2GuestQuery(registerAudit, auditBegin, auditEnd) != PS2_GUEST_OK || auditEnd < kTableBase)
+        if (!registerAudit || ps2GuestQuery(registerAudit, "audit", auditBegin, auditEnd) != PS2_GUEST_OK || auditEnd < kTableBase)
         {
             std::printf("[audit] not built with the audit set (tools/py/make_audit_set.py, then reconfigure)\n");
             return -1;
@@ -128,7 +128,7 @@ namespace kessen2
         uint8_t *ram = rt.memory().getRDRAM();
         const uint32_t slots = ((auditEnd - kTableBase) >> 2) + 1u;
         std::vector<PS2Runtime::RecompiledFunction> table(slots);
-        if (ps2GuestFill(registerAudit, kTableBase, table) != PS2_GUEST_OK)
+        if (ps2GuestFill(registerAudit, "audit", kTableBase, table) != PS2_GUEST_OK)
         {
             std::printf("[audit] the audit set did not register\n");
             return -1;

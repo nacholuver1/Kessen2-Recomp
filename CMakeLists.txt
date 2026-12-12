@@ -1,14 +1,23 @@
 cmake_minimum_required(VERSION 3.24) # LINK_LIBRARY:WHOLE_ARCHIVE
 # Clang-built game code (K2_CLANG_GAME_DIR or K2_GAME_DLL_DIR, below) exists only for Release (/MD, NDEBUG): such a build
 # dir has no other configuration. Must be set before project().
-if(K2_CLANG_GAME_DIR AND K2_GAME_DLL_DIR)
-    message(FATAL_ERROR "Set K2_CLANG_GAME_DIR (static clang libs) or K2_GAME_DLL_DIR (game DLLs), not both")
+# K2_PLAYER_BUILD: the release exe. It links no game code and needs no generated tree: the player's PC builds the game
+# DLLs on first start (app/first_start_build.cpp, docs/first-start-build.md step 3).
+if((K2_CLANG_GAME_DIR AND K2_GAME_DLL_DIR) OR (K2_PLAYER_BUILD AND (K2_CLANG_GAME_DIR OR K2_GAME_DLL_DIR)))
+    message(FATAL_ERROR "Set one of K2_CLANG_GAME_DIR (static clang libs), K2_GAME_DLL_DIR (game DLLs) or K2_PLAYER_BUILD")
 endif()
-if(K2_CLANG_GAME_DIR OR K2_GAME_DLL_DIR)
+if(K2_CLANG_GAME_DIR OR K2_GAME_DLL_DIR OR K2_PLAYER_BUILD)
     if(CMAKE_BUILD_TYPE AND NOT CMAKE_BUILD_TYPE STREQUAL "Release")
-        message(FATAL_ERROR "K2_CLANG_GAME_DIR needs CMAKE_BUILD_TYPE=Release")
+        message(FATAL_ERROR "K2_CLANG_GAME_DIR, K2_GAME_DLL_DIR and K2_PLAYER_BUILD need CMAKE_BUILD_TYPE=Release")
     endif()
     set(CMAKE_CONFIGURATION_TYPES Release) # a normal variable: clearing the option restores the cached list
+endif()
+# CMAKE_BUILD_TYPE=Release (or RelWithDebInfo) switches the fork's EnableFastReleaseMode on for the runtime (/fp:fast
+# /arch:AVX2, ps2xRuntime/cmake/ReleaseMode.cmake): its float results then differ from the tested builds in the last bits
+# (2026-12-12: 14 words of guest RAM from VBlank 3001 of the replay). Every build of this project leaves it empty.
+if(CMAKE_BUILD_TYPE)
+    message(FATAL_ERROR "Leave CMAKE_BUILD_TYPE empty (configure with -U CMAKE_BUILD_TYPE): with it set, the runtime is "
+                        "built with /fp:fast and computes differently from the tested builds")
 endif()
 project(Kessen2PC VERSION 1.0.0 LANGUAGES C CXX)
 
@@ -30,8 +39,9 @@ add_subdirectory(external/PS2Recomp)
 
 # Generated code comes from tools/py/make_recomp_config.py + ps2_recomp; it is never committed.
 set(K2_GENERATED_DIR "${CMAKE_SOURCE_DIR}/generated" CACHE PATH "ps2_recomp output folder")
+option(K2_PLAYER_BUILD "Release exe: no game code linked or staged; built on the player's PC on first start" OFF)
 file(GLOB K2_GENERATED_SOURCES CONFIGURE_DEPENDS "${K2_GENERATED_DIR}/*.cpp")
-if(NOT K2_GENERATED_SOURCES)
+if(NOT K2_GENERATED_SOURCES AND NOT K2_PLAYER_BUILD)
     message(FATAL_ERROR "No generated sources in ${K2_GENERATED_DIR}: run the analysis pipeline first "
                         "(docs/research.md, 'Analysis pipeline').")
 endif()
@@ -47,13 +57,14 @@ add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cp
     app/hle_audit.cpp app/vu0_ps2.cpp app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
     app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/fig_engine2.cpp app/flip_counter.cpp app/timeline_log.cpp
     app/ee_sampler.cpp app/settings.cpp app/player.cpp app/launcher.cpp app/win_platform.cpp app/frame_stats.cpp app/early_env.cpp
-    app/game_code.cpp app/ai_hud.cpp app/hd_textures.cpp app/hd_textures_disc.cpp app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp app/updater.cpp app/sysinfo.cpp app/boot_elf.cpp ${K2_RC})
-set_source_files_properties(app/updater.cpp app/main.cpp PROPERTIES COMPILE_DEFINITIONS "K2_VERSION=\"${PROJECT_VERSION}\"")
+    app/game_code.cpp app/ai_hud.cpp app/hd_textures.cpp app/hd_textures_disc.cpp app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp app/updater.cpp app/sysinfo.cpp app/boot_elf.cpp app/first_start_build.cpp app/cpu_check.cpp ${K2_RC})
+set_source_files_properties(app/updater.cpp app/main.cpp app/first_start_build.cpp PROPERTIES COMPILE_DEFINITIONS "K2_VERSION=\"${PROJECT_VERSION}\"")
 # K2_CLANG_GAME_DIR: use game-code libraries prebuilt with clang (tools/build_game_clang.py; docs/first-start-build.md
 # step 1) instead of compiling generated code with MSVC. Everything else is built as usual.
 set(K2_CLANG_GAME_DIR "" CACHE PATH "Folder with clang-built k2_generated.lib, k2_ovl_NNN.lib, k2_audit.lib (empty: MSVC)")
 # K2_GAME_DLL_DIR: load the game code from DLLs (tools/build_game_clang.py --mode dll; docs/first-start-build.md step 2):
-# kessen2_game.dll, kessen2_ovl_NNN.dll and kessen2_audit.dll are copied next to the exe, which links no game code.
+# kessen2_game.dll, kessen2_overlays.dll and kessen2_audit.dll are copied to <exe folder>/game/code, where the player's
+# own build puts them (app/game_code.cpp); the exe links no game code.
 set(K2_GAME_DLL_DIR "" CACHE PATH "Folder with the game DLLs from tools/build_game_clang.py --mode dll (empty: linked in)")
 # Both clang folders carry BUILD.txt: the mode and the registrars' hashes must match this generated tree.
 function(k2_check_clang_stamp dir mode)
@@ -90,7 +101,12 @@ function(k2_check_clang_stamp dir mode)
     # LINK_DEPENDS and relinks on the libraries' own times, which tools/build_game_clang.py always renews).
     set_property(TARGET kessen2 APPEND PROPERTY LINK_DEPENDS "${dir}/BUILD.txt")
 endfunction()
-if(K2_GAME_DLL_DIR)
+if(K2_PLAYER_BUILD)
+    if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+        message(FATAL_ERROR "K2_PLAYER_BUILD needs an MSVC x64 build")
+    endif()
+    target_compile_definitions(kessen2 PRIVATE K2_GAME_DLL=1 K2_PLAYER_BUILD=1)
+elseif(K2_GAME_DLL_DIR)
     if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
         message(FATAL_ERROR "K2_GAME_DLL_DIR needs an MSVC x64 build")
     endif()
@@ -99,7 +115,7 @@ if(K2_GAME_DLL_DIR)
     # Exactly the DLLs BUILD.txt lists, staged on every build (a custom target always runs; unchanged files are not
     # copied), after the stamp check, so a deleted or replaced DLL next to the exe is put back.
     add_custom_target(k2_game_dlls
-        COMMAND "${CMAKE_COMMAND}" "-DDLL_DIR=${K2_GAME_DLL_DIR}" "-DDEST=$<TARGET_FILE_DIR:kessen2>"
+        COMMAND "${CMAKE_COMMAND}" "-DDLL_DIR=${K2_GAME_DLL_DIR}" "-DDEST=$<TARGET_FILE_DIR:kessen2>/game/code"
                 -P "${CMAKE_SOURCE_DIR}/tools/stage_game_dlls.cmake"
         VERBATIM)
     add_dependencies(k2_game_dlls k2_check_game_code)
@@ -142,7 +158,7 @@ endif()
 endif()
 
 # The generated registration table must be linked even though nothing references it by name.
-if(K2_GAME_DLL_DIR)
+if(K2_GAME_DLL_DIR OR K2_PLAYER_BUILD)
     target_link_libraries(kessen2 PRIVATE ps2_runtime)
 else()
     target_link_libraries(kessen2 PRIVATE ps2_runtime "$<LINK_LIBRARY:WHOLE_ARCHIVE,k2_generated>")
@@ -220,27 +236,27 @@ endif()
 # generated/ovl/NNN with its own headers of the same names, so each set is its own library with its
 # own include directory. overlay_registry.cpp lists the sets and pulls them in.
 set(K2_OVERLAY_DIR "${K2_GENERATED_DIR}/ovl")
+if(K2_GAME_DLL_DIR OR K2_PLAYER_BUILD)
+    # The registry and the overlay sets come from kessen2_overlays.dll, the audit set from kessen2_audit.dll
+    # (app/game_code.cpp): always in a player build (its first start builds it), in developer DLL builds when it is there.
+    if(K2_PLAYER_BUILD OR EXISTS "${K2_GAME_DLL_DIR}/kessen2_audit.dll")
+        target_compile_definitions(kessen2 PRIVATE K2_AUDIT_SET=1)
+    endif()
+else()
 if(NOT EXISTS "${K2_OVERLAY_DIR}/overlay_registry.cpp")
     file(WRITE "${K2_OVERLAY_DIR}/overlay_registry.cpp"
         "// No overlay sets generated yet (tools/py/make_overlay_sets.py).\n#include \"overlay_registry.h\"\n"
-        "extern const K2OverlaySet kK2OverlaySets[] = {{0u, nullptr, 0u, nullptr, nullptr}};\n")
+        "extern \"C\" const K2OverlaySet k2OverlaySets[] = {{0u, nullptr, 0u, nullptr, nullptr}};\n")
 endif()
 add_library(k2_overlay_registry STATIC "${K2_OVERLAY_DIR}/overlay_registry.cpp")
 target_include_directories(k2_overlay_registry PRIVATE "${CMAKE_SOURCE_DIR}/app")
 target_link_libraries(k2_overlay_registry PUBLIC ps2_runtime)
 target_link_libraries(kessen2 PRIVATE k2_overlay_registry)
-if(K2_GAME_DLL_DIR)
-    target_compile_definitions(k2_overlay_registry PRIVATE K2_GAME_DLL=1) # the table names the DLLs, links nothing
-endif()
 
 # The audit set (tools/py/make_audit_set.py): the game's own copies of bound library functions,
 # for --selftest and for app/vu0_ps2.cpp (blend, apply and rotation run the game's own code).
 file(GLOB K2_AUDIT_SOURCES CONFIGURE_DEPENDS "${K2_GENERATED_DIR}/audit/*.cpp")
-if(K2_AUDIT_SOURCES AND K2_GAME_DLL_DIR)
-    if(EXISTS "${K2_GAME_DLL_DIR}/kessen2_audit.dll")
-        target_compile_definitions(kessen2 PRIVATE K2_AUDIT_SET=1) # loaded by app/game_code.cpp
-    endif()
-elseif(K2_AUDIT_SOURCES)
+if(K2_AUDIT_SOURCES)
     if(K2_CLANG_GAME_DIR)
         add_library(k2_audit STATIC IMPORTED)
         set_target_properties(k2_audit PROPERTIES IMPORTED_LOCATION "${K2_CLANG_GAME_DIR}/k2_audit.lib")
@@ -261,9 +277,7 @@ file(GLOB K2_OVERLAY_SET_DIRS CONFIGURE_DEPENDS LIST_DIRECTORIES true "${K2_OVER
 foreach(K2_OVL_DIR IN LISTS K2_OVERLAY_SET_DIRS)
     get_filename_component(K2_OVL_TAG "${K2_OVL_DIR}" NAME)
     file(GLOB K2_OVL_SOURCES CONFIGURE_DEPENDS "${K2_OVL_DIR}/*.cpp")
-    if(K2_OVL_SOURCES AND K2_GAME_DLL_DIR)
-        # kessen2_ovl_NNN.dll, loaded by app/game_code.cpp
-    elseif(K2_OVL_SOURCES)
+    if(K2_OVL_SOURCES)
         if(K2_CLANG_GAME_DIR)
             add_library(k2_ovl_${K2_OVL_TAG} STATIC IMPORTED)
             set_target_properties(k2_ovl_${K2_OVL_TAG} PROPERTIES IMPORTED_LOCATION "${K2_CLANG_GAME_DIR}/k2_ovl_${K2_OVL_TAG}.lib")
@@ -280,3 +294,4 @@ foreach(K2_OVL_DIR IN LISTS K2_OVERLAY_SET_DIRS)
         target_link_libraries(k2_overlay_registry PUBLIC k2_ovl_${K2_OVL_TAG})
     endif()
 endforeach()
+endif() # static builds: registry, audit and overlay libraries

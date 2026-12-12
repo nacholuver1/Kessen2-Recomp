@@ -40,6 +40,7 @@
 #include "launcher.h"
 #include "updater.h"
 #include "boot_elf.h"
+#include "first_start_build.h"
 #include <fstream>
 #include <iterator>
 #include "sysinfo.h"
@@ -99,6 +100,7 @@ namespace
         bool makeHdTextures = false;                        // --make-hd-textures: the HD texture step, then exit
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         bool getAiHud = false;                              // --get-ai-hud: the battle HUD's upscaler, then exit
+        bool buildGameCode = false;                         // --build-game-code: build game\code from the disc, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
         int eeLoopCycles = 0;              // 0: not given
         int shotEvery = 10;
@@ -243,7 +245,11 @@ namespace
             }
             else if (a == "--prepare")
             {
-                opt.prepare = true; // RecompLauncher's build step: only the AI movies, when --make-ai-movies asks
+                opt.prepare = true; // RecompLauncher's build step: the game code (player build), then the asked extras
+            }
+            else if (a == "--build-game-code")
+            {
+                opt.buildGameCode = true;
             }
             else if (a == "--no-host-catchup")
             {
@@ -366,7 +372,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-8] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--check-updates on|off|--no-update-check] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-8] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--build-game-code] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--check-updates on|off|--no-update-check] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -455,12 +461,35 @@ static void dumpThreads(PS2Runtime &runtime)
 
 int main(int argc, char *argv[])
 {
+    // The exe (PCSX2's GS, SPU2 and VU code) is built for AVX2: say so in plain words instead of crashing.
+    if (!kessen2::cpuSupported())
+        return 26;
     Options opt;
     if (!parseArgs(argc, argv, opt))
     {
         return 2;
     }
     std::error_code ec;
+    if (opt.buildGameCode || opt.prepare)
+    {
+#if defined(K2_PLAYER_BUILD) && K2_PLAYER_BUILD
+        // The game code first (docs/first-start-build.md step 3): "progress 1 Already built" when it is current.
+        if (!std::filesystem::is_regular_file(opt.iso, ec))
+        {
+            std::cout << "The disc image was not found: " << opt.iso.string() << std::endl;
+            return kessen2::kBuildWrongDisc;
+        }
+        const int buildRc = kessen2::buildGameCodeConsole(opt.iso);
+        if (buildRc != kessen2::kBuildOk || opt.buildGameCode)
+            return buildRc;
+#else
+        if (opt.buildGameCode)
+        {
+            std::cout << "progress 1 This build links its game code: nothing to build" << std::endl;
+            return 0;
+        }
+#endif
+    }
     int hudRc = 0;
     if (opt.getAiHud)
     {
@@ -481,7 +510,9 @@ int main(int argc, char *argv[])
     }
     if (opt.prepare && !opt.makeAiMovies)
     {
+#if !(defined(K2_PLAYER_BUILD) && K2_PLAYER_BUILD)
         std::cout << "progress 1 Nothing to build" << std::endl;
+#endif
         return 0;
     }
     if (opt.makeAiMovies)
@@ -700,6 +731,20 @@ int main(int argc, char *argv[])
         // Before the runtime exists: its IOP emulator looks for the host SPU2 when it starts.
         kessen2::installSpu2(opt.spu2);
         {
+#if defined(K2_PLAYER_BUILD) && K2_PLAYER_BUILD
+            // First start (or a new version): build game\code from the disc, with a window for players.
+            if (std::string why; !kessen2::gameCodeCurrent(why))
+            {
+                std::cout << "[kessen2] building the game code: " << why << std::endl;
+                const int buildRc = testRun ? kessen2::buildGameCodeConsole(opt.iso)
+                                                                        : kessen2::buildGameCodeWindow(opt.iso);
+                if (buildRc != kessen2::kBuildOk)
+                {
+                    std::cerr << "[kessen2] " << kessen2::buildGameCodeMessage(buildRc) << std::endl;
+                    return buildRc;
+                }
+            }
+#endif
             // The resident game code fills the runtime's function table (linked in, or kessen2_game.dll).
             std::string gameCodeError;
             if (!kessen2::loadGameCode(gameCodeError))

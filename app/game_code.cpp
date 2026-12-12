@@ -1,12 +1,11 @@
 // Where the recompiled game code lives: linked in (static developer build) or loaded from game DLLs (K2_GAME_DLL).
-// docs/first-start-build.md step 2.
+// docs/first-start-build.md steps 2 and 3.
 #include "game_code.h"
 
 #include "ps2_guest_host.h"
+#include "settings.h"
 
-#include <cstdio>
 #include <iostream>
-#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -20,7 +19,6 @@ PS2Runtime::RecompiledFunction *g_ps2RecompiledFunctionTable = nullptr;
 // Declared here rather than through <windows.h>, whose macros clash with the runtime's headers.
 extern "C" __declspec(dllimport) void *__stdcall LoadLibraryExW(const wchar_t *name, void *file, unsigned long flags);
 extern "C" __declspec(dllimport) void *__stdcall GetProcAddress(void *module, const char *name);
-extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void *module, wchar_t *name, unsigned long size);
 extern "C" __declspec(dllimport) unsigned long __stdcall GetLastError();
 #else
 extern "C" int32_t k2RegisterResident(const Ps2HostApi *api, Ps2GuestTable *table);
@@ -33,53 +31,64 @@ extern "C" int32_t k2RegisterAudit(const Ps2HostApi *api, Ps2GuestTable *table);
 namespace
 {
 #if defined(K2_GAME_DLL)
+    // LOAD_WITH_ALTERED_SEARCH_PATH: the DLL is named by its full path; it imports nothing, so no search happens.
     constexpr unsigned long kLoadWithAlteredSearchPath = 0x00000008u;
 
-    std::wstring exeFolder()
-    {
-        // Never a relative name: a failed or truncated lookup is an error, not "the current folder".
-        static wchar_t path[32768];
-        const unsigned long n = GetModuleFileNameW(nullptr, path, 32768u);
-        const std::wstring s(path, n < 32768u ? n : 0u);
-        const size_t slash = s.find_last_of(L"\\/");
-        if (n == 0u || n >= 32768u || slash == std::wstring::npos)
-            throw std::runtime_error("cannot find the exe's folder to load the game DLLs");
-        return s.substr(0, slash + 1);
-    }
-
     // A loaded game DLL stays loaded for the life of the process: the function table points into it.
-    void *loadDll(const std::string &name)
+    void *loadDll(const char *name, std::string *error)
     {
-        const std::wstring path = exeFolder() + std::wstring(name.begin(), name.end());
-        return LoadLibraryExW(path.c_str(), nullptr, kLoadWithAlteredSearchPath);
+        const std::filesystem::path path = kessen2::gameCodeDir() / name;
+        if (path.is_relative())
+            throw std::runtime_error("cannot find the exe's folder to load the game code");
+        void *module = LoadLibraryExW(path.c_str(), nullptr, kLoadWithAlteredSearchPath);
+        if (!module && error)
+        {
+            const unsigned long code = GetLastError();
+            const std::u8string folder = path.parent_path().u8string(); // any folder name (never the ANSI code page)
+            *error = std::string(name) + " could not be loaded from " + std::string(folder.begin(), folder.end()) +
+                     " (error " + std::to_string(code) + "; security software may have removed or blocked it)";
+        }
+        return module;
     }
 
-    template <typename Fn>
-    Fn symbol(void *module, const char *name)
+    template <typename T>
+    T symbol(void *module, const char *name)
     {
-        return module ? reinterpret_cast<Fn>(GetProcAddress(module, name)) : nullptr;
+        return module ? reinterpret_cast<T>(GetProcAddress(module, name)) : nullptr;
     }
 
-    std::map<std::string, Ps2GuestRegisterFn> g_overlays; // tag -> k2_register, loaded on first use
     void *g_residentDll = nullptr;
 #endif
 }
 
 namespace kessen2
 {
+    std::filesystem::path gameCodeDir() { return exeDir() / "game" / "code"; }
+
     bool loadGameCode(std::string &error)
     {
 #if defined(K2_GAME_DLL)
-        g_residentDll = loadDll("kessen2_game.dll");
-        const auto reg = symbol<Ps2GuestRegisterFn>(g_residentDll, "k2_register");
+        g_residentDll = loadDll("kessen2_game.dll", &error);
+        const auto reg = symbol<Ps2GuestRegisterFn>(g_residentDll, "k2RegisterResident");
         if (!reg)
         {
-            error = g_residentDll ? "kessen2_game.dll has no k2_register" :
-                                    "kessen2_game.dll not found next to the exe (error " + std::to_string(GetLastError()) + ")";
+            if (g_residentDll)
+                error = "kessen2_game.dll has no k2RegisterResident";
             return false;
         }
 #else
         const Ps2GuestRegisterFn reg = &k2RegisterResident;
+#endif
+#if defined(K2_PLAYER_BUILD)
+        // The player's build always makes the audit set: app/vu0_ps2.cpp runs the game's own sceVu0 functions from it
+        // (PS2 float rules), so the game must not start without it.
+        if (!auditRegisterFn())
+        {
+            std::string why;
+            void *m = loadDll("kessen2_audit.dll", &why);
+            error = m ? std::string("kessen2_audit.dll has no k2RegisterAudit") : why;
+            return false;
+        }
 #endif
         const int32_t r = ps2GuestRegisterResident(reg);
         if (r != PS2_GUEST_OK)
@@ -92,25 +101,25 @@ namespace kessen2
         return true;
     }
 
-    Ps2GuestRegisterFn overlayRegisterFn(const char *tag)
+    const K2OverlaySet *overlaySets(std::string &error)
     {
 #if defined(K2_GAME_DLL)
-        const auto it = g_overlays.find(tag);
-        if (it != g_overlays.end())
-            return it->second;
-        const Ps2GuestRegisterFn fn = symbol<Ps2GuestRegisterFn>(loadDll(std::string("kessen2_ovl_") + tag + ".dll"), "k2_register");
-        g_overlays.emplace(tag, fn);
-        return fn;
+        static void *module = loadDll("kessen2_overlays.dll", &error);
+        const K2OverlaySet *sets = symbol<const K2OverlaySet *>(module, "k2OverlaySets");
+        if (module && !sets)
+            error = "kessen2_overlays.dll has no k2OverlaySets";
+        return sets;
 #else
-        (void)tag;
-        return nullptr; // the registry table holds the linked-in functions
+        (void)error;
+        return k2OverlaySets;
 #endif
     }
 
     Ps2GuestRegisterFn auditRegisterFn()
     {
 #if defined(K2_GAME_DLL)
-        static const Ps2GuestRegisterFn fn = symbol<Ps2GuestRegisterFn>(loadDll("kessen2_audit.dll"), "k2_register");
+        // A developer DLL build may lack it (then the host handlers run); a player build requires it (loadGameCode).
+        static const Ps2GuestRegisterFn fn = symbol<Ps2GuestRegisterFn>(loadDll("kessen2_audit.dll", nullptr), "k2RegisterAudit");
         return fn;
 #elif defined(K2_AUDIT_SET)
         return &k2RegisterAudit;

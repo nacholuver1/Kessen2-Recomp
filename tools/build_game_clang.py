@@ -7,8 +7,9 @@ usage: build_game_clang.py [--mode static|dll] [--clang PATH] [--jobs N] [--opt 
                            [--generated DIR] [--out DIR]
 Always a full build of every set into a fresh object folder (no reuse: a stale object would mix builds). Output:
   static: OUT/k2_generated.lib (resident), OUT/k2_ovl_NNN.lib, OUT/k2_audit.lib, linked by CMake (K2_CLANG_GAME_DIR);
-  dll:    OUT/kessen2_game.dll, OUT/kessen2_ovl_NNN.dll, OUT/kessen2_audit.dll, each exporting k2_register and
-          importing nothing (K2_GAME_DLL_DIR); checked here: no imports, no static initialisers, the exports there;
+  dll:    OUT/kessen2_game.dll (resident set), OUT/kessen2_overlays.dll (all overlay sets and their registry),
+          OUT/kessen2_audit.dll, importing nothing and exporting each set's register function under its own name
+          (guest ABI v2; K2_GAME_DLL_DIR); checked here: no imports, no static initialisers, exactly those exports;
 and OUT/BUILD.txt (mode, flags and the SHA-256 of the two registrars, which CMake checks against K2_GENERATED_DIR).
 Game code stays local (out/ is gitignored).
 """
@@ -21,18 +22,37 @@ CS = r"D:\Crimson Skies - High Road to Revenge\dist\CrimsonSkiesRecomp-1.11.0-wi
 DEFS = ["-DNDEBUG", "-DWIN32", "-D_WINDOWS", "-DPS2_RUNTIME_LOGS=1", "-DPS2X_ENABLE_IOP_RPC_TRACE=1",
         "-DPLATFORM_DESKTOP", "-DGRAPHICS_API_OPENGL_33"]
 GUEST = os.path.join(ROOT, "external", "PS2Recomp", "ps2xRuntime", "guest")
-DLL_NAMES = {"resident": "kessen2_game", "audit": "kessen2_audit"}  # overlay NNN: kessen2_ovl_NNN
+APP = os.path.join(ROOT, "app")  # overlay_registry.h, compiled with the registry into kessen2_overlays.dll
+
+
+def dll_of(s):
+    """The DLL a set goes into (guest ABI v2: one DLL for all overlay sets and their registry)."""
+    return {"resident": "kessen2_game", "audit": "kessen2_audit"}.get(s, "kessen2_overlays")
+
+
+def dll_exports(s):
+    """{export name: is code} of a set's part of its DLL."""
+    if s == "resident":
+        return {"k2RegisterResident": True, "k2_guest_probe": True}
+    if s == "audit":
+        return {"k2RegisterAudit": True}
+    if s == "registry":
+        return {"k2OverlaySets": False}
+    return {"k2RegisterOvl" + s: True}
 BATCH = 64
 TMP = ".tmp%d" % os.getpid()  # per process: an orphaned clang from a killed run never shares a temp path
 
 
-def sets(gen):
-    # The selftest probe (a guest frame the host throws through) is built with the resident set.
+def sets(gen, mode="static"):
+    # The selftest probe (a guest frame the host throws through) is built with the resident set. In a DLL build the overlay
+    # registry is compiled into kessen2_overlays.dll after the sets (in a static build CMake compiles it with MSVC).
     out = {"resident": (sorted(glob.glob(os.path.join(glob.escape(gen), "*.cpp"))) + [os.path.join(GUEST, "ps2_guest_probe.cpp")],
                         [gen], "k2_generated")}
     for d in sorted(glob.glob(os.path.join(glob.escape(gen), "ovl", "[0-9][0-9][0-9]"))):
         t = os.path.basename(d)
         out[t] = (sorted(glob.glob(os.path.join(glob.escape(d), "*.cpp"))), [d], "k2_ovl_" + t)
+    if mode == "dll":
+        out["registry"] = ([os.path.join(gen, "ovl", "overlay_registry.cpp")], [APP], "k2_overlay_registry")
     aud = sorted(glob.glob(os.path.join(glob.escape(gen), "audit", "*.cpp")))
     if aud:
         out["audit"] = (aud, [os.path.join(gen, "audit")], "k2_audit")
@@ -107,18 +127,18 @@ def toolchain_line(a):
     return "toolchain=clang:%s lld:%s resource:%s" % (sha256(a.clang), sha256(a.lld), tree_digest(a.resource_dir))
 
 
-# Environment variables that add include directories to clang behind the flags' back (the fingerprinted trees would
+# Environment variables that add include directories to clang (or options to lld-link: LINK, _LINK_) behind the flags' back (the fingerprinted trees would
 # then not be all it read): removed for every compile.
 CLANG_ENV = {k: v for k, v in os.environ.items()
              if k.upper() not in ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "INCLUDE",
-                                  "EXTERNAL_INCLUDE", "CCC_OVERRIDE_OPTIONS")}
+                                  "EXTERNAL_INCLUDE", "CCC_OVERRIDE_OPTIONS", "LINK", "_LINK_")}
 
 
 def expected_outputs(gen, mode):
     """The output file names a complete build of GEN in MODE makes."""
-    names = []
-    for s, (_, _, lib) in sets(gen).items():
-        names.append((DLL_NAMES.get(s, "kessen2_ovl_" + s) + ".dll") if mode == "dll" else lib + ".lib")
+    names = set()
+    for s, (_, _, lib) in sets(gen, mode).items():
+        names.add((dll_of(s) + ".dll") if mode == "dll" else lib + ".lib")
     return sorted(names)
 
 
@@ -203,7 +223,7 @@ def build(a, gen, inc, flags):
     regs = (sha256(os.path.join(gen, "register_functions.cpp")), sha256(os.path.join(gen, "ovl", "overlay_registry.cpp")))
     if inputs_digest(gen) != before:  # the registrar hashes must belong to the digested tree
         sys.exit("generated sources are changing: run it again when the regeneration is done")
-    allsets = sets(gen)
+    allsets = sets(gen, a.mode)
     objroot = os.path.join(a.out, "obj")
     if os.path.isdir(objroot):
         shutil.rmtree(objroot)
@@ -254,24 +274,36 @@ def build(a, gen, inc, flags):
             sys.exit("support object failed: " + p.stderr[:2000])
     t1 = time.time()
     outputs = []
-    for s, (lib, objs) in libs.items():
+    if a.mode == "dll":
+        # One link per DLL, objects in set order (the player-side build links them in the same order: byte-equal DLLs).
+        groups = {}
+        for s, (lib, objs) in libs.items():
+            g = groups.setdefault(dll_of(s), ([], {}))
+            g[0].extend(objs)
+            g[1].update(dll_exports(s))
+        links = [(name, objs, exports) for name, (objs, exports) in groups.items()]
+    else:
+        links = [(lib, objs, None) for s, (lib, objs) in libs.items()]
+    for name, objs, exports in links:
         if a.mode == "dll":
-            name = DLL_NAMES.get(s, "kessen2_ovl_" + s)
             out = os.path.join(a.out, name + ".dll")
             # Git Bash would turn /flags into paths: lld-link takes -flags too. -noentry: no DllMain, no CRT start-up.
-            cmd = [a.lld, "-dll", "-noentry", "-nodefaultlib", "-machine:x64", "-out:" + out + TMP,
-                   "-implib:" + os.path.join(objroot, s, name + ".lib"), support]
+            # -Brepro: a content hash instead of the link time, so the same objects give the same bytes. Linked under
+            # its final name in the object folder (the export directory records the file name), then moved.
+            linked = os.path.join(objroot, name + ".dll")
+            cmd = [a.lld] + DLL_LINK_FLAGS + ["-out:" + linked, "-implib:" + os.path.join(objroot, name + ".lib"), support]
         else:
+            lib = name
             out = os.path.join(a.out, lib + ".lib")
             cmd = [a.lld, "/lib", "/out:" + out + TMP]
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".rsp", delete=False, dir=a.out) as rsp:
             rsp.write("\n".join('"%s"' % o for o in objs))
         try:
-            p = subprocess.run(cmd + ["@" + rsp.name], capture_output=True, text=True)
+            p = subprocess.run(cmd + ["@" + rsp.name], capture_output=True, text=True, env=CLANG_ENV)
         finally:
             os.remove(rsp.name)
         if p.returncode:
-            sys.exit("%s %s failed: %s" % (a.mode, lib, (p.stdout + p.stderr)[:4000]))
+            sys.exit("%s %s failed: %s" % (a.mode, name, (p.stdout + p.stderr)[:4000]))
         if a.mode == "dll":
             # The linker merges .CRT$XC* into .rdata, so look in the objects: with no CRT start-up, a static
             # initialiser in a game DLL would silently never run.
@@ -279,9 +311,10 @@ def build(a, gen, inc, flags):
                 with open(o, "rb") as f:
                     if b".CRT$XC" in f.read():
                         sys.exit("%s has a static initialiser (.CRT$XC*): the game DLLs have no CRT start-up" % o)
-            problem = check_dll(out + TMP, ["k2_register"] + (["k2_guest_probe"] if s == "resident" else []))
+            problem = check_dll(linked, exports)
             if problem:
                 sys.exit("%s: %s" % (os.path.basename(out), problem))
+            os.replace(linked, out + TMP)
         os.replace(out + TMP, out)
         outputs.append(os.path.basename(out))
     # Anything else in this folder (the other mode's outputs, a set that no longer exists) is stale: remove it.
@@ -303,13 +336,17 @@ def build(a, gen, inc, flags):
         f.write("".join("output_sha256=%s %s\n" % (o, sha256(os.path.join(a.out, o))) for o in outputs))
         f.write(tools + chr(10))
     os.replace(stamp + ".tmp", stamp)
-    print("[clang-game] done in %.0f s (link %.0f s), %d %s" % (time.time() - t0, link_seconds, len(libs),
+    print("[clang-game] done in %.0f s (link %.0f s), %d %s" % (time.time() - t0, link_seconds, len(links),
                                                                "DLLs" if a.mode == "dll" else "libs"))
 
 
+DLL_LINK_FLAGS = ["-dll", "-noentry", "-nodefaultlib", "-machine:x64", "-Brepro"]
+
+
 def check_dll(path, exports):
-    """A game DLL must import nothing, run nothing at load (no entry point, no TLS) and export the given names as code
-    (not forwarders, not data). Returns None when it does, else what is wrong."""
+    """A game DLL must import nothing, run nothing at load (no entry point, no TLS) and export exactly the given names
+    ({name: is code}): code exports must point at executable bytes, data exports must not (and none may be a
+    forwarder). Returns None when it does, else what is wrong."""
     import struct
     with open(path, "rb") as f:
         d = f.read()
@@ -384,8 +421,8 @@ def check_dll(path, exports):
             off(rva)  # the target byte exists in the file
         except ValueError:
             return "%s points outside the file's section bytes" % x
-        if not (section(rva)[5] & 0x20000000):  # IMAGE_SCN_MEM_EXECUTE
-            return "%s does not point at code" % x
+        if bool(section(rva)[5] & 0x20000000) != exports[x]:  # IMAGE_SCN_MEM_EXECUTE
+            return "%s does not point at %s" % (x, "code" if exports[x] else "data")
     return None
 
 

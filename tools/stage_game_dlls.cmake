@@ -1,6 +1,7 @@
-# Copies the game DLLs that DLL_DIR/BUILD.txt lists (output= lines) next to the exe, in DEST. Run by CMake on every
+# Copies the game DLLs that DLL_DIR/BUILD.txt lists (output= lines) into DEST (<exe folder>/game/code, where the loader
+# looks). Run by CMake on every
 # build of a K2_GAME_DLL_DIR configuration (docs/first-start-build.md step 2):
-#   cmake -DDLL_DIR=<folder> -DDEST=<exe folder> -P tools/stage_game_dlls.cmake
+#   cmake -DDLL_DIR=<folder> -DDEST=<exe folder>/game/code -P tools/stage_game_dlls.cmake
 # A script rather than one long copy command: 115 paths can pass cmd's 8,191-character command-line limit.
 cmake_minimum_required(VERSION 3.24) # script mode sets no policies otherwise; IN_LIST needs CMP0057
 if(NOT DLL_DIR OR NOT DEST)
@@ -47,7 +48,8 @@ foreach(line IN LISTS lines)
     string(TOLOWER "${name}" lower) # Windows file names ignore case: KESSEN2_GAME.DLL is the same file
     list(APPEND listed "${lower}")
 endforeach()
-file(GLOB staged RELATIVE "${DEST}" "${DEST}/kessen2_game.dll" "${DEST}/kessen2_audit.dll" "${DEST}/kessen2_ovl_*.dll")
+file(GLOB staged RELATIVE "${DEST}" "${DEST}/kessen2_game.dll" "${DEST}/kessen2_overlays.dll" "${DEST}/kessen2_audit.dll"
+     "${DEST}/kessen2_ovl_*.dll")
 foreach(name IN LISTS staged)
     string(TOLOWER "${name}" lower)
     if(NOT lower IN_LIST listed)

@@ -33,7 +33,7 @@ check_file() {
     esac
     [ -f "$f" ] || { report "$name" "could not be read"; return; }
     case "/$name" in
-        */analysis/rows/*)
+        */analysis/rows/*|*/compiler/rows/*)
             # Function-row files (addresses only, user-approved 2026-12-11): every line must be exactly the row
             # schema, or the manifest. Anything else here is refused.
             case "$name" in
@@ -61,6 +61,13 @@ check_file() {
     [ "$magic" = "177ELF" ] && { report "$name" "ELF executable"; return; }
     if [ "$size" -gt 32774 ] && [ "$(dd if="$f" bs=1 skip=32769 count=5 2>/dev/null)" = "CD001" ]; then
         report "$name" "ISO 9660 disc image"; return
+    fi
+    # Our recompiler holds the templates it writes generated code from, so it matches the shapes below. An unpacked
+    # release may ship it (compiler/ps2_recomp.exe, step 3 of docs/first-start-build.md) only as that exact file: a
+    # folder check, a Windows program, and the SHA-256 tools/package-release.py passed in K2_RELEASE_RECOMPILER.
+    if [ "$K2_MODE" = folder ] && [ -n "$K2_RELEASE_RECOMPILER" ] && [ "${name#*/}" = compiler/ps2_recomp.exe ] &&
+       [ "$(head -c 2 "$f")" = "MZ" ] && [ "$(sha256sum < "$f" | cut -d' ' -f1)" = "$K2_RELEASE_RECOMPILER" ]; then
+        return
     fi
     if grep -q -a "$MARKER" "$f" 2>/dev/null; then
         report "$name" "contains the generated-code marker"; return

@@ -116,6 +116,13 @@ namespace
         auto one = [&](size_t i, PS2Runtime::RecompiledFunction wrapper)
         {
             const Function &f = kFunctions[i];
+            // The table covers the audit set's own range: a set without this function (other rows) is a failure here,
+            // never an index past the table.
+            if (f.start < base || f.end <= f.start || ((f.end - 4u - base) >> 2) >= table.size())
+            {
+                ++failed;
+                return;
+            }
             g_game[i] = table[(f.start - base) >> 2];
             if (!g_game[i] || !runtime.replaceFunction(f.start, f.old ? wrapper : g_game[i]))
             {
@@ -140,13 +147,13 @@ namespace kessen2
         constexpr uint32_t base = 0x00100000u;
         const Ps2GuestRegisterFn registerAudit = kessen2::auditRegisterFn();
         uint32_t auditBegin = 0u, auditEnd = 0u;
-        if (!registerAudit || ps2GuestQuery(registerAudit, auditBegin, auditEnd) != PS2_GUEST_OK || auditEnd < base)
+        if (!registerAudit || ps2GuestQuery(registerAudit, "audit", auditBegin, auditEnd) != PS2_GUEST_OK || auditEnd < base)
         {
             std::cout << "[kessen2] sceVu0 functions on the game's own code: audit set not loaded" << std::endl;
             return;
         }
         std::vector<PS2Runtime::RecompiledFunction> table(((auditEnd - base) >> 2) + 1u);
-        if (ps2GuestFill(registerAudit, base, table) != PS2_GUEST_OK)
+        if (ps2GuestFill(registerAudit, "audit", base, table) != PS2_GUEST_OK)
         {
             std::cout << "[kessen2] sceVu0 functions on the game's own code: audit set did not register" << std::endl;
             return;

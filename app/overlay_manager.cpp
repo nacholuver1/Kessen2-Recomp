@@ -121,15 +121,24 @@ namespace kessen2
     void installOverlays()
     {
         size_t functions = 0;
-        for (const K2OverlaySet *set = kK2OverlaySets; set->index != 0u; ++set)
+        // Static build: the linked-in registry; game DLLs: the one exported by kessen2_overlays.dll (app/game_code.cpp).
+        std::string registryError;
+        const K2OverlaySet *sets = overlaySets(registryError);
+        if (!sets)
+        {
+            std::cerr << "[overlay] " << registryError << std::endl;
+            throw std::runtime_error("the overlay sets could not be loaded: " + registryError);
+        }
+        for (const K2OverlaySet *set = sets; set->index != 0u; ++set)
         {
             Table table;
             table.set = set;
-            // Static build: linked in; game DLLs: kessen2_ovl_NNN.dll (app/game_code.cpp). Ask the set for its
-            // range, then let it fill a table based at the overlay's load address.
-            const Ps2GuestRegisterFn registerFn = set->registerFn ? set->registerFn : overlayRegisterFn(set->tag);
+            // Ask the set for its range, then let it fill a table based at the overlay's load address. The set id makes
+            // a set that is not the one this registry entry names refuse (guest ABI v2).
+            const Ps2GuestRegisterFn registerFn = set->registerFn;
+            const std::string setId = std::string("ovl") + set->tag;
             uint32_t setBegin = 0u, setEnd = 0u;
-            int32_t r = registerFn ? ps2GuestQuery(registerFn, setBegin, setEnd) : PS2_GUEST_ERR_ABI;
+            int32_t r = registerFn ? ps2GuestQuery(registerFn, setId.c_str(), setBegin, setEnd) : PS2_GUEST_ERR_ABI;
             // Every set has functions, all inside its overlay image (after the header) and inside guest RAM.
             if (r == PS2_GUEST_OK && ((setBegin & 3u) != 0u || (setEnd & 3u) != 0u || setEnd <= setBegin ||
                                       setBegin < set->loadAddress + kHeaderBytes || setEnd > PS2_RAM_SIZE))
@@ -137,12 +146,11 @@ namespace kessen2
             const uint32_t slotCount = r == PS2_GUEST_OK ? (setEnd - set->loadAddress) >> 2 : 0u;
             table.functions.assign(slotCount, nullptr);
             if (r == PS2_GUEST_OK)
-                r = ps2GuestFill(registerFn, set->loadAddress, table.functions);
+                r = ps2GuestFill(registerFn, setId.c_str(), set->loadAddress, table.functions);
             if (r != PS2_GUEST_OK)
             {
                 std::cerr << "[overlay] set " << set->tag << " (" << set->name << "): "
-                          << (registerFn ? ps2GuestErrorText(r) : "kessen2_ovl_" + std::string(set->tag) + ".dll not found")
-                          << std::endl;
+                          << (registerFn ? ps2GuestErrorText(r) : "no register function") << std::endl;
                 throw std::runtime_error(std::string("overlay set ") + set->tag + " could not be loaded");
             }
             for (const auto fn : table.functions)

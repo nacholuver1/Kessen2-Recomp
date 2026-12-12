@@ -232,7 +232,8 @@
   "ovl/111.csv": "3c0ff3484c95164c0479c0dc6333bc4584f768207e365a8bc0439cf6478f6072",
   "ovl/112.csv": "3c0ff3484c95164c0479c0dc6333bc4584f768207e365a8bc0439cf6478f6072",
   "ovl/113.csv": "3c0ff3484c95164c0479c0dc6333bc4584f768207e365a8bc0439cf6478f6072",
-  "ovl/114.csv": "3c0ff3484c95164c0479c0dc6333bc4584f768207e365a8bc0439cf6478f6072"
+  "ovl/114.csv": "3c0ff3484c95164c0479c0dc6333bc4584f768207e365a8bc0439cf6478f6072",
+  "audit.csv": "4182fcfc0e88264b2651404b8fed06e469eb542693f8d0fd9158958fdc52bf04"
  },
  "note": "Function rows only (Name,Start,End,Size). No game bytes. Regenerated from the ISO by tools/py; a row set is valid only for the listed boot ELF and overlay hashes."
 }

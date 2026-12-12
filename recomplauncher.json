@@ -26,7 +26,7 @@
   "prepare": {
     "program": ["kessen2.exe"],
     "args": ["--prepare", "--iso", "{input:game}"],
-    "label": "Optional extras",
+    "label": "Build the game code (always), then optional extras",
     "options": [
       {
         "id": "ai_movies",
@@ -54,6 +54,15 @@
   "config": [
     { "id": "main", "format": "ini", "file": [{ "path": "{install}/kessen2.ini" }] }
   ],
+  "exit_codes": {
+    "20": "The game code could not be built from your disc: see logs\\build-game-code.log.",
+    "21": "This is not the US Kessen II disc (SLUS-20275): choose a disc image of the US release.",
+    "22": "Not enough disk space to build the game code: about 2 GB free is needed in the game folder.",
+    "23": "Building the game code was stopped. It starts again the next time you play.",
+    "24": "The game code is already being built (another copy of the game is running).",
+    "25": "The compiler folder is missing or damaged: install the release again.",
+    "26": "This PC's processor is too old: Kessen II PC needs AVX2 (Intel Haswell 2013, AMD Excavator 2015 or newer)."
+  },
   "folders": {
     "logs": [{ "path": "{install}/logs" }],
     "screenshots": [{ "path": "{install}/Screenshots" }]

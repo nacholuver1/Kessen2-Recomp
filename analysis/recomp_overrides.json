@@ -1,0 +1,129 @@
+{
+ "format": 1,
+ "about": "Overrides for the resident recompiler config, read by tools/py/make_recomp_config.py and by the player-side build (app/first_start_build.cpp). Addresses, instruction words and reasons only; the reasons are documented in make_recomp_config.py.",
+ "skip": [],
+ "extra_stubs": [
+  {
+   "entry": "sceCdDiskReady@0x00114C80",
+   "why": "libcdvd: delay loop, then SIF RPC bind to 0x8000059A with the mode as a 4-byte request; spins forever on the IOP without CDVDFSV"
+  }
+ ],
+ "unbind": [
+  {
+   "entry": "pow@0x0011C038",
+   "why": "double pow: soft-float ABI in GPRs, the host handler reads $f12/$f14"
+  },
+  {
+   "entry": "fabs@0x0011B198",
+   "why": "double fabs: soft-float ABI in GPRs, the host handler reads $f12"
+  },
+  {
+   "entry": "sprintf@0x00122180",
+   "why": "host %f/%e print 0.00 (doubles read from the wrong place) and %hd ignores h"
+  },
+  {
+   "entry": "rand@0x00122028",
+   "why": "host generator differs and ignores the seed the game keeps at 0x1CB1E8"
+  },
+  {
+   "entry": "_mbtowc_r@0x00120100",
+   "why": "host returns 0 for n=0 where newlib returns -1"
+  },
+  {
+   "entry": "__ieee754_rem_pio2f@0x00119DF0",
+   "why": "host loses precision for large angles (12345 rad: other remainder)"
+  }
+ ],
+ "patches": [
+  {
+   "address": "0x0016EFB0",
+   "original": "0x4BE521AC",
+   "value": "0x48438800",
+   "why": "PCSX2 COP2 patch: cfc2 v1,vi17 before the vsub"
+  },
+  {
+   "address": "0x0016EFB4",
+   "original": "0x30848000",
+   "value": "0x4BE521AC",
+   "why": "PCSX2 COP2 patch: vsub.xyzw vf6,vf4,vf5"
+  },
+  {
+   "address": "0x0016EFB8",
+   "original": "0x4BE72B3C",
+   "value": "0x30848000",
+   "why": "PCSX2 COP2 patch: andi a0,a0,0x8000"
+  },
+  {
+   "address": "0x0016EFBC",
+   "original": "0x48438800",
+   "value": "0x4BE72B3C",
+   "why": "PCSX2 COP2 patch: vmove.xyzw vf7,vf5"
+  },
+  {
+   "address": "0x001466A4",
+   "original": "0x3C0245BB",
+   "value": "0x3C02000F",
+   "why": "soldier distance: lui v0,0x000F (delay slot)"
+  },
+  {
+   "address": "0x001466B0",
+   "original": "0x3C0245BB",
+   "value": "0x3C02000F",
+   "why": "soldier distance: lui v0,0x000F"
+  },
+  {
+   "address": "0x001466B4",
+   "original": "0x34428000",
+   "value": "0x8C420000",
+   "why": "soldier distance: lw v0,0(v0)"
+  },
+  {
+   "address": "0x001715A0",
+   "original": "0x3C0245BB",
+   "value": "0x3C02000F",
+   "why": "soldier distance, part switch: lui v0,0x000F"
+  },
+  {
+   "address": "0x001715A4",
+   "original": "0x34428000",
+   "value": "0x8C420000",
+   "why": "soldier distance, part switch: lw v0,0(v0)"
+  },
+  {
+   "address": "0x0014714C",
+   "original": "0x3C023F99",
+   "value": "0x3C02000F",
+   "why": "soldier cost 1.2: lui v0,0x000F"
+  },
+  {
+   "address": "0x00147150",
+   "original": "0x3442999A",
+   "value": "0x8C420004",
+   "why": "soldier cost 1.2: lw v0,4(v0)"
+  },
+  {
+   "address": "0x0014715C",
+   "original": "0x3C023FCC",
+   "value": "0x3C02000F",
+   "why": "soldier cost 1.6: lui v0,0x000F"
+  },
+  {
+   "address": "0x00147160",
+   "original": "0x3442CCCD",
+   "value": "0x8C420008",
+   "why": "soldier cost 1.6: lw v0,8(v0)"
+  },
+  {
+   "address": "0x00147168",
+   "original": "0x3C023F4C",
+   "value": "0x3C02000F",
+   "why": "soldier cost 0.8: lui v0,0x000F"
+  },
+  {
+   "address": "0x0014716C",
+   "original": "0x3442CCCD",
+   "value": "0x8C42000C",
+   "why": "soldier cost 0.8: lw v0,12(v0)"
+  }
+ ]
+}

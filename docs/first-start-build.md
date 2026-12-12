@@ -483,3 +483,208 @@ The game code builds against the slim header into DLLs that import nothing, load
 runs bit-identical to the MSVC and clang static builds and to step 1, and costs no measurable game-thread time on the
 pooled set (D/C 1.034). Carry into step 3: ABI v2 (known issues 1, 3, 4), the packaging guard (6), the CPU check (7),
 and a profile of D against C if the player build's numbers show the early-session excess again.
+
+## Step 3 design (written 2026-12-11 BEFORE any build or run; Opus implementer; runs approved by the user for the night)
+
+**Question:** can a player who has only the release zip and their own `.iso` get the game code built on their PC, with a
+clear window or launcher progress, and run exactly the code our developer DLL build runs? And is the release zip free
+of game code by construction?
+
+### ABI v2 (fork, `kessen2-next`; one clean full rebuild of generated code and runtime, never stopped halfway)
+1. **One exact boundary type.** The guest function type is the host's own `PS2Runtime::RecompiledFunction`,
+   `void(uint8_t*, R5900Context*, PS2Runtime*)`. `ps2_guest_context.h` forward-declares `class PS2Runtime;`, so guest
+   code names the host class but never sees it (incomplete); `Ps2GuestFunction` is that type, and host functions in the
+   table (overrides, probes) already have it. In guest mode the recompiler names the parameter `ps2g_rt` and opens each
+   body with `PS2_GUEST_FACADE`, a local `ps2guest::Runtime runtime{ps2g_rt}` (a value holding the handle, with
+   `operator->` returning itself and a conversion back to `PS2Runtime*` for direct calls). So no function is called
+   through another type and no member function runs on a non-object. Host API entries take `PS2Runtime*` (not `void*`);
+   syscall and stub arrays are `Ps2GuestFunction`. Branch kinds in guest text: `ps2guest::GuestBranchKind::X` (numbers
+   asserted equal to the host enum).
+2. **Typed slots:** `Ps2GuestTable::slots` is `Ps2GuestFunction*`.
+3. **Set identity:** each set's config has `guest_set_id` ("resident", "ovl005", "audit"); its register function
+   compares the host's `Ps2GuestTable::setId` with its own and refuses with `PS2_GUEST_ERR_SET` (a renamed or swapped
+   set). The host asks for the id it means.
+4. **Bind once:** the first register call of an image copies the host table and keeps the pointer it came from; later
+   calls with the same pointer only check it; another pointer with different contents is refused (`ERR_ABI`).
+5. **Missing facade members** (`handleTrap`, `clearLLBit`, TLB ops, `kickGifDmaChainFromMMIO`, `vu0StartMicroProgram`):
+   not added. None is emitted for this game, the player builds from the same committed rows with the same recompiler,
+   so the compile on our PC already proves they are not needed; an untested host path is worse than a compile error
+   that can only happen on a developer's new game.
+6. **Exports by set name:** with `-DPS2_GUEST_DLL` the register function keeps its set name (`k2RegisterResident`,
+   `k2RegisterOvlNNN`, `k2RegisterAudit`) and is exported. **One overlay DLL**, `kessen2_overlays.dll`, holds all 113
+   sets plus the overlay registry (`k2OverlaySets`, exported data: index, name, load address, register function); the
+   exe no longer compiles `generated/ovl/overlay_registry.cpp` in DLL mode, so the player exe needs no generated file.
+   `PS2_GUEST_ABI_VERSION` 2.
+
+### Player build (`app/first_start_build.cpp`; one process, no Python)
+- **Where:** `<exe folder>\game\code\` (`kessen2_game.dll`, `kessen2_overlays.dll`, `built.txt`), the same
+  `game\` folder that already holds the boot ELF and memory cards. The DLL loader (player and developer DLL mode) reads
+  only that folder; `tools/stage_game_dlls.cmake` stages there too.
+- **Inputs shipped in `compiler\`:** `ps2_recomp.exe`, `ps2_analyzer.exe` (our fork, GPL; SCE symbol database
+  embedded), `clang.exe`, `lld-link.exe`, `LLVM-LICENSE.txt`, `lib\clang\23\include` (resource headers), `include\`
+  (the runtime include tree the guest headers need), `guest\` (DLL support object and probe sources), `rows\` (the
+  committed `analysis/rows`, with its manifest), `recomp_overrides.json` (the resident config's patches, unbinds and
+  extra stubs, moved out of `make_recomp_config.py` so the script and the exe read one file).
+- **Steps, each with a progress share:** (1) read the ISO (existing reader), SHA-256 of `SLUS_202.75` and of each
+  MWo3 overlay from `LINKDATA.BNS`, all checked against `rows\manifest.json` (any other disc: a plain-words refusal,
+  nothing written); (2) combined ELFs (boot + app; boot + app + overlay) in a temp folder under `game\code\`;
+  (3) `ps2_analyzer` on the resident ELF, then the C++ port of `make_recomp_config.py` (same regex steps, same end-state
+  checks, patch words checked in the ELF); overlay configs from the `make_overlay_sets.py` template; `ps2_recomp` per
+  set, in parallel; each set's log must say 0 unhandled, 0 skipped, 0 decode failures, and no `// ERROR`;
+  (4) overlay registry source (same text `make_overlay_sets.py` writes); (5) unity batches of 64 (same order and
+  include lines as `build_game_clang.py`), clang in parallel at BELOW_NORMAL on all logical cores minus one;
+  (6) `lld-link` the two DLLs (`-Brepro`, same flags as the tool), the PE check (no imports, no entry, no TLS,
+  `.pdata`, exactly the expected exports); (7) `built.txt` written last by rename: ELF and overlay hashes, ABI version,
+  exe version, SHA-256 of the recompiler, analyzer, clang, lld and the resource/guest header trees, and of each DLL;
+  (8) the temp folder deleted. A start compares `built.txt` with what this exe expects (and the DLL hashes, ~0.1 s);
+  any mismatch rebuilds. A lock file stops two builds at once.
+- **Surfaces:** `--build-game-code` (no window: `progress <0-1> <text>` lines, exit 0, the reason in plain words last);
+  RecompLauncher's `prepare` always runs it first (`progress 1 Already built` when current), then the optional extras;
+  a normal start without current code opens a small native progress window (bar, step text, Cancel) and then plays.
+  Error texts say what to do ("This is not the US Kessen II disc (SLUS-20275)...", "Not enough disk space: need about
+  2 GB free in ...", "The game code could not be built: see logs\build-game-code.log").
+- **CPU check** at the very start of `main`: SSE4.2, POPCNT, SSSE3, SSE4.1, CMPXCHG16B (x86-64-v2), else a message box
+  in plain words and exit. `K2_CPU_CHECK_TEST=fail` forces the failure path (test only).
+- **Developer builds:** static MSVC stays the developer default; `K2_GAME_DLL_DIR` (tool-built DLLs) stays the
+  equivalence arm. New CMake option `K2_PLAYER_BUILD=ON`: DLL-mode exe with no generated tree at all (no stamp check, no
+  staging) = the release exe.
+
+### Packaging (`tools/package-release.py`)
+- Builds from `out/kessen2-player/Release` (a `K2_PLAYER_BUILD` build dir) plus `compiler\` assembled from the pinned
+  paths; an explicit allowlist (names and folders); refuses any `kessen2_game*.dll`, `kessen2_ovl*.dll`,
+  `kessen2_overlays.dll`, `kessen2_audit.dll`, any file under `game\`, any PE that exports a `k2Register*` name, any
+  file containing the generated-code markers, and runs the content check over the unpacked zip.
+- Updater: never deletes or replaces `game\` (built code, ELF, cards); listed in its skip list explicitly.
+- `recomplauncher.json`: `prepare` builds the game code first (not an option); `exit_codes` gains the build failures.
+
+### Pass bars (set now)
+1. **Fork:** all fork tests pass (566 + new guest-mode v2 cases); every set compiles under MSVC static and clang DLL;
+   the tool's PE checks pass; the MSVC clean full rebuild finishes.
+2. **Player-side regeneration = developer regeneration:** the player build's generated sources (resident and all 113
+   overlay sets, registry) are **byte-identical** to `generated/` from `tools/run-pipeline.sh` + `make_overlay_sets.py`.
+3. **Player DLLs = tool DLLs:** `kessen2_game.dll` and `kessen2_overlays.dll` from the clean-folder first start are
+   **byte-identical** to `tools/build_game_clang.py --mode dll` (both `-Brepro`). If not byte-identical, the fallback
+   bar is run-identity: guest RAM at the six VBlanks of `work/runan-play3.rec` bit-identical to step 2's dumps, A/A pair.
+4. **Behaviour unchanged by ABI v2:** player exe + player DLLs: replay guest RAM (32 MB at VBlanks 1173, 1201, 1801,
+   2401, 3001, 3601) bit-identical to step 2's M1/D1 dumps, on course (overlays 4, 2, 5), one A/A pair after a warm-up;
+   `--selftest` identical across M (MSVC static v2) and D (tool DLLs v2) except host addresses (the player build has no
+   audit set: its selftest reports the audit as not built and must pass everything else).
+5. **Speed:** game-thread CPU-s over 50-110 s of a 120 s replay, order C D D C C D (C = clang static v2, D = player DLLs):
+   **PASS D median <= 1.05 x C median**, 1.05-1.10 marginal, > 1.10 FAIL.
+6. **Clean-folder first start:** zip unpacked into a new folder, `kessen2.exe --iso <iso>` as a player starts it: the
+   window builds, the game starts. Build time on this PC at all cores: report; **bar 15 min**. Second start: no rebuild,
+   start-up check under 1 s. `--build-game-code` prints only progress lines and messages, exit 0, and
+   `progress 1 Already built` when current.
+7. **Errors (each checked once):** a wrong disc image (the Japanese ISO) and a non-ISO file: clear refusal, nothing
+   in `game\code\` changed; a build stopped halfway (process killed): the next start rebuilds; a corrupted DLL: rebuild.
+8. **Packaging guard:** the packager refuses a planted `kessen2_game.dll`, a planted file under `game\`, and passes the
+   content check on the real zip.
+
+### Runs (approved by the user 2026-12-11, unattended overnight)
+Clean-folder first start (1, ~10 min incl. build), 3 error checks (short), 1 warm-up, 3 selftests, 3 equivalence runs
+(player D x2, M x1, 90 s), 6 speed runs (120 s). About 40 minutes of game time.
+
+### Review
+Codex on whole files (fork headers, emitter, host table, loader, first-start builder, packager); Fable when Codex finds
+something. Fix findings that change compiled code or behaviour; list the rest as known issues.
+
+### Design amendments (2026-12-12 ~00:55, during the runs, BEFORE the runs they affect)
+- **The player build makes the audit set too (`kessen2_audit.dll`).** The design said players need no audit set. Wrong:
+  `app/vu0_ps2.cpp` runs 12 sceVu0 functions on the game's own copies from that set during play (PS2 float rules). The
+  first selftests showed it: the player exe and the developer DLL exe (whose CMake had lost `K2_AUDIT_SET`) failed 5
+  VU0 cases (NaN, 0 instead of the PS2 maximum) that M passes. Now `analysis/rows/audit.csv` (42 rows, addresses only,
+  in the rows manifest) ships in `compiler\rows`; the builder recompiles it with `make_audit_set.py`'s config (all 42
+  must be recompiled, 0 stubs) and links `kessen2_audit.dll`; `built.txt` format 2 lists three DLLs; a player exe will
+  not start without the audit set. Bar 4 changes: the player selftest must equal M's (no "audit not built" exception),
+  and bars 2/3 include `generated/audit` and `kessen2_audit.dll`. The selftest, equivalence and speed runs are redone
+  with that exe (the first batch was stopped after selftests and one equivalence run).
+- **Every player verifies its own build:** `compiler\expected_dlls.txt` (the three DLL hashes from
+  `tools/build_game_clang.py --mode dll`, hashes only) is compared after linking; the log says "byte-identical to the
+  developer build" or warns (a difference is reported, not refused). This answers Fable's point that byte identity was
+  shown on one PC only.
+- **`built.txt` no longer names the exe version:** a new release with the same `compiler\` and disc keeps the code.
+- **CPU check before any static initialiser** (`app/cpu_check.cpp`, `#pragma init_seg(lib)`, built without `/arch`):
+  AVX2, FMA, BMI1/2, F16C, MOVBE, LZCNT and x86-64-v2 (the exe's PCSX2 parts use `/arch:AVX2`, so x86-64-v2 alone was
+  not enough), exit 26. `main` repeats it for `K2_CPU_CHECK_TEST=fail`.
+- **Bind once** refuses any other host table pointer, not only one with different contents.
+- **Lock:** `game\build-game-code.lock`, beside `game\code` (so clearing `code` never removes a held lock).
+- **Recompiler paths:** relative ASCII paths from each set's output folder (it reads paths through the ANSI code page);
+  install folders with any Unicode name work.
+- Tools run without `CPATH`-family, `INCLUDE`, `LINK` and `_LINK_` variables (also in `build_game_clang.py`).
+- **(01:40) The player exe must be configured without `CMAKE_BUILD_TYPE`.** The second batch's RAM check found the
+  player exe 1-3 ulp off in 14 float words (0x1770700..., from VBlank 3001) on both replay paths, deterministically, with
+  DLLs byte-identical to the developer arm's. Cause: `-DCMAKE_BUILD_TYPE=Release` switches the fork's
+  `EnableFastReleaseMode` (`/fp:fast /arch:AVX2 /GL` on `ps2_runtime`); every tested tree leaves it empty (multi-config)
+  and builds the runtime with `/fp:precise`. CMake now refuses any `CMAKE_BUILD_TYPE`, the packager refuses a build
+  folder that has one, and the player tree was reconfigured with `-U CMAKE_BUILD_TYPE`. Runs redone with that exe.
+- **The replay takes one of two paths, alternating from run to run** (seen as A/B/A/B... over all arms: path A = step 2's
+  dumps, path B differs from VBlank 1173 in ~175,000 words, both with overlays 4, 2, 5). Bar 4 is judged per path:
+  each P run against a developer run on the same path.
+
+## Step 3 results (2026-12-12, Opus implementer; unattended overnight with the user's approval; scratch in `work/s3`)
+
+### Build and fork: PASS
+Fork (`a7e07ff`, ABI v2): 566/566 tests; MSVC clean full rebuild rc 0 in 1,343 s; M (MSVC static), C (clang static)
+and D (tool DLLs) arms all build. Rebuilding the clang outputs after a `build_game_clang.py` edit gave byte-identical
+DLLs; the 115 static `.lib` archives differ in archive metadata only (the C arm is a speed baseline, never shipped).
+
+### Bars 2 and 3 (regeneration and DLLs): PASS, exact
+Clean-folder first start from the release zip, in a folder named `clean-Ünïcode3` (non-ASCII on purpose):
+67,729 generated sources (resident, 113 overlay sets, registry, audit set) and all three DLLs byte-identical to the
+developer tools (`kessen2_game.dll` ca055a11…, `kessen2_overlays.dll` 90cab856…, `kessen2_audit.dll` a1548b9f…);
+the build's own check logs "byte-identical to the developer build".
+
+### Bar 4 (behaviour): PASS, with the runs labelled by replay path
+- `--selftest` on M, D and P: 0 failures each, "sceVu0 ... (PS2 floats): 12 of 12" each, the same 5 known HLE-audit
+  mismatches (ClipScreen family), identical apart from host addresses.
+- Guest RAM at VBlanks 1173-3601: the replay takes path A or B (alternating between runs; same overlays 4, 2, 5). Path A
+  = step 2's M1/D1. Final player exe: P1 bit-identical to the path-B developer runs (M1 and D1 of this session) at all
+  six points; P2 = path B except 2 words (0x1FEBF68/6C, a pointer pair below the top of RAM) that step 1's MSVC run M1
+  also had: a known run variant, not the build.
+- Found on the way (both fixed before the final runs; amendments above): the missing audit set (5 selftest failures)
+  and the `/fp:fast` runtime from `CMAKE_BUILD_TYPE=Release` (14 float words 1-3 ulp off, deterministic).
+
+### Bar 5 (speed): PASS
+Game-thread CPU-s over 50-110 s, order C P P C C P, all on course: C 23.17 / 23.34 / 22.88 (median 23.17), P 22.73 /
+23.09 / 23.41 (median 23.09). P/C = 1.00.
+
+### Bar 6 (first start): PASS for the build; the game picture is not yet judged
+- Console (`--build-game-code`): 246-250 s on 16 threads (15 jobs); second start "progress 1 Already built" in 251 ms
+  including process start.
+- Window (`kessen2.exe --no-launcher --iso`, fresh unzip): the progress window (bar, step text, Cancel) builds in 246 s,
+  then the game starts and runs (2,100 VBlanks and 1,043 flips in ~35 s, normal exit 0). A screen capture 40 s in shows
+  black with "0 FPS" in the corner: borderless D3D capture or a dark intro moment, unknown. **The user should look at
+  one first start.**
+
+### Bar 7 (errors) and bar 8 (packaging): PASS (checked on the first player exe; the paths were not changed since)
+Japanese ISO and a non-ISO file: exit 21, `game\code` untouched; killed build: no `built.txt`, no orphan compiler, next
+start rebuilds byte-identically; corrupted DLL: rebuild. The packager refuses a planted `kessen2_game.dll`, a file under
+`game\`, a renamed game DLL, an exe over 30 MB and a build folder with `CMAKE_BUILD_TYPE`; the zip (112.7 MB, 557 files)
+passes the content check.
+
+### Runs
+35 game launches (warm-ups, selftests, equivalence, speed, a 3-run A/A control, one window start) against about 17
+planned: two batches were redone after the audit-set and `/fp:fast` findings. Every replay put the user's card back.
+
+### Review
+Codex round 1 (17 findings), Fable (11; no high), Codex round 2 (10), Codex round 3 (2): the findings that change
+compiled code or behaviour are fixed (list in the amendments and in the code). Known issues (not fixed, low impact or
+developer-side):
+1. Packaging: concurrent packager runs; the recompiler's content-check exception hash is taken from the packaged file;
+   clang, lld and the resource headers are not pinned by hash in the repo; the reference stamp check uses the default
+   toolchain; `overlay_registry.h` is not in the clang tool's input digest; `audit.csv` is not re-derived from the
+   resident bindings at release time.
+2. Builder: CSV/TOML handled by lines (the row schema forbids commas and quotes); small PE-parser differences from the
+   Python check; a temp tree that cannot be removed after success is left (disk only); compiler-manifest paths are
+   compared as strings and files not in the manifest under `compiler\include` are not refused.
+3. Runtime: `bind()` once is not thread-safe (the host registers serially); `std::` names declared in the freestanding
+   guest shim; registry exported without a count.
+4. `--iso` arrives through narrow `argv`: an ISO path with characters outside the ANSI code page is not found (the
+   game's own disc reader has the same limit; the install folder may be any name).
+5. GPL: the shipped recompiler, analyzer and runtime headers come from the fork, which is pushed only to a private repo:
+   publish the fork's source before any public release of the zip.
+
+### Go / no-go for item 4: **GO**, on two conditions
+The player-built game code is the tested code bit for bit, the selftest and replay behaviour match the developer
+builds, speed is unchanged, and the zip carries no game code. Before item 4 ships anything: (1) the user watches one
+real first start (window, then the game's first screens); (2) the fork's source is published (GPL) alongside the zip.

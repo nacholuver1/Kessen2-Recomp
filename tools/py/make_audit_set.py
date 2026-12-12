@@ -82,6 +82,7 @@ patch_cache = true
 symbol_prefix = "audit_"
 table_register_function = "k2RegisterAudit"
 guest_abi = true
+guest_set_id = "audit"
 stubs = []
 skip = []
 
