@@ -51,3 +51,5 @@ The user chose option (a): make the repo public with no binary or zip. B1 (exe c
 - FFmpeg licence checked 2026-12-12: the shipped `ffmpeg.exe` and DLLs report LGPL-2.1-or-later (`ffmpeg -L`; configuration has no `--enable-gpl`, `--enable-version3` or `--enable-nonfree`), build System233/ffmpeg-msvc-prebuilt n7.1; matches THIRD_PARTY_NOTICES. Closes B3 for FFmpeg; the shipped FFmpeg version string is `b08d796`, so the notice should name that commit with the source link when tags are set.
 
 - [x] User watched one real first start from the final zip (2026-12-12): built and ran fine. Still open: fork source public, push/public/tag decisions.
+
+- [x] Fork source public (2026-12-12): `kessen2-next` a7e07ff pushed to nacholuver1/PS2Recomp; `.gitmodules` already points there. Still to check after the main repo goes public: anonymous clone plus `git submodule update`.

@@ -710,3 +710,5 @@ Japanese ISO: exit 21. VirusTotal: kessen2.exe 0/69; clang.exe 0/69; ps2_recomp.
 lld-link.exe 1/70 (Trapmine `malicious.moderate.ml.score`, stock LLVM binary; Microsoft undetected).
 
 **Condition 1 met (user, 2026-12-12):** the user watched a real first start from the final zip (`work/first-start-test`): the window built the game code and the game ran fine. Condition 2 (fork source published) is still open.
+
+**Condition 2 met (user asked, 2026-12-12):** the fork branch `kessen2-next` (a7e07ff, the project pin) was pushed to the public fork https://github.com/nacholuver1/PS2Recomp; checked first: no game-file types in the diff against upstream, no blob over 1 MB, noreply author addresses only (cherry-picked upstream commits keep their authors). `content-check` flags three fork source files (`code_generator_tests.cpp`, `function_table_emitter.cpp`, `ps2_runtime.cpp`) as "generated code" by name pattern; they are toolkit source mentioning the table name, not generated code. The uncommitted `ps2_runtime.cpp` diagnostic was not pushed.
