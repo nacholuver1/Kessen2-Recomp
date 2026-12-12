@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <algorithm>
 #include <cstring>
+#include <deque>
+#include <string>
 #include <vector>
 #include <cstdlib>
 #ifdef _WIN32
@@ -24,6 +26,76 @@ namespace kessen2::fighelper
         double msBetween(std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b)
         {
             return std::chrono::duration<double, std::milli>(b - a).count();
+        }
+
+        // K2_FIG_NONE_DIR=<folder> (off by default): why a pair got no in-between without being a camera cut. One
+        // [fignone] line when such a run starts and every 30th pair of it, with a sample of the two sends and their VU1
+        // code (game data: local only); only the newest 80 samples are kept. Helper thread only.
+        struct NoneDiag
+        {
+            const char *dir = std::getenv("K2_FIG_NONE_DIR");
+            std::vector<uint8_t> prevCode;
+            uint64_t lastSeq = 0, run = 0;
+            uint32_t dumps = 0;
+            std::deque<std::string> kept;
+
+            void report(uint64_t seq, const figinterp::SendScan &b, const figinterp::SendScan &a,
+                        const figinterp::PairStats &p, const figinterp::PatchStats &st, const std::vector<uint8_t> &bytesB,
+                        const std::vector<uint8_t> &bytesA, const uint8_t *codeA, size_t codeSize)
+            {
+                run = (run != 0u && seq == lastSeq + 1u) ? run + 1u : 1u;
+                lastSeq = seq;
+                if (run != 1u && run % 30u != 0u)
+                    return;
+                const bool camMoved = !a.cameras.empty() && !b.cameras.empty() &&
+                                      std::memcmp(a.cameras[0].q, b.cameras[0].q, 128) != 0;
+                size_t aBones = 0;
+                for (const auto &part : a.parts)
+                    aBones += part.matCount;
+                int dumped = -1;
+                if (prevCode.size() == codeSize)
+                {
+                    const std::string path = std::string(dir) + "/none-" + std::to_string(seq) + ".bin";
+                    if (FILE *f = std::fopen(path.c_str(), "wb"))
+                    {
+                        const uint32_t head[5] = {0x464E324Bu /* K2NF */, static_cast<uint32_t>(codeSize),
+                                                  static_cast<uint32_t>(bytesB.size()), static_cast<uint32_t>(codeSize),
+                                                  static_cast<uint32_t>(bytesA.size())};
+                        bool ok = std::fwrite(head, sizeof head, 1, f) == 1;
+                        ok = ok && std::fwrite(prevCode.data(), 1, codeSize, f) == codeSize;
+                        ok = ok && std::fwrite(bytesB.data(), 1, bytesB.size(), f) == bytesB.size();
+                        ok = ok && std::fwrite(codeA, 1, codeSize, f) == codeSize;
+                        ok = ok && std::fwrite(bytesA.data(), 1, bytesA.size(), f) == bytesA.size();
+                        ok = std::fclose(f) == 0 && ok;
+                        if (ok)
+                        {
+                            dumped = static_cast<int>(dumps++);
+                            kept.push_back(path);
+                            if (kept.size() > 80u)
+                            {
+                                std::remove(kept.front().c_str());
+                                kept.pop_front();
+                            }
+                        }
+                    }
+                }
+                std::fprintf(stderr,
+                             "[fignone] seq=%llu run=%llu parts=%zu/%zu a_bones=%zu matched=%u no_vertices=%u "
+                             "no_candidate=%u ambiguous=%u claimed_twice=%u mirror=%u | kept unpaired=%u not_patchable=%u "
+                             "conflict=%u blend_failed=%u | cameras=%zu/%zu cam_moved=%d zero_blocks=%zu entry0_runs=%u "
+                             "unknown_codes=%u truncated=%d bytes=%zu dump=%d\n",
+                             static_cast<unsigned long long>(seq), static_cast<unsigned long long>(run), b.parts.size(),
+                             a.parts.size(), aBones, p.matched, p.noVertices, p.noCandidate, p.ambiguous, p.claimedTwice,
+                             p.mirrorMismatch, st.keptUnpaired, st.keptNotPatchable, st.keptConflict, st.keptBlendFailed,
+                             b.cameras.size(), a.cameras.size(), camMoved ? 1 : 0, b.zeroBlocks.size(), b.entry0Runs,
+                             b.unknownCodes, b.truncated ? 1 : 0, bytesB.size(), dumped);
+            }
+        };
+
+        NoneDiag &noneDiag()
+        {
+            static NoneDiag d;
+            return d;
         }
     }
 
@@ -405,6 +477,9 @@ namespace kessen2::fighelper
             r->patchMs = msBetween(p1, p2);
             if (r->patch.cut)
                 ++n_.cuts;
+            else if (r->written == 0u && noneDiag().dir)
+                noneDiag().report(r->seq, prevScan_, scan, r->pairs, r->patch, *prevBytes_, *job->bytes,
+                                  job->code.data(), job->code.size());
             r->readyNs = nowNs();
             if (timingOn_)
             {
@@ -439,6 +514,8 @@ namespace kessen2::fighelper
             }
         }
         // Idle-time work: this send becomes the previous one, and its private patch copy is made now.
+        if (noneDiag().dir)
+            noneDiag().prevCode.assign(job->code.begin(), job->code.end());
         spareScan_ = std::move(prevScan_); // its storage is the next scan's
         prevScan_ = std::move(scan);
         prevBytes_ = job->bytes;
