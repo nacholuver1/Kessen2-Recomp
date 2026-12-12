@@ -20,6 +20,12 @@ if(CMAKE_BUILD_TYPE)
                         "built with /fp:fast and computes differently from the tested builds")
 endif()
 project(Kessen2PC VERSION 1.0.1 LANGUAGES C CXX)
+# /Brepro: reproducible link (no timestamp). The 1.0.1 release exe linked without it drew Microsoft's machine-learning
+# verdict Trojan:Win32/Wacatac.B!ml on VirusTotal (1 of 68); linked with it (and, separately, with /OPT:NOICF) it scanned
+# 0 of 69 (2026-12-12). Global linker flags, outside K2_SYMBOLS (that block is off in the player build).
+if(MSVC)
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /Brepro")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -174,10 +180,7 @@ if(K2_SYMBOLS AND MSVC)
             target_compile_options(${K2_SYM_TARGET} PRIVATE /Zi /FS)
         endif()
     endforeach()
-    # /Brepro: reproducible link (no timestamp). The release exe linked without it drew Microsoft's machine-learning verdict
-    # Trojan:Win32/Wacatac.B!ml on VirusTotal (1.0.1 candidates, 2026-12-12); with it, and with /OPT:NOICF, 0 of 68-69.
     target_link_options(kessen2 PRIVATE /DEBUG /OPT:REF /OPT:ICF)
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /Brepro")
 endif()
 
 # VU1 through PCSX2's microVU: the kzvu library (external/kzvu, GPL-3.0+) compiles the VU sources of
