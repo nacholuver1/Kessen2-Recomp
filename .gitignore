@@ -41,3 +41,6 @@ ps2_log.txt
 *.log
 __pycache__/
 external/pcsx2/
+
+# stray screenshots
+/screenshot*.png
