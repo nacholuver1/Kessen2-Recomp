@@ -23,10 +23,8 @@
 #include <string>
 #include <vector>
 
-#if defined(K2_AUDIT_SET)
-extern const uint32_t k2RegisterAuditEnd;
-void k2RegisterAudit(PS2Runtime::RecompiledFunction *table, uint32_t base, uint32_t slotCount);
-#endif
+#include "game_code.h"
+#include "ps2_guest_host.h"
 
 namespace
 {
@@ -120,15 +118,21 @@ namespace kessen2
 {
     int runHleAudit(PS2Runtime &rt)
     {
-#if !defined(K2_AUDIT_SET)
-        (void)rt;
-        std::printf("[audit] not built with the audit set (tools/py/make_audit_set.py, then reconfigure)\n");
-        return -1;
-#else
+        const Ps2GuestRegisterFn registerAudit = kessen2::auditRegisterFn();
+        uint32_t auditBegin = 0u, auditEnd = 0u;
+        if (!registerAudit || ps2GuestQuery(registerAudit, auditBegin, auditEnd) != PS2_GUEST_OK || auditEnd < kTableBase)
+        {
+            std::printf("[audit] not built with the audit set (tools/py/make_audit_set.py, then reconfigure)\n");
+            return -1;
+        }
         uint8_t *ram = rt.memory().getRDRAM();
-        const uint32_t slots = ((k2RegisterAuditEnd - kTableBase) >> 2) + 1u;
+        const uint32_t slots = ((auditEnd - kTableBase) >> 2) + 1u;
         std::vector<PS2Runtime::RecompiledFunction> table(slots);
-        k2RegisterAudit(table.data(), kTableBase, slots);
+        if (ps2GuestFill(registerAudit, kTableBase, table) != PS2_GUEST_OK)
+        {
+            std::printf("[audit] the audit set did not register\n");
+            return -1;
+        }
         auto gameCopy = [&](uint32_t addr) -> PS2Runtime::RecompiledFunction
         {
             return addr >= kTableBase && ((addr - kTableBase) >> 2) < slots ? table[(addr - kTableBase) >> 2] : nullptr;
@@ -425,6 +429,5 @@ namespace kessen2
         std::printf("[audit] %d functions, %d cases, %d mismatching\n", static_cast<int>(suite.size()), totalCases, totalMismatch);
         std::fflush(stdout);
         return totalMismatch;
-#endif
     }
 }

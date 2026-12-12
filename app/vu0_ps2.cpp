@@ -15,9 +15,10 @@
 #include <memory>
 #include <vector>
 
+#include "game_code.h"
+#include "ps2_guest_host.h"
+
 #if defined(K2_AUDIT_SET)
-extern const uint32_t k2RegisterAuditEnd;
-void k2RegisterAudit(PS2Runtime::RecompiledFunction *table, uint32_t base, uint32_t slotCount);
 
 namespace ps2_stubs
 {
@@ -137,9 +138,20 @@ namespace kessen2
     {
 #if defined(K2_AUDIT_SET)
         constexpr uint32_t base = 0x00100000u;
+        const Ps2GuestRegisterFn registerAudit = kessen2::auditRegisterFn();
+        uint32_t auditBegin = 0u, auditEnd = 0u;
+        if (!registerAudit || ps2GuestQuery(registerAudit, auditBegin, auditEnd) != PS2_GUEST_OK || auditEnd < base)
+        {
+            std::cout << "[kessen2] sceVu0 functions on the game's own code: audit set not loaded" << std::endl;
+            return;
+        }
+        std::vector<PS2Runtime::RecompiledFunction> table(((auditEnd - base) >> 2) + 1u);
+        if (ps2GuestFill(registerAudit, base, table) != PS2_GUEST_OK)
+        {
+            std::cout << "[kessen2] sceVu0 functions on the game's own code: audit set did not register" << std::endl;
+            return;
+        }
         g_compare = std::getenv("PS2X_PERF_LOG") != nullptr;
-        std::vector<PS2Runtime::RecompiledFunction> table(((k2RegisterAuditEnd - base) >> 2) + 1u);
-        k2RegisterAudit(table.data(), base, static_cast<uint32_t>(table.size()));
         const int failed = install(runtime, table, base, std::make_index_sequence<kCount>{});
         std::cout << "[kessen2] sceVu0 functions on the game's own code (PS2 floats): " << kCount - failed << " of "
                   << kCount << std::endl;

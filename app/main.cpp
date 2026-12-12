@@ -29,6 +29,7 @@
 // --resolution desktop|WIDTHxHEIGHT, --internal-res 1-8, --movies 4:3|stretch, --wide-2d on|off, --fps-counter on|off, --rumble on|off,
 // --card-backup on|off, --present-new-only on|off (for Lossless Scaling), --sharpening on|off, --button-icons auto|playstation|xbox|original, --menu-font sharp|original, --fine-depth on|off, --far-soldiers on|off, --smooth-60 on|off, --vsync on|off, --ee-loop-cycles 1-64 (guest cycles per loop step; default 4, 32 = old timing). In game: F1 FPS counter, F12 screenshot, Alt+Enter window / full screen.
 // --shots-dir DIR  save a screenshot into DIR every --shot-every seconds (default 10)
+#include "game_code.h"
 #include "ps2_runtime.h"
 
 #include "gs_pcsx2.h"
@@ -698,6 +699,15 @@ int main(int argc, char *argv[])
             kessen2::setAspect(opt.aspect); // before initialize() (window shape) and loadELF (overrides)
         // Before the runtime exists: its IOP emulator looks for the host SPU2 when it starts.
         kessen2::installSpu2(opt.spu2);
+        {
+            // The resident game code fills the runtime's function table (linked in, or kessen2_game.dll).
+            std::string gameCodeError;
+            if (!kessen2::loadGameCode(gameCodeError))
+            {
+                std::cerr << "[kessen2] " << gameCodeError << std::endl;
+                return 1;
+            }
+        }
         PS2Runtime runtime;
         // Destroyed before `runtime` (reverse order), so the watchdog can never touch a dead runtime,
         // whichever way this block is left.

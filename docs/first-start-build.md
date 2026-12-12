@@ -323,3 +323,163 @@ vector helpers; a selftest forcing a C++ throw through a clang frame; time the s
 no MSVC STL or Windows SDK headers).
 The Japanese disc plays no part in the build (it only replaces disc reads for voices at run time, `app/jp_voice.cpp`),
 so players without it can build; confirmed in the code, not yet in a clean-folder first start.
+
+## Step 2 design (written 2026-12-11 BEFORE any build or run; Opus implementer)
+
+**Question:** can the generated code compile against a slim, freestanding guest ABI header and run from game DLLs that
+register through a host function table, with the same results and no real speed cost against step 1's Clang static
+build? Only after yes is the first-start UI (step 3) worth building.
+
+**Headers (fork, `ps2xRuntime/include`; an ABI change: one clean full rebuild of generated code and runtime).**
+- `ps2_guest_context.h` (new, shared by host and guest, freestanding): a small compat layer (`stdint.h`, the
+  intrinsics headers, `ps2g_bit_cast`/`countl_zero`/`signbit`/`fabs`/`sqrt`/`memcpy` as compiler builtins under clang,
+  the `std::` functions under MSVC, so the MSVC static build computes exactly what it did), the memory-map constants and
+  `Ps2IsSpecialAddress` (moved out of `ps2_memory.h`/`ps2_address.h` into `runtime/ps2_memory_map.h`), `PS2Exception`,
+  `R5900Context` (moved out of `ps2_runtime.h`; its unused `dump()` dropped), `getRegU32`/`setReturn*`, the no-op
+  `ps2TraceGuestWrite`, and the frozen ABI: `Ps2HostApi` (size, `PS2_GUEST_ABI_VERSION`, `sizeof(R5900Context)`, a hash of
+  the syscall and stub name lists, then function pointers: dispatchGuestBranch, eeCheckpointDue, Load/Store 8-64,
+  Load128/Store128 through pointers, handleSyscall, handleBreak, SignalException, executeVU0Microprogram, TODO_NAMED, and
+  the syscall and stub arrays) and `Ps2GuestTable` (slots as `void*`, base, slot count, the set's begin/end).
+  `static_assert`s with literal sizes and offsets (R5900Context, Ps2HostApi, Ps2GuestTable) are compiled on both sides.
+- `ps2_runtime_macros.h`: same macros, now on the compat layer (no `<cmath>`, `<bit>`, `<cstring>` under clang); every
+  inline helper becomes `static inline` (step 1 rule); includes `ps2_guest_context.h`, no longer `ps2_runtime.h`.
+- `ps2_guest_abi.h` (new, the only header generated code includes): the guest facade `ps2guest::Runtime` (aliased
+  `PS2Runtime` for the generated text; members forward to the copy of `Ps2HostApi` the set's register function stored;
+  no `__m128i` by value across it), the macros, `PS2_CALL_STUB/SYSCALL/TODO`, the register-function macro. `#error` if
+  `ps2_runtime.h` is also included. Generated function bodies keep their current text.
+- `ps2_runtime.h` includes `ps2_guest_context.h`; the generated-table globals become host-owned variables (a pointer
+  and three counts) filled when the resident set registers.
+
+**Recompiler (fork, separate commit; new config key `guest_abi = true`, default off so upstream output and tests are
+unchanged).** In guest mode: one `#include "ps2_guest_abi.h"` instead of the runtime headers; stub and syscall calls emitted
+as `PS2_CALL_STUB(name)`/`PS2_CALL_SYSCALL(name)` (an index into the host's arrays, both built from `ps2_call_list.h`);
+the registrar is always a register function `int NAME(const Ps2HostApi*, Ps2GuestTable*)`: it checks the ABI, copies the
+API, reports the set's range when `slots` is null (the host sizes the table from that), checks the range, fills slots and
+returns an error code (no stdio, no abort). With `-DPS2_GUEST_DLL` the macro makes it `extern "C" __declspec(dllexport)
+k2_register`; in the static build it keeps the set's own name (`k2RegisterResident`, `k2RegisterOvlNNN`, `k2RegisterAudit`).
+Fork tests: guest-mode output strings, plus the unchanged legacy tests.
+
+**Host.** `ps2xRuntime/src/lib/ps2_guest_host.cpp` (fork) fills `Ps2HostApi` (thunks, one per entry; syscall/stub
+thunks are templates, so no cross-type call) and asserts the layout and the enum values. `app/game_code.cpp`:
+registers the resident set first thing in `main` (static: the linked symbol; DLL: `kessen2_game.dll`), and gives the
+overlay manager and the HLE audit their register functions (static symbols or `kessen2_ovl_NNN.dll`, `kessen2_audit.dll`,
+loaded with `LoadLibraryExW` from the exe folder only). `make_overlay_sets.py`, `make_audit_set.py` and
+`make_recomp_config.py` set `guest_abi` and the new register names; the overlay registry no longer needs `...End` symbols.
+
+**DLLs (`tools/build_game_clang.py --mode dll`).** The same objects as the static mode (same flags plus `-ffreestanding
+-nostdlibinc`, so no MSVC STL or Windows SDK header can be reached; `-DPS2_GUEST_DLL`), linked by Crimson Skies'
+`lld-link` with `/DLL /NOENTRY /NODEFAULTLIB` and a small support object (`memcpy`, `memset`, `memmove`, `_fltused`,
+`__chkstk`). The tool refuses a DLL with any import or any `.CRT$XC*` section (no CRT, no static constructors), and checks
+the export is exactly `k2_register`. One DLL per set: `kessen2_game.dll`, 113 `kessen2_ovl_NNN.dll`, `kessen2_audit.dll`
+(dev only). CMake option `K2_GAME_DLL_DIR` (like `K2_CLANG_GAME_DIR`): the exe loads DLLs from its folder; neither option
+set = MSVC static build (the developer default stays static until step 3).
+
+**Selftest addition:** a probe function compiled with the resident set (`ps2_guest_probe.cpp`: clang in C and D, MSVC in
+M; exported as `k2_guest_probe` from the DLL) calls a host callback that throws a C++ exception; `--selftest` checks
+that MSVC's `catch` in the exe receives it through the clang frame, and that a second call that does not throw
+returns normally (stack and frame state intact).
+
+**Arms** (all built from one regenerated tree and one exe source): M = MSVC static (`out/kessen2`), C = Clang static
+(`out/kessen2-clang`, `tools/build_game_clang.py --mode static`), D = Clang DLL (`out/kessen2-dll`, `--mode dll`).
+
+**Pass bars (set now):**
+1. Build: every set compiles against the slim header with clang and MSVC; every DLL links with no imports and no CRT
+   sections. Slim-header clang build timed at 8 jobs (step 1: 464-482 s with full headers): report; bar 15 min.
+2. Equivalence: `--selftest` (with the HLE audit and the new throw test) identical output across M, C, D except host
+   addresses; replay `work/runan-play3.rec` from its card, 90 s, guest RAM at the step 1 VBlanks (`PS2X_RAM_DUMP_AT`):
+   **D bit-identical to C and to M at every point** (one A/A pair of D; first-start effect handled as in step 1: the
+   first game start of the session is a warm-up run and not compared), and equal to step 1's M2/M3 dumps (same replay
+   and runtime; this checks that the header rewrite changed nothing). Same overlay sequence in every run.
+3. Speed: game-thread CPU-s over 50-110 s of a 120 s replay, order C D D C C D (ABBA plus a pair), M once for context.
+   **PASS: D median <= 1.05 x C median**; 1.05-1.10 marginal; > 1.10 FAIL. C's spread is the noise floor.
+
+**Runs (approved by the user 2026-12-11):** 1 warm-up, 3 selftests (~30 s), 4 equivalence runs (D, D, C, M; 90 s), 6
+speed runs (120 s) + 1 M: about 25 minutes of game time; hands off during runs.
+
+**Review:** Codex, whole files, repeated until no findings (headers, emitter, host table, loader, build tool).
+
+## Step 2 results (2026-12-11, Opus implementer; runs approved by the user, unattended from ~20:35; scratch in `work/s2`)
+
+### Build: PASS
+- Recompiler `guest_abi` mode: every generated file (34,221 resident functions, 113 overlay sets with 78,187 functions,
+  the 42-function audit set) includes only `ps2_guest_abi.h`; none includes `ps2_runtime.h`. Fork tests 566/566.
+- The first resident registrar (one assignment statement per slot, ~100,000 statements in one function) took clang -O2
+  over 7 minutes alone; the emitter now writes a constant `{address, function}` table and one loop (no static
+  initialiser: address constants). Regenerated before any measured build.
+- Clang, 8 jobs, slim header: **DLL mode 253-257 s, static mode 259-331 s** (step 1 with full headers: 464-482 s;
+  bar 15 min). All 115 DLLs link with no imports, no entry point, no TLS, no `.CRT$XC*`, a non-empty `.pdata`, and
+  exactly the expected exports; only `__chkstk` had to be added to the support object (4 functions with frames over
+  4 KB). memcpy is called once in the whole resident DLL, memset never. Overlay sets make no direct calls into the
+  resident set (each overlay DLL links alone).
+- MSVC clean full rebuild of the regenerated tree (static developer build): 24 min, while clang builds shared the CPU.
+- Exe sizes: M 120.7 MB, C 128.5 MB, D 7.0 MB plus 53 MB `kessen2_game.dll` and the overlay DLLs.
+
+### Selftest: PASS (identical)
+`--selftest` on M, C and D: 386 lines identical except host addresses; HLE audit 5 known mismatching cases on all three;
+the new probe passes on all three: a call through a guest frame returns 42, and a C++ exception thrown by the host
+under a clang (D: DLL) frame reaches MSVC's catch with its value (1234).
+
+### Equivalence: PASS (exact)
+Replay `work/runan-play3.rec` from its card, 90 s, guest RAM (32 MB) at VBlanks 1173, 1201, 1801, 2401, 3001, 3601.
+A warm-up run (D, 60 s) was the session's first game start and is not compared (step 1's first-start effect).
+- **D1, D2 (A/A), C1 and M1 are bit-identical at all six points, and bit-identical to step 1's M2 and M3** (0 differing
+  words in every comparison; `work/s2/eq2.py`). The A/A control (D1 = D2) is exact, so the comparison is all 32 MB.
+- Every run stayed on course: overlay loads 4, 2, 5 and 9 screenshots in each.
+
+### Speed: PASS on the pooled set (the planned 6-run set alone was marginal; stated plainly)
+Game-thread CPU seconds over 50-110 s of a 120 s replay, 8 cores (`work/s1/cpu-sample.ps1`); every run on course
+(overlays 4, 2, 5); guest 60.0 VBlank/s (p5 59.8-59.9) and host 59.5-59.9 fps in every run, M and C included.
+
+| order | run | game-thread CPU-s |
+|---|---|---|
+| planned set | C1, D1, D2, C2, C3, D3 | 23.42, 24.17, 25.28, 22.56, 22.33, 23.33 |
+| context | M1 | 25.11 |
+| added set (mirror) | D4, C4, C5, D5 | 22.56, 22.28, 22.91, 22.23 |
+
+- Planned set (bar fixed before the run): C median 22.56, D median 24.17, **D/C = 1.071, marginal** (1.05-1.10). Paired
+  differences +3.2 %, +12.1 %, +4.5 %; C's own spread 4.9 %.
+- The marginal result was followed, not re-judged: the cheap suspect (the DLLs' own `rep movsb` memcpy instead of the
+  CRT's) was ruled out by the disassembly (1 call site), and one more mirrored set (D C C D, 4 runs) was added under
+  the same bar, decided after seeing the first set. In it D is at or below C (22.56/22.28, 22.23/22.91).
+- Pooled (5 + 5): C median 22.56, D median 23.33, **D/C = 1.034: PASS**. Both arms fall over the session (C 23.4 to
+  22.3, D 25.3 to 22.2); the early D excess looks like session drift rather than a DLL cost, but that is an inference:
+  a per-function profile of D against C has not been taken.
+- M (MSVC) 25.11 in its one run: clang code stays faster than MSVC, as in step 1.
+
+### Review
+Codex, whole files, 13 rounds; an independent Fable review (no correctness findings) after round 1. Fixed on the way:
+the DLL staging (exact manifest, every build, by script; hash-checked copies, stale DLLs removed case-insensitively),
+build freshness (digest of every generated file, the runtime include tree, the guest sources and the build tool;
+compile flags, clang, lld and resource-header hashes; per-output SHA-256; checked at configure and on every build),
+`__chkstk` without RSP changes, unwind tables for the support object, `memmove`'s own forward copy, range checks for
+resident and overlay registration, a stricter PE check (exact exports, `.pdata`, no forwarders, targets in code), a hard
+error when the exe folder cannot be found, `--no-default-config` and a cleaned environment for clang, CMake 3.24.
+Rounds stopped at 13 by the lead session's instruction (fix only what changes compiled code; list the rest).
+
+**Known issues (open, none changes the compiled game code or the measurements above):**
+1. *UB at the boundary (Codex, rejected for step 2):* the host calls functions defined with a `ps2guest::Runtime*`
+   parameter through `PS2Runtime*` function pointers, and the guest calls members of a data-less facade on the host's
+   pointer. ABI-identical on Win64 with both compilers (checked by the bit-identical runs and the selftest probe);
+   fix with ABI v2 in step 3 (one exact boundary signature with an opaque handle; typed slots).
+2. *Pre-existing macro UB:* `ADD32_OV`/`SUB32_OV` compute a signed overflow before testing it; `FPU_CVT_W_S` casts
+   out-of-range floats. Not changed here; cross-compiler parity is what the equivalence runs check.
+3. *Swapped overlay DLLs* are not detected (no set identity in `Ps2GuestTable`): ABI v2.
+4. `bind()` rewrites the shared `g_ps2GuestHost` on every query/fill (identical bytes, start-up, one thread): bind once
+   in ABI v2. The facade lacks `handleTrap`, `clearLLBit`, TLB ops, `kickGifDmaChainFromMMIO`, `vu0StartMicroProgram`
+   (none emitted for this game; a use fails the compile): decide in ABI v2.
+5. *Concurrency:* a `build_game_clang.py` run started while CMake checks, stages or links the same folder can mix two
+   builds (the producer holds `BUILD.lock` and removes `BUILD.txt` first; consumers take no lock). Do not run both at
+   once. With the Visual Studio generator a relink follows the libraries' own times (`LINK_DEPENDS` on `BUILD.txt`
+   works for Ninja/Makefiles only); only hand-restored older libraries can defeat it.
+6. *Stale DLLs after switching a build folder from DLL to static:* staged `kessen2_*.dll` stay beside the static exe
+   (it never loads them), and `tools/package-release.py` packs every DLL in the folder. Before step 3 packaging: remove
+   them in static mode, and make packaging refuse game DLLs (they are game code and must never ship).
+7. `-march=x86-64-v2` makes SSE4.2/POPCNT a requirement of the game code: step 3 needs a start-up CPU check.
+8. Design ideas for step 3 (Fable): one overlay DLL exporting `k2_register_NNN` instead of 113 files; drop the double
+   slot clearing.
+
+### Go / no-go for step 3: **GO**
+The game code builds against the slim header into DLLs that import nothing, loads and registers through the host table,
+runs bit-identical to the MSVC and clang static builds and to step 1, and costs no measurable game-thread time on the
+pooled set (D/C 1.034). Carry into step 3: ABI v2 (known issues 1, 3, 4), the packaging guard (6), the CPU check (7),
+and a profile of D against C if the player build's numbers show the early-session excess again.

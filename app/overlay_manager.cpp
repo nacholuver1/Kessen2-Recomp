@@ -19,11 +19,15 @@
 #include "overlay_manager.h"
 
 #include "overlay_registry.h"
+#include "game_code.h"
+#include "ps2_guest_host.h"
 
 #include <atomic>
 #include <cstring>
 #include <iostream>
 #include <mutex>
+#include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -121,9 +125,26 @@ namespace kessen2
         {
             Table table;
             table.set = set;
-            const uint32_t slotCount = (*set->end > set->loadAddress) ? ((*set->end - set->loadAddress) >> 2) : 0u;
+            // Static build: linked in; game DLLs: kessen2_ovl_NNN.dll (app/game_code.cpp). Ask the set for its
+            // range, then let it fill a table based at the overlay's load address.
+            const Ps2GuestRegisterFn registerFn = set->registerFn ? set->registerFn : overlayRegisterFn(set->tag);
+            uint32_t setBegin = 0u, setEnd = 0u;
+            int32_t r = registerFn ? ps2GuestQuery(registerFn, setBegin, setEnd) : PS2_GUEST_ERR_ABI;
+            // Every set has functions, all inside its overlay image (after the header) and inside guest RAM.
+            if (r == PS2_GUEST_OK && ((setBegin & 3u) != 0u || (setEnd & 3u) != 0u || setEnd <= setBegin ||
+                                      setBegin < set->loadAddress + kHeaderBytes || setEnd > PS2_RAM_SIZE))
+                r = PS2_GUEST_ERR_RANGE;
+            const uint32_t slotCount = r == PS2_GUEST_OK ? (setEnd - set->loadAddress) >> 2 : 0u;
             table.functions.assign(slotCount, nullptr);
-            set->registerFunctions(table.functions.data(), set->loadAddress, slotCount);
+            if (r == PS2_GUEST_OK)
+                r = ps2GuestFill(registerFn, set->loadAddress, table.functions);
+            if (r != PS2_GUEST_OK)
+            {
+                std::cerr << "[overlay] set " << set->tag << " (" << set->name << "): "
+                          << (registerFn ? ps2GuestErrorText(r) : "kessen2_ovl_" + std::string(set->tag) + ".dll not found")
+                          << std::endl;
+                throw std::runtime_error(std::string("overlay set ") + set->tag + " could not be loaded");
+            }
             for (const auto fn : table.functions)
             {
                 functions += fn != nullptr;

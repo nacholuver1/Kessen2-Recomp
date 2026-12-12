@@ -11,8 +11,8 @@ struct K2OverlaySet
     uint32_t index;          // MWo3 header index (1-based); 0 ends the table
     const char *name;        // file name without ".bin"
     uint32_t loadAddress;    // where the overlay image (header included) is loaded
-    const uint32_t *end;     // one past the last registered function address
-    void (*registerFunctions)(PS2Runtime::RecompiledFunction *table, uint32_t base, uint32_t slotCount);
+    const char *tag;         // "NNN": the set's folder and, with K2_GAME_DLL, kessen2_ovl_NNN.dll
+    Ps2GuestRegisterFn registerFn; // linked-in register function; nullptr with K2_GAME_DLL (app/game_code.cpp)
 };
 
 extern const K2OverlaySet kK2OverlaySets[];

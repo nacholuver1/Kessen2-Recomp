@@ -111,6 +111,10 @@ def main():
     t = sub_once(r'^ghidra_output = ".*?"$', f'ghidra_output = "{fwd(csv)}"', t, 'ghidra_output')
     assert '"' not in GENERATED
     t = sub_once(r'^output = ".*?"$', f'output = "{GENERATED}"', t, 'output')
+    # Guest ABI (docs/first-start-build.md step 2): generated code includes ps2_guest_abi.h only and registers through
+    # k2RegisterResident (k2_register in kessen2_game.dll); the host owns the function table.
+    t = sub_once(r'^\[general\]\n', lambda m: m.group(0) + 'guest_abi = true\ntable_register_function = "k2RegisterResident"\n',
+                 t, 'guest_abi')
     # The analyzer NOPs stores it thinks are self-modifying code; on this game they are stores to
     # data (e.g. 0x1C85C0 in sceMpegAddBs), so every one of them would break the game.
     elf_bytes = open(elf, 'rb').read()
@@ -147,6 +151,7 @@ def main():
     g = cfg['general']
     assert g['input'] == fwd(elf) and g['ghidra_output'] == fwd(csv), 'input paths not applied'
     assert g['output'] == GENERATED, 'output path not applied'
+    assert g['guest_abi'] is True and g['table_register_function'] == 'k2RegisterResident', 'guest ABI not applied'
     wanted = [{'address': f'0x{a:08X}', 'value': f'0x{v:08X}'} for a, _, v, _ in PATCHES]
     assert cfg['patches'] == {'instructions': wanted}, f'patches section differs: {cfg["patches"]}'
     assert g['skip'] == [s for s, _ in SKIP], f'skip list differs: {g["skip"]}'

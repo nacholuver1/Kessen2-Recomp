@@ -5,6 +5,7 @@
 // one 64-bit GPR (a0, a1 -> v0). They are recompiled game code since make_recomp_config.py UNBIND;
 // the toolkit's handlers read floats from $f12/$f14 and gave the game's number formatter garbage.
 #include "selftest.h"
+#include "game_code.h"
 #include "hle_audit.h"
 #include "mouse_pad.h"
 
@@ -243,6 +244,32 @@ namespace kessen2
             check("sceVu0DivVector (by 0), x is the PS2 maximum", got > 3.0e38f, got, 3.40282e38);
             got = run(kDivXyz, one, dot, 0.0f);
             check("sceVu0DivVectorXYZ (by 0), x is the PS2 maximum", got > 3.0e38f, got, 3.40282e38);
+        }
+        {
+            // A C++ exception the host throws while a guest-compiled frame (clang, maybe in a game DLL) is on the stack
+            // must unwind through that frame into this catch (docs/first-start-build.md step 2). volatile: the
+            // compiler must not see that the pointer is an extern "C" function and drop the catch (/EHsc).
+            struct Thrown
+            {
+                int32_t value;
+            };
+            kessen2::GuestProbeFn volatile probe = kessen2::guestProbeFn();
+            int32_t normal = -1, thrownValue = -1, payload = 1234;
+            if (probe)
+            {
+                normal = probe([](void *) {}, nullptr, 41);
+                try
+                {
+                    (void)probe([](void *arg) { throw Thrown{*static_cast<int32_t *>(arg)}; }, &payload, 7);
+                }
+                catch (const Thrown &t)
+                {
+                    thrownValue = t.value;
+                }
+            }
+            std::cout << "[selftest] game code: " << kessen2::gameCodeKind() << std::endl;
+            check("guest frame: call and return", normal == 42, normal, 42);
+            check("guest frame: host throw reaches the host catch", thrownValue == 1234, thrownValue, 1234);
         }
         std::cout << "[selftest] " << (failures ? "FAILED" : "passed") << " (" << failures << " failures)" << std::endl;
         // Part 2: bound host handlers against the game's own copies. A mismatch is a finding to
