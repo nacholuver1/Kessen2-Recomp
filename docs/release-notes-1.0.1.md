@@ -20,3 +20,11 @@ A small update: groundwork for the Steam Deck and Proton, which is still **untes
 - [ ] Re-check `recomplauncher.json` in the launcher's Developer tools.
 - [ ] Review: small diff (<150 lines outside the manifest and docs) touching no game logic, timing or renderer: Codex review may be skipped per the SOP; Fable stands in until Dec 23 if wanted.
 - [ ] Tested on: (hardware of the final test).
+
+### Status 2026-12-12 (candidate zip, not published)
+- Built from a clean clone of `cec7220` (fork pin a7e07ff) in `work/clean`; packaged as `work/release-101/Kessen2PC-1.0.1-Windows-x64.zip` (560 files: 1.0.0's plus `d3dcompiler_47.dll`; content check clean; expected DLL hashes unchanged from 1.0.0).
+- Zip SHA-256 `e4cf6137...ee824c3`; `kessen2.exe` SHA-256 `09b7b9cb9f44e31c74ce6579861f48eceb1ce4f427b1e0b826bca0d81d89c706`; bundled `d3dcompiler_47.dll` 10.0.26100.7705, SHA-256 `a05f99734f7c4822fefc12b367af21fd0976ed6608752fb1e1e80b6ece7ecbbb`.
+- **BLOCKED: VirusTotal flags this exe 1 of 67: Microsoft `Trojan:Win32/Wacatac.B!ml`** (machine-learning verdict; 1.0.0's exe was 0/68). Keep this exe and its hash; per the SOP rebuild one change at a time to find what tips it, never pack or pad, and submit the flagged exe to Microsoft as a false positive if it stays.
+- VirusTotal bisect 2026-12-12 (all built in `work/clean`, scanned with `vt_check.py`; every variant `Trojan:Win32/Wacatac.B!ml`, 1 of 67-69):
+  candidate 09b7b9cb... (full 1.0.1); V1 dcb41447... (no LoadLibrary shader-compiler probe); V2 f9e42ac1... (all session app changes reverted, only the version bump to 1.0.1); V3 7fc32621... (full 1.0.1, no VERSIONINFO resource).
+  1.0.0's exe f977406d... shows 0/68 (possibly a cached older analysis). So none of our code changes cause it: Microsoft's ML verdict flips on tiny binary differences. Next: more benign variations, wait and rescan, and a false-positive submission of the exe to Microsoft (wdsi/filesubmission, the user's).
