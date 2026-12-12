@@ -1441,6 +1441,8 @@ namespace kessen2
                 std::sort(sets.begin(), sets.end(), [](auto &a, auto &b) { return a.first < b.first; });
                 checkStop();
 
+                // A tree left by a killed build must not count against the free space (the lock is ours here).
+                fs::remove_all(p.tmp, ec);
                 // Disk space: the sources (~0.5 GB), objects and DLLs; ask for 2 GB.
                 ULARGE_INTEGER freeBytes{};
                 if (GetDiskFreeSpaceExW(exeDir().c_str(), &freeBytes, nullptr, nullptr) &&

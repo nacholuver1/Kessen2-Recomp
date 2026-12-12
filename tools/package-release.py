@@ -47,7 +47,14 @@ if re.search(r"^CMAKE_BUILD_TYPE:[A-Z]+=.+$", cache.read_text(errors="replace"),
 
 files = [(rel / "kessen2.exe", "kessen2.exe"), (rel / "ffmpeg.exe", "ffmpeg.exe")]
 # Explicit inventory: the DLLs the build copied next to the exe (no links), and shader sources only under resources/.
+ALLOWED_DLLS = set("""Iex-3_3 IlmThread-3_3 Imath-3_1 OpenEXR-3_3 OpenEXRCore-3_3 OpenEXRUtil-3_3 SDL2 avcodec-61 avdevice-61
+avfilter-10 avformat-61 avutil-59 brotlicommon brotlidec brotlienc dxcompiler freetype harfbuzz jpeg62 jxl jxl_cms
+jxl_threads k2_engine2 libpng16 libsharpyuv libwebp libwebpdecoder libwebpdemux libwebpmux shaderc_shared swresample-5
+swscale-8 z zlib1 zstd""".split())
 RUNTIME_DLLS = sorted(p for p in rel.glob("*.dll") if not p.is_symlink())
+unknown = [p.name for p in RUNTIME_DLLS if p.stem not in ALLOWED_DLLS]
+if unknown:
+    sys.exit(f"DLLs next to the exe that are not on the allowlist (add them here after checking their licence): {unknown}")
 SHADER_EXT = {".h", ".fx", ".hlsl", ".glsl", ".txt", ".json", ".ini"}
 files += [(p, p.name) for p in RUNTIME_DLLS]
 for p in sorted((rel / "resources").rglob("*")):

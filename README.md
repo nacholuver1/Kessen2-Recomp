@@ -9,10 +9,10 @@ game's executable with [PS2Recomp](https://github.com/ran-j/PS2Recomp) and a rei
 **You need your own copy of the game.** This repository contains no game data: no disc image, no game
 executable, no assets, no generated game code.
 
-> **Status: source only.** There is no download yet. The program contains the game's code translated to
-> native code, so it is built on your own PC from your own disc, and a first-start build step that does this
-> for you (as in the Crimson Skies PC port) is still to be written. Until then you can build it yourself:
-> see "Building". Release notes in `docs/` are drafts for that future release.
+> **Status.** The Windows zip contains no game code. The game's code is translated to native code on **your own PC,
+> from your own disc**, the first time you start it (as in our Crimson Skies PC port): the zip carries our recompiler
+> and a compiler (Clang/LLD, Apache-2.0 with LLVM exception; licence text in `compiler\LLVM-LICENSE.txt`), and the
+> program uses them with your disc image. You can also build everything yourself: see "Building".
 
 ## Features
 - Runs the recompiled game natively, with the PS2's graphics, vector units and sound chip handled by
@@ -26,11 +26,16 @@ executable, no assets, no generated game code.
 - Keyboard and mouse as a controller.
 - Input record and replay for testing.
 
-## Using it (once built)
-1. Dump your own US Kessen II disc to an `.iso`.
+## Using it
+1. Dump your own US Kessen II disc (SLUS-20275) to an `.iso`.
 2. Start `kessen2.exe` (or use [RecompLauncher](https://recomplauncher.com), which reads
-   `recomplauncher.json`) and choose the `.iso`.
-3. The first start reads the boot program and sound modules from the disc; this can take a moment.
+   `recomplauncher.json`) and choose the `.iso`. Windows 10/11 64-bit, a CPU with AVX2 (any since about 2015).
+3. **The first start builds the game code from your disc.** A window shows progress and takes about **4 to 5
+   minutes** on a 16-thread PC (longer on fewer cores; needs about 2 GB of free disk space). Nothing is downloaded:
+   the compiler is in the zip. It happens once; later starts check the result in under a second. The program refuses
+   any disc but the US release and says why. If the build fails, `logs\build-game-code.log` says where; send it with
+   your report. `kessen2.exe --build-game-code --iso <file>` does the build without a window.
+4. The game's boot program and sound modules are then read from the disc as before.
 
 Everything stays in the program's folder (portable). Settings and logs are written there; send the log
 file when you report a problem.

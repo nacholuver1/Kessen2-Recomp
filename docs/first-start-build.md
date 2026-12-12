@@ -688,3 +688,23 @@ developer-side):
 The player-built game code is the tested code bit for bit, the selftest and replay behaviour match the developer
 builds, speed is unchanged, and the zip carries no game code. Before item 4 ships anything: (1) the user watches one
 real first start (window, then the game's first screens); (2) the fork's source is published (GPL) alongside the zip.
+
+## Item 4 results (2026-12-12, Sonnet; release prep and last review)
+**Codex round 4 (6 findings) and one Fable pass (8).** Fixed: (1) the boot ELF path reached the runtime as a narrow
+string (a folder outside the ANSI code page failed after a good build): now its 8.3 name when not ASCII; `--iso`,
+`--elf`, `--japanese-iso` read from the wide command line (fixes known issue 4; the console message still prints `?`);
+(2) `content-check.sh` blocks the generated-DLL names; (3) the free-space check ran before a killed build's temp tree was
+removed: moved after; (4) the packager's DLL glob is now an allowlist (unknown DLL = refusal; FFmpeg DLL licence still to
+settle, checklist B3). Rejected or deferred, with reasons: Codex `resources/` accepts any text file (needs a planted file
+by the developer; the content check and the zip inventory are reviewed by hand); stamp check uses the default toolchain
+(developer-side; each player's build compares DLL hashes with `expected_dlls.txt` and warns); concurrent first extraction
+(two simultaneous first starts; rare); Fable 1-2 (play hours on the player exe; the replay's A/B alternation and the two
+words at 0x1FEBF68/6C are unexplained: do before trusting more than the tested overlays), 4 (identity mismatch only warns:
+kept; a mismatch means a different compiler build on the player's PC, not different sources), 5-7 (see user list in
+`docs/release-checklist.md`: a documented clang origin/fetch script, AV on the unsigned tools, tags and PCSX2 source pins).
+Fable 3 (bars 7/8 on the final exe): the wrong-disc refusal and the packager guards were rerun on the final zip; the
+killed-build and corrupted-DLL checks were not repeated.
+**Release folder** `work/release/Kessen2PC-1.0.0-Windows-x64.zip` (112.7 MB, 557 files): content check clean. Clean-folder
+build-only start in `cf-Ünï` with ISO `Käse Ünï.iso`: rc 0, 261 s, three DLLs byte-identical to `expected_dlls.txt`; the
+Japanese ISO: exit 21. VirusTotal: kessen2.exe 0/69; clang.exe 0/69; ps2_recomp.exe 0/69; ps2_analyzer.exe 0/69;
+lld-link.exe 1/70 (Trapmine `malicious.moderate.ml.score`, stock LLVM binary; Microsoft undetected).

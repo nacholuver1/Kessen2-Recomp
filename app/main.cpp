@@ -62,6 +62,17 @@
 #include "soldier_distance.h"
 #include "spu2_pcsx2.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
+#include <vector>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -116,8 +127,34 @@ namespace
         return true;
     }
 
+    // Path arguments come from the wide command line, so an ISO under a name outside the ANSI code page is found
+    // (narrow argv would turn those characters into '?'). Falls back to the narrow text when the counts differ.
+    struct WideArgs
+    {
+        std::vector<std::filesystem::path> v;
+        WideArgs(int argc)
+        {
+#ifdef _WIN32
+            int n = 0;
+            wchar_t **w = CommandLineToArgvW(GetCommandLineW(), &n);
+            if (w)
+            {
+                if (n == argc)
+                    for (int k = 0; k < n; ++k)
+                        v.emplace_back(std::wstring(w[k]));
+                LocalFree(w);
+            }
+#endif
+        }
+        std::filesystem::path path(int i, const char *narrow) const
+        {
+            return (i >= 0 && i < static_cast<int>(v.size())) ? v[i] : std::filesystem::path(narrow);
+        }
+    };
+
     bool parseArgs(int argc, char *argv[], Options &opt)
     {
+        const WideArgs wide(argc);
         for (int i = 1; i < argc; ++i)
         {
             const std::string a = argv[i];
@@ -131,7 +168,9 @@ namespace
                 opt.selfTest = true;
             }
             else if (a.rfind("--japanese-iso=", 0) == 0) // the form RecompLauncher passes an optional input in
-                opt.japaneseIso = a.substr(15);
+                opt.japaneseIso = (i < static_cast<int>(wide.v.size()) && wide.v[i].native().size() > 15)
+                                      ? std::filesystem::path(wide.v[i].native().substr(15))
+                                      : std::filesystem::path(a.substr(15));
             else if (a == "--no-update-check")
                 opt.checkUpdates = "off";
             else if (a == "--launcher" || a == "--no-launcher")
@@ -225,7 +264,7 @@ namespace
                     std::cerr << "[kessen2] missing value for --japanese-iso\n";
                     return false;
                 }
-                opt.japaneseIso = v;
+                opt.japaneseIso = wide.path(i, v);
             }
             else if (a == "--check-japanese-voice")
             {
@@ -264,9 +303,9 @@ namespace
                     return false;
                 }
                 if (a == "--iso")
-                    opt.iso = v;
+                    opt.iso = wide.path(i, v);
                 else if (a == "--elf")
-                    opt.elf = v;
+                    opt.elf = wide.path(i, v);
                 else if (a == "--shots-dir")
                     opt.shotsDir = v;
                 else if (a == "--input")
@@ -788,7 +827,30 @@ int main(int argc, char *argv[])
             std::cerr << "[kessen2] runtime initialisation failed\n";
             return 1;
         }
-        if (!runtime.loadELF(std::filesystem::absolute(opt.elf).string()))
+        // The runtime opens the ELF by a narrow name: a folder outside the ANSI code page goes by its 8.3 name.
+        std::string elfNarrow = std::filesystem::absolute(opt.elf).string();
+#ifdef _WIN32
+        {
+            const std::wstring wide = std::filesystem::absolute(opt.elf).wstring();
+            bool ascii = true;
+            for (wchar_t c : wide)
+                ascii = ascii && c < 128;
+            if (!ascii)
+            {
+                wchar_t sp[MAX_PATH * 4];
+                const DWORD n = GetShortPathNameW(wide.c_str(), sp, static_cast<DWORD>(sizeof(sp) / sizeof(sp[0])));
+                if (n > 0 && n < sizeof(sp) / sizeof(sp[0]))
+                {
+                    std::string s;
+                    for (DWORD k = 0; k < n && sp[k] < 128; ++k)
+                        s += static_cast<char>(sp[k]);
+                    if (s.size() == n)
+                        elfNarrow = s;
+                }
+            }
+        }
+#endif
+        if (!runtime.loadELF(elfNarrow))
         {
             std::cerr << "[kessen2] could not load " << opt.elf.string() << "\n";
             return 1;

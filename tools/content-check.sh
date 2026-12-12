@@ -28,6 +28,8 @@ check_file() {
     case "$lower" in
         *.iso|*.bin|*.cue|*.img|*.mdf|*.chd|*.cso|*.nrg|*.elf|*.irx|*.erx|*.bns|*.cns|*.ans|*.pss|*.m2v|*.mp4|*.mcd|*.mc2|*.ps2|*.vag|*.adx|*.tm2|*.kzm|*.kzs)
             report "$name" "game-data file type"; return ;;
+        */kessen2_game*.dll|*/kessen2_ovl*.dll|*/kessen2_overlays.dll|*/kessen2_audit.dll|kessen2_game*.dll|kessen2_ovl*.dll|kessen2_overlays.dll|kessen2_audit.dll)
+            report "$name" "generated game-code DLL"; return ;;
         *slus_*|*sles_*|*slpm_*|*scus_*|*scps_*|*linkdata*)
             report "$name" "file named like game data"; return ;;
     esac

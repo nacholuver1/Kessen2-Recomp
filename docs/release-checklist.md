@@ -1,4 +1,4 @@
-# Public release checklist (SOP §6), state 2026-12-11
+# Public release checklist (SOP §6), state 2026-12-12
 
 Repo stays private until the user says go. Nothing is published before the user has tested the build.
 
@@ -32,3 +32,20 @@ Repo stays private until the user says go. Nothing is published before the user 
 
 ## Decision 2026-12-11: SOURCE-ONLY public release
 The user chose option (a): make the repo public with no binary or zip. B1 (exe contains recompiled game code) and B2 (build from clean public tree) apply only to a later binary; the binary route is a first-start translation step on the player's PC, like Crimson Skies (not yet built). README and release notes now say so. Before flipping the repo public still to do (user's calls): push the main repo and the PS2Recomp fork branch `kessen2-next` publicly (the pin 2986af0 must be fetchable via .gitmodules), check git history with content-check, decide on the three before/after images (Koei art), and keep `.gitmodules` pointing at a fork that carries the pinned commit. B3 (licence texts) is needed when binaries or DLLs are shipped.
+
+## State 2026-12-12: first-start build done (steps 0-3), item 4 (review and release prep) done
+- Built: the player's PC builds the game code from the disc (`docs/first-start-build.md`); B1/B2/B3 are met by
+  construction: the zip holds no game code (packager refuses it, content check over the zip), the player builds from
+  committed rows with the bundled recompiler and Clang, `compiler\LLVM-LICENSE.txt` ships, README and
+  THIRD_PARTY_NOTICES name LLVM. Item-4 review: Codex round 4 and one Fable pass (findings in the doc).
+- README, release notes, THIRD_PARTY_NOTICES updated; `--iso`/`--elf`/`--japanese-iso` take wide paths.
+- **Still the user's, before any zip goes out:** (1) watch one real first start (window, then the first game screens);
+  (2) publish the fork `PS2Recomp` branch `kessen2-next` (GPL; the zip's recompiler, analyzer and runtime headers come
+  from it; `.gitmodules` must point at a public fork that carries the pin); (3) decide push / make-public / tag and
+  upload of the zip (the zip is in `work/release`, never pushed); (4) fill in "Tested on" and the SHA-256 in the
+  release notes; (5) test the updater round trip (old build + `K2_UPDATE_URL`) and check `recomplauncher.json` in the
+  launcher's Developer tools; (6) decide the three Koei before/after images (already dropped).
+- Also from the Fable pass (user decisions): fetch script and recorded origin for the bundled Clang (the packager takes it from
+  the Crimson Skies dist folder); name main, fork and PCSX2 pins in the zip's notices; build on a low-core / Defender-on /
+  long-path PC (only 16 threads tested); explain the replay's two paths; rerun the killed-build and corrupted-DLL checks on the
+  final zip; settle the FFmpeg DLL licence. lld-link.exe: 1/70 VirusTotal (Trapmine ML).
