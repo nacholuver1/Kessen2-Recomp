@@ -1,4 +1,4 @@
-**DRAFT, not released. The source is public first; this zip is released only after the fork source is public and the first start has been watched.**
+**Kessen II PC 1.0.0.** Source and build instructions: https://github.com/nacholuver1/Kessen2-Recomp (tag `v1.0.0`; the zip was built from commit 9c5183a and the PS2Recomp fork commit a7e07ff, later commits are documentation only).
 
 First public release: Kessen II (PS2, 2001) as a native Windows program, statically recompiled from your own disc. Windows only.
 
