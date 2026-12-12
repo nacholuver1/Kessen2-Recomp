@@ -1,0 +1,14 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Kessen II",
+  "project": "Kessen II PC",
+  "system": "PS2",
+  "type": "recomp",
+  "original": { "region": "USA", "serial": "SLUS-20275" },
+  "status": "playable",
+  "targets": ["Windows"],
+  "toolchain": "PS2Recomp",
+  "approach": "Static recompilation of the PS2 executable and its code overlays; the player's PC builds the game code from their own disc on first start.",
+  "launchers": [{ "path": "recomplauncher.json" }],
+  "maintainers": ["nacholuver1"]
+}
