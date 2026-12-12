@@ -5,7 +5,7 @@
   "system": "PS2",
   "type": "recomp",
   "original": { "region": "USA", "serial": "SLUS-20275" },
-  "status": "playable",
+  "status": "released",
   "targets": ["Windows"],
   "toolchain": "PS2Recomp",
   "approach": "Static recompilation of the PS2 executable and its code overlays; the player's PC builds the game code from their own disc on first start.",
