@@ -1,4 +1,4 @@
-**Kessen II PC 1.0.0.** Source and build instructions: https://github.com/nacholuver1/Kessen2-Recomp (tag `v1.0.0`; the zip was built from commit 9c5183a and the PS2Recomp fork commit a7e07ff, later commits are documentation only).
+**Kessen II PC 1.0.0.** Source and build instructions: https://github.com/nacholuver1/Kessen2-Recomp (tag `v1.0.0`; the zip was built from commit 9c5183a plus the manifest fix 8f2fd95 and the PS2Recomp fork commit a7e07ff; other later commits are documentation only).
 
 First public release: Kessen II (PS2, 2001) as a native Windows program, statically recompiled from your own disc. Windows only.
 
@@ -30,4 +30,4 @@ Tested on: **AMD Ryzen 7 5700X (8 cores, 16 threads), NVIDIA GeForce RTX 4070 SU
 
 **AI-assisted:** the code was written by Claude (Anthropic's AI, via Claude Code), directed and play-tested by nacholuver1.
 
-SHA-256: win64 zip **E5EF40DA80BCE67215D18FF7D87C97DEC66300D6AA7FBA31581594233878A6C0** (package of 2026-12-12; repackaging changes it)
+SHA-256: win64 zip **C0C7A2F7B70A51D6AC51818CA12ED5D79030880760EBD4CB22E108EC41C03D43** (package of 2026-12-12; repackaging changes it)
