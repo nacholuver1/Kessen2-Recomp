@@ -53,3 +53,5 @@ The user chose option (a): make the repo public with no binary or zip. B1 (exe c
 - [x] User watched one real first start from the final zip (2026-12-12): built and ran fine. Still open: fork source public, push/public/tag decisions.
 
 - [x] Fork source public (2026-12-12): `kessen2-next` a7e07ff pushed to nacholuver1/PS2Recomp; `.gitmodules` already points there. Still to check after the main repo goes public: anonymous clone plus `git submodule update`.
+
+- [x] Updater round trip tested 2026-12-12 (local test server, `K2_UPDATE_URL=file:///...latest.json`, a fake v1.0.1 zip with a marker file and a changed README, digest in the JSON): the update dialog appeared, Yes downloaded, verified the SHA-256, unpacked and swapped the files (marker present, README replaced), `kessen2.ini`, `game\code` and `mc0` untouched, the new exe restarted itself (and cleaned its `.old` files at start: none left). Not tested: a wrong digest, a failed swap/rollback, the No answer, the real GitHub API.
