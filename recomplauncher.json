@@ -63,10 +63,7 @@
     "25": "The compiler folder is missing or damaged: install the release again.",
     "26": "This PC's processor is too old: Kessen II PC needs AVX2 (Intel Haswell 2013, AMD Excavator 2015 or newer)."
   },
-  "saves": [
-    { "path": "{install}/game/disc/mc0" },
-    { "path": "{install}/game/disc/mc1" }
-  ],
+  "saves": ["{install}/game/disc/mc0", "{install}/game/disc/mc1"],
   "folders": {
     "logs": [{ "path": "{install}/logs" }],
     "screenshots": [{ "path": "{install}/Screenshots" }]
