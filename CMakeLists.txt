@@ -19,7 +19,7 @@ if(CMAKE_BUILD_TYPE)
     message(FATAL_ERROR "Leave CMAKE_BUILD_TYPE empty (configure with -U CMAKE_BUILD_TYPE): with it set, the runtime is "
                         "built with /fp:fast and computes differently from the tested builds")
 endif()
-project(Kessen2PC VERSION 1.0.0 LANGUAGES C CXX)
+project(Kessen2PC VERSION 1.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
