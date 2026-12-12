@@ -48,3 +48,4 @@ The user chose option (a): make the repo public with no binary or zip. B1 (exe c
 - Also from the Fable pass (user decisions): fetch script and recorded origin for the bundled Clang (the packager takes it from
   the Crimson Skies dist folder); name main, fork and PCSX2 pins in the zip's notices; build on a low-core / Defender-on /
   long-path PC (only 16 threads tested); explain the replay's two paths; killed-build and corrupted-DLL checks rerun on the final zip: pass; settle the FFmpeg DLL licence. lld-link.exe: 1/70 VirusTotal (Trapmine ML).
+- FFmpeg licence checked 2026-12-12: the shipped `ffmpeg.exe` and DLLs report LGPL-2.1-or-later (`ffmpeg -L`; configuration has no `--enable-gpl`, `--enable-version3` or `--enable-nonfree`), build System233/ffmpeg-msvc-prebuilt n7.1; matches THIRD_PARTY_NOTICES. Closes B3 for FFmpeg; the shipped FFmpeg version string is `b08d796`, so the notice should name that commit with the source link when tags are set.
