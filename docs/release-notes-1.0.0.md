@@ -30,4 +30,4 @@ Tested on: **AMD Ryzen 7 5700X (8 cores, 16 threads), NVIDIA GeForce RTX 4070 SU
 
 **AI-assisted:** the code was written by Claude (Anthropic's AI, via Claude Code), directed and play-tested by nacholuver1.
 
-SHA-256: win64 zip **7CF5B3BE6A622E786F1FB077AC82175BB2E3D95AB702A9CD93BCAA9C957BF941** (package of 2026-12-12; repackaging changes it)
+SHA-256: win64 zip **FDBB47684F740E0B6E4F203F49A6D10602232F453C1A773474D377F330866068** (package of 2026-12-12; repackaging changes it)

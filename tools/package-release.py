@@ -73,8 +73,25 @@ for p in sorted((rel / "resources").rglob("*")):
         if p.suffix.lower() not in SHADER_EXT:
             sys.exit(f"unexpected file in resources (not a shader/text file): {p}")
         files.append((p, "resources/" + p.relative_to(rel / "resources").as_posix()))
-for name in ("recomplauncher.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md"):
+for name in ("recomplauncher.json", "LICENSE", "THIRD_PARTY_NOTICES.md"):
     files.append((root / name, name))
+# The repository's README says "source only, no download yet"; the zip's own README is that text with the zip wording
+# (the status block and the "Using it" heading), so the repository stays truthful until a zip exists.
+_readme = (root / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
+_m = re.search(r"> \*\*Status: source only for now.*?\n\n(?=## Features)", _readme, re.S)
+_USING = "## Using it (the Windows zip, once released)\n"
+if not _m or _USING not in _readme:
+    sys.exit("README.md no longer has the source-only status block or the 'Using it' heading this packager rewrites")
+_zip_status = (
+    "> **Status.** This zip contains no game code. The game's code is translated to native code on **your own PC,\n"
+    "> from your own disc**, the first time you start it: the zip carries our recompiler and a compiler (Clang/LLD,\n"
+    "> Apache-2.0 with LLVM exception; licence text in `compiler\\LLVM-LICENSE.txt`), and the program uses them with your\n"
+    "> disc image. The source, and how to build everything yourself, is at https://github.com/nacholuver1/Kessen2-Recomp.\n\n")
+_zip_readme = (_readme[:_m.start()] + _zip_status + _readme[_m.end():]).replace(_USING, "## Using it\n")
+out.mkdir(parents=True, exist_ok=True)
+_readme_path = out / "README.zip.md"
+_readme_path.write_text(_zip_readme, encoding="utf-8", newline="\n")
+files.append((_readme_path, "README.md"))
 
 
 def tree(src, dest, suffixes=None):
