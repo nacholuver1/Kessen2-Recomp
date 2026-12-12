@@ -703,7 +703,7 @@ words at 0x1FEBF68/6C are unexplained: do before trusting more than the tested o
 kept; a mismatch means a different compiler build on the player's PC, not different sources), 5-7 (see user list in
 `docs/release-checklist.md`: a documented clang origin/fetch script, AV on the unsigned tools, tags and PCSX2 source pins).
 Fable 3 (bars 7/8 on the final exe): the wrong-disc refusal and the packager guards were rerun on the final zip; the
-killed-build and corrupted-DLL checks were not repeated.
+killed-build and corrupted-DLL checks were rerun on the final zip (2026-12-12): a flipped byte in a DLL rebuilt in 244 s to the same three hashes; a build killed at 70 s left no `built.txt` and no compiler process, and the next start rebuilt (265 s) to the same hashes.
 **Release folder** `work/release/Kessen2PC-1.0.0-Windows-x64.zip` (112.7 MB, 557 files): content check clean. Clean-folder
 build-only start in `cf-Ünï` with ISO `Käse Ünï.iso`: rc 0, 261 s, three DLLs byte-identical to `expected_dlls.txt`; the
 Japanese ISO: exit 21. VirusTotal: kessen2.exe 0/69; clang.exe 0/69; ps2_recomp.exe 0/69; ps2_analyzer.exe 0/69;
