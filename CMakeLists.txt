@@ -19,7 +19,7 @@ if(CMAKE_BUILD_TYPE)
     message(FATAL_ERROR "Leave CMAKE_BUILD_TYPE empty (configure with -U CMAKE_BUILD_TYPE): with it set, the runtime is "
                         "built with /fp:fast and computes differently from the tested builds")
 endif()
-project(Kessen2PC VERSION 1.0.1 LANGUAGES C CXX)
+project(Kessen2PC VERSION 1.0.2 LANGUAGES C CXX)
 # /Brepro: reproducible link (no timestamp). The 1.0.1 release exe linked without it drew Microsoft's machine-learning
 # verdict Trojan:Win32/Wacatac.B!ml on VirusTotal (1 of 68); linked with it (and, separately, with /OPT:NOICF) it scanned
 # 0 of 69 (2026-12-12). Global linker flags, outside K2_SYMBOLS (that block is off in the player build).
