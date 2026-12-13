@@ -93,6 +93,12 @@ $r = Run-Find 'C:\Windows'; Check 'no disc, unattended: exit 2 with reason' ($r.
 # 10. An explicit --iso that is not the US disc is refused (it used to be accepted for any file)
 Reset-State; [IO.File]::WriteAllBytes("$other\notadisc.iso", (New-Object byte[] 65536))
 $r = Run-Find 'C:\Windows' @('--iso', "$other\notadisc.iso"); Check 'explicit invalid --iso refused' ($r.Rc -eq 2 -and $r.Out -match 'cannot be used') $r.Out
+# 10b. A copy cut short just after the boot program is refused (Codex round 4: it used to pass)
+Reset-State
+$fs = [IO.File]::OpenRead($Iso); $buf = New-Object byte[] (70MB); [void]$fs.Read($buf, 0, $buf.Length); $fs.Close()
+[IO.File]::WriteAllBytes("$other\truncated.iso", $buf)
+$r = Run-Find 'C:\Windows' @('--iso', "$other\truncated.iso"); Check 'truncated disc image refused' ($r.Rc -eq 2 -and $r.Out -match 'incomplete') $r.Out
+Remove-Item "$other\truncated.iso"
 # 11. Search order: the usual name in either place beats a renamed copy beside the exe
 Reset-State; Link-Iso "$run\Aaa renamed.iso"; Link-Iso "$run\game\Kessen II (USA).iso"
 $r = Run-Find 'C:\Windows'; Check 'canonical name in game\ before a renamed copy beside the exe' ($r.Rc -eq 0 -and $r.Out -match 'game folder') $r.Out

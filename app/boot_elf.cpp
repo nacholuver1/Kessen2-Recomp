@@ -217,6 +217,10 @@ namespace kessen2
             return why = "it is not a disc image in .iso form (ISO 9660)", false;
         f.seekg(0, std::ios::end);
         const uint64_t imageSize = uint64_t(f.tellg());
+        // The volume descriptor states how many sectors the whole disc has: a copy cut short (an interrupted copy or
+        // download) is refused here, not later when the game needs the missing files.
+        if (uint64_t(le32(pvd + 80)) * kSector > imageSize)
+            return why = "the file is incomplete (shorter than the disc it describes)", false;
         std::vector<Entry> root;
         if (!readDir(f, imageSize, le32(pvd + 156 + 2), le32(pvd + 156 + 10), root))
             return why = "the disc's directory cannot be read", false;

@@ -92,6 +92,15 @@ bad("not-a-zip", lambda zp: open(zp, "wb").write(b"hello" * 100), "zip")
 check("no file escaped the output folders", not any(os.path.exists(os.path.join(scratch, n)) for n in ("evil.txt",)) and
       not os.path.exists(os.path.join(os.path.dirname(scratch), "evil.txt")))
 
+# 2a. a zip comment that contains an end-record signature (Codex round 4) must not hide the real directory
+zc = os.path.join(scratch, "comment.zip")
+with zipfile.ZipFile(zc, "w") as zf:
+    zf.writestr("f.txt", b"hello world"); zf.writestr("g.txt", b"second")
+    zf.comment = b"junk PK\x05\x06" + b"\0" * 18 + b" more"
+rc, out = run("unzip", zc, os.path.join(scratch, "comment-out"))
+check("zip comment holding an end-record signature: unpacked", rc == 0 and
+      sorted(os.listdir(os.path.join(scratch, "comment-out"))) == ["f.txt", "g.txt"], out)
+
 # 2b. more refusals and limits
 bad("dotdot-device-conin", mk([("CONIN$", b"x")]), "unsafe path")
 def encrypted(zp):

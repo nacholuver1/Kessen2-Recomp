@@ -689,7 +689,8 @@ namespace kessen2
                 return error = "cannot read the zip file", false;
             size_t eocd = std::string::npos;
             for (size_t i = tail - 22 + 1; i-- > 0;)
-                if (rd32(&t[i]) == 0x06054b50)
+                // the end record's comment must run exactly to the end of the file (a signature inside a comment is not it)
+                if (rd32(&t[i]) == 0x06054b50 && i + 22 + rd16(&t[i + 20]) == tail)
                 {
                     eocd = i;
                     break;
