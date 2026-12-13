@@ -1,4 +1,4 @@
-**Kessen II PC 1.0.3.** Source and build instructions: https://github.com/nacholuver1/Kessen2-Recomp (tag `v1.0.3`).
+**Kessen II PC 1.0.3.** Source and build instructions: https://github.com/nacholuver1/Kessen2-Recomp (tag `v1.0.3`; the zip was built from commit 97546e8 and the PS2Recomp fork commit a7e07ff; later commits are documentation only).
 
 New: **bring your PS2 or PCSX2 save over** (issue #3). **Verified on Windows only; Proton is still untested.**
 
@@ -18,7 +18,7 @@ You need your own US Kessen II disc (SLUS-20275) as an `.iso`. This download con
 
 Tested on: **AMD Ryzen 7 5700X (8 cores, 16 threads), NVIDIA GeForce RTX 4070 SUPER, 32 GB RAM, Windows 11**.
 
-SHA256 of the zip: SHA_PLACEHOLDER
-VirusTotal: VT_PLACEHOLDER
+SHA256 of the zip: `3c0faff29924c929741c6871fa1fb39ec8207c59237a8a3ae0fe572927d87dde`
+VirusTotal (2026-12-13): `kessen2.exe` 572c9724449dd010da039cefbfd18f52678855220803577b83501b16df07da42: 0 of 69 (Microsoft: undetected). A first build without `/OPT:NOICF` drew Microsoft's machine-learning verdict `Trojan:Win32/Wacatac.B!ml` (1 of 69, a false positive); the exe is now linked with `/OPT:NOICF` too and scans clean. Compiler files are unchanged from 1.0.0. Checked from the unzipped release in a clean folder: the game code builds from the disc (370 s) and the importer runs.
 
 Reviewed by Codex (five rounds); written with the help of Claude (AI assistance).
