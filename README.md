@@ -1,5 +1,7 @@
 # Kessen II PC
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native Windows port of **Kessen II** (Koei, PlayStation 2, 2001), made by statically recompiling the
 game's executable with [PS2Recomp](https://github.com/ran-j/PS2Recomp) and a reimplemented runtime.
 
@@ -9,11 +11,11 @@ game's executable with [PS2Recomp](https://github.com/ran-j/PS2Recomp) and a rei
 **You need your own copy of the game.** This repository contains no game data: no disc image, no game
 executable, no assets, no generated game code.
 
-> **Status: source only for now; there is no download yet.** A Windows zip will follow. It will contain no game code:
+> **Status: released.** Download the Windows zip from the
+> [Releases](https://github.com/nacholuver1/Kessen2-Recomp/releases/latest) page, or use RecompLauncher. It contains no game code:
 > the game's code is translated to native code on **your own PC, from your own disc**, the first time you start it
-> (as in our Crimson Skies PC port). The zip will carry our recompiler and a compiler (Clang/LLD, Apache-2.0 with LLVM
-> exception), and the program will use them with your disc image. Until then you can build everything yourself:
-> see "Building". Release notes in `docs/` are drafts for that release.
+> (as in our Crimson Skies PC port). The zip carries our recompiler and a compiler (Clang/LLD, Apache-2.0 with LLVM
+> exception), and the program uses them with your disc image. You can also build everything yourself: see "Building".
 
 ## Features
 - Runs the recompiled game natively, with the PS2's graphics, vector units and sound chip handled by
