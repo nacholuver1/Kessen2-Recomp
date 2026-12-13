@@ -72,5 +72,5 @@ on the Ally's panel, the performance numbers.
 - Updater round trip verified on Windows with a file:// fixture (work/issue1/results-updater.txt): dialog, pinned download, unzip,
   swap, kessen2.ini kept, relaunch offers the update again, .old cleanup. Not run: against GitHub, and under Proton.
 - Saved results are stamped with the exe SHA-256: results-discovery.txt (58 PASS), results-portable-fetch.txt (41 PASS).
-- Still open: the real file picker click-through (needs the user), Wine/Proton behaviour (reporter), 1.0.1 repro output was not saved
+- Still open: the real file picker click-through (needs the user), Wine/Proton behaviour (reporter) (done 2026-12-13: the 1.0.1 repro is in work/issue1/results-repro-1.0.1.txt, the picker click-through passed on Windows)
   (repro-orig.ps1 can be rerun).
