@@ -86,7 +86,7 @@ for name in ("recomplauncher.json", "LICENSE", "THIRD_PARTY_NOTICES.md"):
 # The repository's README says "source only, no download yet"; the zip's own README is that text with the zip wording
 # (the status block and the "Using it" heading), so the repository stays truthful until a zip exists.
 _readme = (root / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
-_m = re.search(r"> \*\*Status: source only for now.*?\n\n(?=## Features)", _readme, re.S)
+_m = re.search(r"> \*\*Status: (?:source only for now|released).*?\n\n(?=## Features)", _readme, re.S)
 _USING = "## Using it (the Windows zip, once released)\n"
 if not _m or _USING not in _readme:
     sys.exit("README.md no longer has the source-only status block or the 'Using it' heading this packager rewrites")
