@@ -23,8 +23,11 @@ project(Kessen2PC VERSION 1.0.3 LANGUAGES C CXX)
 # /Brepro: reproducible link (no timestamp). The 1.0.1 release exe linked without it drew Microsoft's machine-learning
 # verdict Trojan:Win32/Wacatac.B!ml on VirusTotal (1 of 68); linked with it (and, separately, with /OPT:NOICF) it scanned
 # 0 of 69 (2026-12-12). Global linker flags, outside K2_SYMBOLS (that block is off in the player build).
+# 1.0.3 (2026-12-13): with /Brepro alone the exe drew the same verdict again (1 of 69, no change that could matter: the
+# save importer); with /OPT:NOICF added it scanned 0 of 69. Machine-learning verdicts flip on small differences; this is
+# a link setting, not packing or obfuscation.
 if(MSVC)
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /Brepro")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /Brepro /OPT:NOICF")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
