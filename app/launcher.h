@@ -7,4 +7,8 @@ namespace kessen2
 
     // Runs its own raylib window until the player starts (true) or quits (false). Saves on every change.
     bool runLauncher(Settings &settings);
+
+    // --ui-scale for this run only: the launcher uses it instead of the saved text size (100-200) until the player changes
+    // the row; it is never written to the settings file by itself. 0: not set.
+    void setLauncherUiScaleOverride(int percent);
 }

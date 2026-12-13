@@ -158,3 +158,8 @@ The release holds Microsoft's `d3dcompiler_47.dll` next to `kessen2.exe`, taken 
 Windows SDK's redistributable folder (`Redist\D3D\x64`), which the SDK license lists as redistributable. It is there for
 Proton/Wine (Steam Deck, Linux), where the exe folder's copy is used instead of Wine's own, which failed on a sibling
 project's shaders. On Windows the same file is used instead of the system's.
+
+## Downloading and unpacking (app/portable_fetch.cpp)
+- The inflate routine follows **puff.c** by Mark Adler (zlib distribution, `contrib/puff`, zlib license; the algorithm is
+  public knowledge): rewritten in our own code, with the same structure of canonical Huffman decoding. Downloads use
+  Windows' own WinHTTP; nothing else is bundled.

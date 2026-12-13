@@ -174,7 +174,7 @@ namespace kessen2
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx, kMouse };
         enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kHdTextures, kVoice, kFps, kSmooth60, kVsync, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
-                       kButtonIcons, kMenuFont, kBattleHud, kRumble, kCardBackup, kLauncherRow, kLogs, kShots, kReset, kQuit, kMainRows };
+                       kButtonIcons, kMenuFont, kBattleHud, kRumble, kCardBackup, kLauncherRow, kUiScale, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gFarSoldiers, gBack, kGfxRows };
 
         // The mouse page: three settings, one row per mouse button or wheel direction, Back.
@@ -332,6 +332,7 @@ namespace kessen2
             bool resetArmed = false;
             std::string flash;      // a short message under the panel
             double flashUntil = 0.0;
+            int scroll = 0;        // first row shown when the rows do not all fit
         };
 
         std::string mainLabel(int r)
@@ -364,6 +365,7 @@ namespace kessen2
             case kRumble: return "Rumble";
             case kCardBackup: return "Memory Card Backup";
             case kLauncherRow: return "Show Launcher at Start";
+            case kUiScale: return "Launcher Text Size";
             case kLogs: return "Open Logs Folder";
             case kShots: return "Open Screenshots Folder";
             case kReset: return "Reset Settings";
@@ -420,6 +422,7 @@ namespace kessen2
                 return s.battleHud == "original" ? "Original" : s.battleHud == "sharp" ? "Sharp" : "Sharp + AI";
             case kCardBackup: return s.cardBackup ? "On" : "Off";
             case kLauncherRow: return s.launcher ? "On" : "Off";
+            case kUiScale: return std::to_string(s.uiScale) + "%";
             case kKeyboard: case kController: case kGraphics: return ">";
             case kMouseRow: return ">";
             default: return "";
@@ -486,6 +489,7 @@ namespace kessen2
                 return "Redrawn names and numbers; the frames are upscaled by AI on this PC.";
             case kCardBackup: return "Copies the memory card to the backups folder at each start; the newest five are kept.";
             case kLauncherRow: return "Off: the game starts at once. Start with --launcher to see this screen again.";
+            case kUiScale: return "Bigger text for small or far screens; the list then scrolls. Only this screen changes.";
             case kLogs: return "The game's log files, for bug reports.";
             case kShots: return "Where F12 screenshots are saved.";
             case kReset: return st.resetArmed ? "Press again to put every setting back to its default." : "Put every setting back to its default.";
@@ -589,6 +593,16 @@ namespace kessen2
             }
             case kCardBackup: s.cardBackup = !s.cardBackup; break;
             case kLauncherRow: s.launcher = !s.launcher; break;
+            case kUiScale:
+            {
+                const int kSteps[] = {100, 125, 150, 175, 200};
+                int i = 0;
+                for (int k = 0; k < 5; ++k)
+                    if (kSteps[k] <= s.uiScale)
+                        i = k;
+                s.uiScale = kSteps[(i + (dir < 0 ? 4 : 1)) % 5];
+                break;
+            }
             case kKeyboard: if (enter || dir > 0) { st.page = kKeys; st.sel = 0; } return 0;
             case kController: if (enter || dir > 0) { st.page = kPad; st.sel = 0; } return 0;
             case kMouseRow: if (enter || dir > 0) { st.page = kMouse; st.sel = 0; } return 0;
@@ -602,7 +616,11 @@ namespace kessen2
                     st.resetArmed = true;
                     return 0;
                 }
-                s = defaultSettings();
+                {
+                    const std::string disc = s.iso; // the remembered disc image is not a setting to reset
+                    s = defaultSettings();
+                    s.iso = disc;
+                }
                 st.resetArmed = false;
                 st.flash = "Settings reset";
                 st.flashUntil = GetTime() + 2.0;
@@ -642,8 +660,16 @@ namespace kessen2
         }
     }
 
+    namespace
+    {
+        int g_uiScaleOverride = 0;
+    }
+
+    void setLauncherUiScaleOverride(int percent) { g_uiScaleOverride = percent; }
+
     bool runLauncher(Settings &s)
     {
+        const int savedUiScale = s.uiScale;
         SetTraceLogLevel(LOG_WARNING);
         g_modes = {{0, 0}};
         for (const auto &m : winDisplayModes())
@@ -654,13 +680,20 @@ namespace kessen2
             std::sort(g_modes.begin() + 1, g_modes.end()); // "Desktop" stays first
         }
         SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
-        InitWindow(1280, 800, "Kessen II PC");
+        // K2_LAUNCHER_SIZE=WxH and K2_LAUNCHER_SEL=row: for the screenshot checks (docs and tests) only.
+        int winW = 1280, winH = 800;
+        if (const char *size = std::getenv("K2_LAUNCHER_SIZE"); size && std::sscanf(size, "%dx%d", &winW, &winH) != 2)
+            winW = 1280, winH = 800;
+        InitWindow(std::clamp(winW, 800, 7680), std::clamp(winH, 560, 4320), "Kessen II PC");
         SetWindowMinSize(800, 560);
         SetExitKey(KEY_NULL);
         SetTargetFPS(60);
         loadFonts();
 
         State st;
+        bool fixedSel = false;
+        if (const char *sel = std::getenv("K2_LAUNCHER_SEL"); sel && *sel)
+            st.sel = std::clamp(std::atoi(sel), 0, kMainRows - 1), fixedSel = true;
         int result = 0;
         // K2_LAUNCHER_SHOT=<file.png>: save a picture of the launcher after 30 frames and close (docs and checks).
         const char *shotFile = std::getenv("K2_LAUNCHER_SHOT");
@@ -681,6 +714,37 @@ namespace kessen2
             const float W = float(GetScreenWidth()), H = float(GetScreenHeight());
             const float u = std::min(W / 1280.0f, H / 800.0f); // layout scale
             const int rows = rowCount(st);
+            const auto pageAtStart = st.page;
+            // Row layout. A row is as tall as before (40 px at 1280x800, squeezed so all rows fit) times the text-size
+            // setting; when the scaled rows no longer fit, the list shows a window of them and scrolls with the selection.
+            // `u` already follows the window, so the setting is the only extra factor (never applied twice).
+            // An override for this run (--ui-scale) shows without touching the saved value; once the player changes the row
+            // the override is dropped and the setting rules.
+            if (g_uiScaleOverride >= 100 && s.uiScale != savedUiScale)
+                g_uiScaleOverride = 0;
+            const float uiMul = float(std::clamp(g_uiScaleOverride >= 100 ? g_uiScaleOverride : s.uiScale, 100, 200)) / 100.0f;
+            const float titleH = 190.0f * u, noteH = 70.0f * u;
+            const float panelW = std::min(760.0f * u * uiMul, W - 24.0f);
+            const float availH = H - titleH - noteH - 40.0f * u;
+            const float rowH = std::min(40.0f * u, availH / rows) * uiMul;
+            // At 100% every row is shown (a small tolerance: float rounding hid the last row at some window heights).
+            const int vis = rowH * rows <= availH + 1.0f ? rows : std::clamp(int(availH / rowH), std::min(4, rows), rows);
+            const float px = (W - panelW) * 0.5f, py = titleH;
+            const auto fitScroll = [&]
+            {
+                if (st.sel < st.scroll)
+                    st.scroll = st.sel;
+                if (st.sel >= st.scroll + vis)
+                    st.scroll = st.sel - vis + 1;
+                st.scroll = std::clamp(st.scroll, 0, rows - vis);
+            };
+            // The mouse wheel moves through a list that scrolls (hover then picks among the visible rows).
+            if (const float wheel = GetMouseWheelMove(); wheel != 0.0f && vis < rows && st.capture < 0)
+            {
+                st.scroll = std::clamp(st.scroll - int(wheel * 3.0f), 0, rows - vis);
+                st.sel = std::clamp(st.sel, st.scroll, st.scroll + vis - 1);
+            }
+            fitScroll();
 
             // ---- input ----
             const bool capturing = st.capture >= 0;
@@ -728,16 +792,13 @@ namespace kessen2
 
                 // mouse: hover picks a row, a click changes it (right click: the other way)
                 const Vector2 m = GetMousePosition();
-                const float panelW = 760.0f * u, titleH = 190.0f * u, noteH = 70.0f * u;
-                const float rowH = std::min(40.0f * u, (H - titleH - noteH - 40.0f * u) / rows);
-                const float px = (W - panelW) * 0.5f, py = titleH;
                 static Vector2 lastMouse{-1, -1};
                 const bool moved = m.x != lastMouse.x || m.y != lastMouse.y;
                 lastMouse = m;
-                if (m.x >= px && m.x < px + panelW && m.y >= py + 14.0f * u && m.y < py + 14.0f * u + rowH * rows)
+                if (m.x >= px && m.x < px + panelW && m.y >= py + 14.0f * u && m.y < py + 14.0f * u + rowH * vis)
                 {
-                    const int r = int((m.y - py - 14.0f * u) / rowH);
-                    if (moved)
+                    const int r = st.scroll + int((m.y - py - 14.0f * u) / rowH);
+                    if (moved && !fixedSel)
                         st.sel = r;
                     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
                         st.sel = r, enter = true, dir = 1;
@@ -822,6 +883,8 @@ namespace kessen2
             }
 
             // ---- draw ----
+            if (st.page != pageAtStart) // a page change this frame: lay the new page out first, draw next frame
+                continue;
             BeginDrawing();
             ClearBackground(kInk);
             backdrop(W, H, float(GetTime()));
@@ -838,15 +901,18 @@ namespace kessen2
             diamond(cx - subW * 0.5f - 155.0f * u, subY + 13.0f * u, 4.0f * u, kGold);
             diamond(cx + subW * 0.5f + 155.0f * u, subY + 13.0f * u, 4.0f * u, kGold);
 
-            const float panelW = 760.0f * u, titleH = 190.0f * u, noteH = 70.0f * u;
-            const float rowH = std::min(40.0f * u, (H - titleH - noteH - 40.0f * u) / rows);
-            const float px = (W - panelW) * 0.5f, py = titleH;
-            const Rectangle panel{px, py, panelW, rowH * rows + 28.0f * u};
+            fitScroll(); // the selection may have moved this frame
+            const Rectangle panel{px, py, panelW, rowH * vis + 28.0f * u};
             panelFrame(panel);
-            const float fs = std::min(rowH * 0.62f, 26.0f * u);
-            for (int r = 0; r < rows; ++r)
+            const float fs = std::min(rowH * 0.62f, 26.0f * u * uiMul);
+            if (st.scroll > 0) // more rows above / below
+                DrawTriangle({cx, py + 3.0f * u}, {cx - 7.0f * u, py + 11.0f * u}, {cx + 7.0f * u, py + 11.0f * u}, kGoldDim);
+            if (st.scroll + vis < rows)
+                DrawTriangle({cx - 7.0f * u, py + panel.height - 11.0f * u}, {cx, py + panel.height - 3.0f * u},
+                             {cx + 7.0f * u, py + panel.height - 11.0f * u}, kGoldDim);
+            for (int r = st.scroll; r < st.scroll + vis; ++r)
             {
-                const float y = py + 14.0f * u + rowH * r;
+                const float y = py + 14.0f * u + rowH * (r - st.scroll);
                 const bool selected = r == st.sel;
                 std::string label, value;
                 bool applies = true, arrows = false;

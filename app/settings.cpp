@@ -190,6 +190,42 @@ namespace kessen2
 
     std::filesystem::path settingsPath() { return exeDir() / "kessen2.ini"; }
 
+    std::string readRememberedIso()
+    {
+        std::ifstream in(settingsPath());
+        std::string line;
+        bool first = true;
+        while (std::getline(in, line))
+        {
+            if (first && line.compare(0, 3, "\xEF\xBB\xBF") == 0) // a byte-order mark (Notepad adds one)
+                line.erase(0, 3);
+            first = false;
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos)
+                continue;
+            auto trim = [](std::string t)
+            {
+                const size_t a = t.find_first_not_of(" \t\r\n"), b = t.find_last_not_of(" \t\r\n");
+                return a == std::string::npos ? std::string() : t.substr(a, b - a + 1);
+            };
+            if (trim(line.substr(0, eq)) == "iso")
+            {
+                std::string v = line.substr(eq + 1);
+                if (const std::string t = trim(v); t.size() >= 2 && t[0] == '"' && t.rfind('"') > 0)
+                    return t.substr(1, t.rfind('"') - 1); // written in quotes: " #" inside is part of the name
+                // The same rule as loadSettings: a comment starts at a '#' after a space or tab, so "Games#1" is a name.
+                for (size_t h = 1; h < v.size(); ++h)
+                    if (v[h] == '#' && (v[h - 1] == ' ' || v[h - 1] == 9))
+                    {
+                        v.resize(h);
+                        break;
+                    }
+                return trim(v);
+            }
+        }
+        return {};
+    }
+
     Settings loadSettings()
     {
         Settings s = defaultSettings();
@@ -198,8 +234,9 @@ namespace kessen2
         {
             // First start on a Steam Deck (Steam sets SteamDeck=1): lighter picture settings, written to the new ini so
             // the player can change them. CPU imitation 2026-12-12 (docs/testing-notes.md): on a Deck-like CPU these save
-            // about 3 ms per frame at the median and 7 ms at p95 against the desktop defaults. Battle HUD "ai" needs
-            // curl.exe and tar.exe, which Wine does not ship. Never applied once an ini exists.
+            // about 3 ms per frame at the median and 7 ms at p95 against the desktop defaults. Battle HUD "sharp"
+            // (no AI step) stays in the preset until the new downloader (no curl.exe) is confirmed under Proton. Never applied
+            // once an ini exists.
             if (const char *deck = std::getenv("SteamDeck"); deck && *deck && *deck != '0')
             {
                 s.upscale = 2;
@@ -214,8 +251,12 @@ namespace kessen2
             return s;
         }
         std::string line;
+        bool firstLine = true;
         while (std::getline(in, line))
         {
+            if (firstLine && line.compare(0, 3, "\xEF\xBB\xBF") == 0) // a byte-order mark (Notepad adds one)
+                line.erase(0, 3);
+            firstLine = false;
             line = trim(line);
             if (line.empty() || line[0] == '#' || line[0] == ';')
                 continue;
@@ -223,6 +264,15 @@ namespace kessen2
             if (eq == std::string::npos)
                 continue;
             std::string rest = line.substr(eq + 1);
+            // The disc path is written in quotes, so a " #" inside a folder name is not taken for a comment.
+            std::string quotedIso;
+            bool isoQuoted = false;
+            if (trim(line.substr(0, eq)) == "iso")
+            {
+                const std::string t = trim(rest);
+                if (t.size() >= 2 && t[0] == '"' && t.rfind('"') > 0)
+                    quotedIso = t.substr(1, t.rfind('"') - 1), isoQuoted = true;
+            }
             // An inline comment starts at " #" (a value never contains a space before '#').
             for (size_t h = rest.find('#'); h != std::string::npos; h = rest.find('#', h + 1))
                 if (h > 0 && (rest[h - 1] == ' ' || rest[h - 1] == 9))
@@ -282,6 +332,10 @@ namespace kessen2
                 s.voice = v;
             else if (k == "japanese_disc")
                 s.japaneseDisc = v;
+            else if (k == "iso")
+                s.iso = isoQuoted ? quotedIso : v;
+            else if (k == "ui_scale" && (n = std::atoi(v.c_str())) >= 100 && n <= 200)
+                s.uiScale = n;
             else if (k == "fps_counter" && parseBool(v, b)) s.fpsCounter = b;
             else if (k == "smooth_60" && parseBool(v, b)) s.smooth60 = b;
             else if (k == "present_new_only" && parseBool(v, b)) s.presentNewOnly = b;
@@ -352,6 +406,8 @@ namespace kessen2
           << "hd_textures = " << (s.hdTextures ? "on" : "off") << "      # AI-upscaled textures (made in the launcher or with --make-hd-textures)\n"
           << "ai_movies = " << (s.aiMovies ? "on" : "off") << "          # sharpened movies (made in the launcher or with --make-ai-movies)\n"
           << "voice = " << s.voice << "          # english or japanese (needs your own Japanese disc; story scenes then have no English)\n"
+          << "# iso: your US disc image, remembered from the file picker; empty = look beside the program (no comment after it: a path may hold a #)\n"
+          << "iso = " << (s.iso.empty() ? std::string() : "\"" + s.iso + "\"") << "\n"
           << "japanese_disc = " << s.japaneseDisc << "          # its disc image; empty = \"Kessen II (Japan).iso\" beside the US one\n"
           << "fps_counter = " << (s.fpsCounter ? "on" : "off") << "          # F1 in game\n"
           << "smooth_60 = " << (s.smooth60 ? "on" : "off") << "          # extra in-between pictures for smoother motion; the game itself still runs at 30\n"
@@ -364,6 +420,7 @@ namespace kessen2
           << "battle_hud = " << s.battleHud << "          # battle HUD: ai (redrawn lettering, frames upscaled on this PC), sharp (lettering only), original\n"
           << "check_updates = " << (s.checkUpdates ? "on" : "off") << "      # at start, ask GitHub whether a newer release exists (you are asked before anything is installed)\n"
           << "card_backup = " << (s.cardBackup ? "on" : "off") << "          # copy the memory card to backups\\ at each start\n"
+          << "ui_scale = " << s.uiScale << "              # launcher text size in percent: 100, 125, 150, 175 or 200 (the rows scroll when they do not fit)\n"
           << "launcher = " << (s.launcher ? "on" : "off") << "              # show the launcher at start (--launcher shows it anyway)\n"
           << "ee_loop_cycles = " << s.eeLoopCycles << "         # advanced: guest cycles per loop step, 1 to 64 (32 = old timing)\n"
           << "\n# Keyboard (key names as the launcher shows them, or none)\n";
@@ -380,7 +437,9 @@ namespace kessen2
         for (int i = 0; i < kMouseSourceCount; ++i)
             o << "mouse_" << kMouseIds[i] << " = " << mouseActionId(s.mouseButtons[i]) << "\n";
         // Written whole: to a temporary file, then renamed over the old one.
-        const std::filesystem::path p = settingsPath(), tmp = p.string() + ".tmp";
+        const std::filesystem::path p = settingsPath();
+        std::filesystem::path tmp = p;
+        tmp += L".tmp"; // never through a narrow string: the install folder's name may not fit the code page
         {
             std::ofstream out(tmp, std::ios::trunc);
             if (!(out << o.str()))
@@ -389,7 +448,10 @@ namespace kessen2
         // One replace step: if it fails, the old file stays as it was.
         if (winReplaceFile(tmp, p))
             return true;
-        std::cerr << "[settings] could not write " << p.string() << std::endl;
+        {
+            const auto t = p.u8string(); // UTF-8: a path outside the ANSI code page must not throw here
+            std::cerr << "[settings] could not write " << std::string(t.begin(), t.end()) << std::endl;
+        }
         std::error_code ec;
         std::filesystem::remove(tmp, ec);
         return false;

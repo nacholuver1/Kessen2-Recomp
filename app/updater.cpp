@@ -1,4 +1,5 @@
 #include "updater.h"
+#include "portable_fetch.h"
 
 #include "settings.h"
 
@@ -30,70 +31,6 @@ namespace kessen2
         const char *kDefaultApi = "https://api.github.com/repos/nacholuver1/Kessen2-Recomp/releases/latest";
         const char *kAssetSuffix = "-Windows-x64.zip";
 
-        std::wstring q(const fs::path &p) { return L"\"" + p.wstring() + L"\""; }
-
-        fs::path systemTool(const wchar_t *name)
-        {
-            wchar_t dir[MAX_PATH];
-            const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
-            return fs::path(std::wstring(dir, n)) / name;
-        }
-
-        // Runs a program hidden, waits (at most `ms`) and returns whether it exited with 0.
-        bool runTool(const fs::path &exe, const std::wstring &args, DWORD ms)
-        {
-            std::wstring cmd = q(exe) + L" " + args;
-            STARTUPINFOW si{};
-            si.cb = sizeof si;
-            si.dwFlags = STARTF_USESHOWWINDOW;
-            si.wShowWindow = SW_HIDE;
-            PROCESS_INFORMATION pi{};
-            if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
-                return false;
-            const DWORD w = WaitForSingleObject(pi.hProcess, ms);
-            DWORD code = 1;
-            if (w == WAIT_TIMEOUT)
-                TerminateProcess(pi.hProcess, 1);
-            else
-                GetExitCodeProcess(pi.hProcess, &code);
-            CloseHandle(pi.hProcess);
-            CloseHandle(pi.hThread);
-            return w == WAIT_OBJECT_0 && code == 0;
-        }
-
-        std::string sha256File(const fs::path &p)
-        {
-            std::ifstream f(p, std::ios::binary);
-            std::string out;
-            BCRYPT_ALG_HANDLE alg = nullptr;
-            BCRYPT_HASH_HANDLE h = nullptr;
-            if (!f || BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
-                return out;
-            if (BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0) == 0)
-            {
-                std::vector<char> buf(1 << 20);
-                while (f)
-                {
-                    f.read(buf.data(), std::streamsize(buf.size()));
-                    if (f.gcount() > 0)
-                        BCryptHashData(h, reinterpret_cast<PUCHAR>(buf.data()), ULONG(f.gcount()), 0);
-                }
-                UCHAR d[32];
-                if (BCryptFinishHash(h, d, sizeof d, 0) == 0)
-                {
-                    static const char *hex = "0123456789abcdef";
-                    for (UCHAR c : d)
-                    {
-                        out += hex[c >> 4];
-                        out += hex[c & 15];
-                    }
-                }
-                BCryptDestroyHash(h);
-            }
-            BCryptCloseAlgorithmProvider(alg, 0);
-            return out;
-        }
-
         // The value of the first  "key":"..."  at or after `from` (no escapes needed for what we read).
         std::string jsonString(const std::string &t, const std::string &key, size_t from, size_t *at = nullptr)
         {
@@ -110,12 +47,6 @@ namespace kessen2
             if (at)
                 *at = p;
             return t.substr(p + 1, e - p - 1);
-        }
-
-        // Production: https only (also after redirects), no curl config file. The K2_UPDATE_URL test override may use file://.
-        std::wstring protoArgs(bool testOverride)
-        {
-            return testOverride ? L"--proto =https,file --proto-redir =https" : L"--proto =https --proto-redir =https";
         }
 
         // Stable releases only: "v1.2.3" or "1.2.3"; "1.0.1-rc.1" and anything else is ignored.
@@ -161,19 +92,18 @@ namespace kessen2
         {
             const char *override_ = std::getenv("K2_UPDATE_URL");
             const std::string api = override_ && *override_ ? override_ : kDefaultApi;
-            const fs::path json = exeDir() / "update" / "latest.json";
-            std::error_code ec;
-            fs::create_directories(json.parent_path(), ec);
-            std::wstring url = L"\"" + std::wstring(api.begin(), api.end()) + L"\"";
-            if (!runTool(systemTool(L"curl.exe"),
-                         L"-q " + protoArgs(override_ && *override_) +
-                             L" -L --globoff --fail --silent --max-time 6 -H \"Accept: application/vnd.github+json\" -A Kessen2PC -o " +
-                             q(json) + L" " + url, 10000))
+            // Our own WinHTTP client (portable_fetch): Wine and Proton ship no curl.exe. https only (also after redirects),
+            // the certificate check on; the K2_UPDATE_URL test override may use http:// and file://.
+            FetchOptions fo;
+            fo.accept = "application/vnd.github+json";
+            fo.totalTimeoutMs = 10000; // curl had 6 s overall; slow handheld Wi-Fi needs more
+            fo.allowTestUrls = override_ && *override_;
+            std::string t, err;
+            if (!httpGet(api, t, err, fo))
+            {
+                std::cout << "[kessen2] update: check failed: " << err << std::endl;
                 return false;
-            std::ifstream f(json, std::ios::binary);
-            const std::string t((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            f.close();
-            fs::remove(json, ec);
+            }
             r.tag = jsonString(t, "tag_name", 0);
             if (r.tag.empty() || !stableTag(r.tag))
                 return false;
@@ -244,17 +174,27 @@ namespace kessen2
                             MB_OK | MB_ICONWARNING);
                 return false;
             };
-            std::wstring url = L"\"" + std::wstring(r.url.begin(), r.url.end()) + L"\"";
-            if (!fs::exists(systemTool(L"curl.exe"), ec) || !fs::exists(systemTool(L"tar.exe"), ec))
-                return bail("this PC has no curl.exe or tar.exe (Wine/Proton does not ship them): update by hand");
-            if (!runTool(systemTool(L"curl.exe"),
-                         L"-q " + protoArgs(std::getenv("K2_UPDATE_URL") != nullptr) +
-                             L" -L --globoff --fail --silent -A Kessen2PC -o " + q(zip) + L" " + url, 20 * 60 * 1000))
-                return bail("download failed");
-            if (sha256File(zip) != r.sha256)
-                return bail("the download did not match GitHub's SHA-256: not installed");
-            if (!runTool(systemTool(L"tar.exe"), L"-xf " + q(zip) + L" -C " + q(stage), 5 * 60 * 1000))
+            if (!fs::is_directory(stage, ec) || !fs::is_empty(stage, ec))
+                return bail("cannot make a fresh folder for the update");
+            FetchOptions fo;
+            fo.totalTimeoutMs = 20 * 60 * 1000;
+            const char *testUrl = std::getenv("K2_UPDATE_URL");
+            fo.allowTestUrls = testUrl && *testUrl; // the same rule as the metadata request
+            fo.maxBytes = 1ull << 30;
+            if (r.sha256.size() != 64) // fetchLatest only sets 64-character digests; refuse anything else outright
+                return bail("the release has no usable SHA-256: not installed");
+            std::string err;
+            if (!httpDownload(r.url, zip, r.sha256, err, fo)) // the pin is GitHub's SHA-256 of the asset
+            {
+                std::cout << "[kessen2] update: " << err << std::endl;
+                return bail(err.find("checksum") != std::string::npos ? "the download did not match GitHub's SHA-256: not installed"
+                                                                      : "download failed");
+            }
+            if (!unzipTo(zip, stage, err, 2ull << 30, nullptr, 5 * 60 * 1000))
+            {
+                std::cout << "[kessen2] update: " << err << std::endl;
                 return bail("could not unpack the download");
+            }
             // A release may keep the files in one top folder.
             fs::path src = stage;
             if (!fs::exists(stage / "kessen2.exe"))

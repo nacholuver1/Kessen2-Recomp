@@ -4,6 +4,7 @@
 #include "ai_hud.h"
 #include "gs_pcsx2.h"
 #include "settings.h"
+#include "portable_fetch.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -32,8 +33,8 @@ namespace kessen2
     {
         // Real-ESRGAN ncnn Vulkan v0.2.5.0 (program MIT; ncnn BSD-3-Clause; models BSD-3-Clause). The hash is our own
         // pin of the release asset (GitHub shows none for it), the same file Crimson Skies PC pins.
-        constexpr const wchar_t *kEsrganUrl =
-            L"https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
+        constexpr const char *kEsrganUrl =
+            "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip";
         constexpr const char *kEsrganSha256 = "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d";
         constexpr int W = 512, H = 128, S = 4; // the HUD sheet and its upscale (kz_hud.h)
         constexpr size_t kSourceBytes = size_t(W) * H * 4, kGrayBytes = size_t(W) * S * H * S;
@@ -75,13 +76,6 @@ namespace kessen2
         }
 
         std::wstring q(const fs::path &p) { return L"\"" + p.wstring() + L"\""; }
-
-        fs::path systemTool(const wchar_t *name)
-        {
-            wchar_t dir[MAX_PATH];
-            const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
-            return n ? fs::path(std::wstring(dir, n)) / name : fs::path(name);
-        }
 
         // A program run hidden at low priority, its output thrown away; killed with this process (job object).
         bool runTool(const fs::path &exe, const std::wstring &args, const fs::path &cwd)
@@ -134,36 +128,16 @@ namespace kessen2
             return code == 0;
         }
 
-        std::string sha256File(const fs::path &p)
-        {
-            std::ifstream f(p, std::ios::binary);
-            BCRYPT_ALG_HANDLE alg = nullptr;
-            BCRYPT_HASH_HANDLE h = nullptr;
-            if (!f || BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
-                return {};
-            std::string hex;
-            if (BCryptCreateHash(alg, &h, nullptr, 0, nullptr, 0, 0) == 0)
-            {
-                std::vector<char> buf(1 << 20);
-                while (f.read(buf.data(), std::streamsize(buf.size())) || f.gcount() > 0)
-                    BCryptHashData(h, reinterpret_cast<PUCHAR>(buf.data()), ULONG(f.gcount()), 0);
-                uint8_t d[32];
-                if (BCryptFinishHash(h, d, sizeof d, 0) == 0)
-                    for (uint8_t b : d)
-                    {
-                        char x[3];
-                        std::snprintf(x, sizeof x, "%02x", b);
-                        hex += x;
-                    }
-                BCryptDestroyHash(h);
-            }
-            BCryptCloseAlgorithmProvider(alg, 0);
-            return hex;
-        }
-
-        // Real-ESRGAN's program, downloaded (Windows' own curl) and unpacked (Windows' own tar) when missing.
+        // Real-ESRGAN's program, downloaded and unpacked by our own code (portable_fetch: WinHTTP and a zip reader, so Wine and
+        // Proton, which ship no curl.exe or tar.exe, work too) when missing. The SHA-256 pin and the TLS check stay on.
         bool getUpscaler()
         {
+            // One acquisition at a time in this process: the launcher can start the HUD and the HD-texture jobs together, and
+            // both would otherwise write the same zip, .part file and unpack folder.
+            static std::mutex acquire;
+            const std::lock_guard<std::mutex> one(acquire);
+            if (g_stop) // the game or launcher is closing: do not start a download now
+                return false;
             std::error_code ec;
             if (complete(toolsDir()))
                 return true;
@@ -179,16 +153,23 @@ namespace kessen2
                 return false;
             };
             say("Downloading Real-ESRGAN (45 MB)");
-            std::error_code toolEc;
-            if (!fs::exists(systemTool(L"curl.exe"), toolEc) || !fs::exists(systemTool(L"tar.exe"), toolEc))
-                return fail("This PC has no curl.exe or tar.exe (Wine/Proton does not ship them): "
-                            "download the Battle HUD frames on a Windows PC, or switch the Battle HUD row to off.");
-            if (!runTool(systemTool(L"curl.exe"), L"-L --fail --silent -o " + q(zip) + L" " + kEsrganUrl, exeDir()))
-                return fail("Could not download Real-ESRGAN (no internet connection?).");
-            if (sha256File(zip) != kEsrganSha256)
-                return fail("The Real-ESRGAN download did not match its checksum: not used.");
-            if (!runTool(systemTool(L"tar.exe"), L"-xf " + q(zip) + L" -C " + q(part), exeDir()) || !complete(part))
-                return fail("Could not unpack Real-ESRGAN.");
+            std::string err;
+            FetchOptions fo;
+            fo.stop = &g_stop;
+            fo.maxBytes = 200ull << 20; // the real file is 45 MB
+            fo.progress = [lastMb = ~0ull](uint64_t got, uint64_t total) mutable
+            {
+                const uint64_t mb = got >> 20;
+                if (mb != lastMb && total && (mb % 4 == 0 || got == total))
+                {
+                    lastMb = mb;
+                    say("Downloading Real-ESRGAN (" + std::to_string(mb) + " of " + std::to_string(total >> 20) + " MB)");
+                }
+            };
+            if (!httpDownload(kEsrganUrl, zip, kEsrganSha256, err, fo))
+                return fail(("Could not download Real-ESRGAN: " + err).c_str());
+            if (!unzipTo(zip, part, err, 1ull << 30, &g_stop, 5 * 60 * 1000) || !complete(part))
+                return fail(("Could not unpack Real-ESRGAN: " + (err.empty() ? std::string("files missing") : err)).c_str());
             // One run publishes at a time, so none removes what another has just put there.
             const HANDLE publish = CreateMutexW(nullptr, FALSE, L"Local\\KessenIIHudUpscaler");
             DWORD waited = publish ? WAIT_TIMEOUT : WAIT_FAILED;
@@ -333,7 +314,16 @@ namespace kessen2
         }
     }
 
-    bool aiUpscalerGet() { return getUpscaler(); }
+    bool aiUpscalerGet(std::string *why)
+    {
+        const bool ok = getUpscaler();
+        if (!ok && why)
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            *why = g_message; // what getUpscaler said last: the step that failed and the cause
+        }
+        return ok;
+    }
 
     bool aiUpscalerRun(const std::wstring &args) { return runTool(upscalerExe(), args, toolsDir()); }
 

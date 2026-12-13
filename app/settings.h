@@ -59,7 +59,9 @@ namespace kessen2
         bool aiMovies = false;                    // draw the AI-upscaled copies (movies\ai, made by --make-ai-movies)
         bool hdTextures = false;                  // 4x textures upscaled on this PC (made by --make-hd-textures)
         std::string voice = "english";            // english, japanese (voices from the player's Japanese disc)
+        std::string iso;                          // the US disc image the player chose (picker); empty = search beside the program
         std::string japaneseDisc;                 // the Japanese disc image; empty = "Kessen II (Japan).iso" beside the US one
+        int uiScale = 100;                        // the launcher screen's text size in percent: 100, 125, 150, 175, 200 (rows scroll when they do not fit)
         bool fpsCounter = true;                   // F1 switches it in game
         bool diagnostics = false;                 // per-frame timing lines in the log (PS2X_PERF_LOG), for dip hunting
         bool presentNewOnly = false;              // present only new pictures, for frame generators (Lossless Scaling)
@@ -90,6 +92,8 @@ namespace kessen2
     std::string aspectLabel(float aspect);         // 2.389 -> "2.39:1", 1.778 -> "16:9"
 
     const std::filesystem::path &exeDir();
+    // The `iso =` line of kessen2.ini, read without creating the file or applying the Steam Deck preset (empty if none).
+    std::string readRememberedIso();
     std::filesystem::path settingsPath();          // exeDir()/kessen2.ini
 
     // Missing file: defaults (and the file is written). Unknown or bad lines keep their defaults.

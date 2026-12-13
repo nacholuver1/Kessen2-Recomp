@@ -579,8 +579,8 @@ namespace kessen2
             if (ec)
                 return fail("Could not write into the textures folder: close the game and try again.");
             progress(0.015, "Getting the AI upscaler");
-            if (!aiUpscalerGet())
-                return fail("Could not get the AI upscaler (no internet connection?).");
+            if (std::string why; !aiUpscalerGet(&why))
+                return fail(("Could not get the AI upscaler. " + (why.empty() ? std::string("(no reason given)") : why)).c_str());
         }
         const size_t total = textures.size();
         size_t done = total - todo.size(), failed = 0;

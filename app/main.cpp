@@ -40,6 +40,7 @@
 #include "launcher.h"
 #include "updater.h"
 #include "boot_elf.h"
+#include "disc_finder.h"
 #include "first_start_build.h"
 #include <fstream>
 #include <iterator>
@@ -91,6 +92,7 @@ namespace
     struct Options
     {
         std::filesystem::path iso = "game/Kessen II (USA).iso";
+        bool isoGiven = false;              // --iso was on the command line: used as is, never searched around
         std::filesystem::path elf = "game/disc/SLUS_202.75";
         int seconds = 0;
         bool idleSkip = true;
@@ -111,9 +113,11 @@ namespace
         bool makeHdTextures = false;                        // --make-hd-textures: the HD texture step, then exit
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         bool getAiHud = false;                              // --get-ai-hud: the battle HUD's upscaler, then exit
+        bool findDisc = false;                              // --find-disc: find (or pick) and remember the disc, print it, exit
         bool buildGameCode = false;                         // --build-game-code: build game\code from the disc, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
         int eeLoopCycles = 0;              // 0: not given
+        int uiScale = 0;                   // --ui-scale 100-200: the launcher's text size for this run (0: as the settings say)
         int shotEvery = 10;
     };
 
@@ -192,7 +196,7 @@ namespace
                 }
             }
             else if (a == "--display" || a == "--movies" || a == "--ai-movies" || a == "--hd-textures" || a == "--fps-counter" || a == "--rumble" || a == "--card-backup" || a == "--present-new-only" || a == "--fine-depth" || a == "--far-soldiers" || a == "--sharpening" || a == "--button-icons" || a == "--menu-font" || a == "--battle-hud" || a == "--smooth-60" || a == "--check-updates" || a == "--vsync" || a == "--wide-2d" ||
-                     a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles")
+                     a == "--window-height" || a == "--internal-res" || a == "--ee-loop-cycles" || a == "--ui-scale")
             {
                 const char *v = next();
                 const std::string s = v ? v : "";
@@ -236,6 +240,8 @@ namespace
                     ok = onOff(opt.cardBackup);
                 else if (a == "--ee-loop-cycles")
                     ok = parseCount(s.c_str(), 64, opt.eeLoopCycles);
+                else if (a == "--ui-scale")
+                    ok = parseCount(s.c_str(), 200, opt.uiScale) && opt.uiScale >= 100;
                 else if (a == "--window-height")
                     ok = parseCount(s.c_str(), 4320, opt.windowHeight) && opt.windowHeight >= 360;
                 else
@@ -286,6 +292,10 @@ namespace
             {
                 opt.prepare = true; // RecompLauncher's build step: the game code (player build), then the asked extras
             }
+            else if (a == "--find-disc")
+            {
+                opt.findDisc = true;
+            }
             else if (a == "--build-game-code")
             {
                 opt.buildGameCode = true;
@@ -303,7 +313,7 @@ namespace
                     return false;
                 }
                 if (a == "--iso")
-                    opt.iso = wide.path(i, v);
+                    opt.iso = wide.path(i, v), opt.isoGiven = true;
                 else if (a == "--elf")
                     opt.elf = wide.path(i, v);
                 else if (a == "--shots-dir")
@@ -411,7 +421,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-8] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--build-game-code] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--check-updates on|off|--no-update-check] [--ee-loop-cycles N] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-8] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--build-game-code] [--find-disc] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--check-updates on|off|--no-update-check] [--ee-loop-cycles N] [--ui-scale 100-200] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -504,18 +514,123 @@ int main(int argc, char *argv[])
     if (!kessen2::cpuSupported())
         return 26;
     Options opt;
+    // Until the start is past the disc, everything printed is kept in `early`: a failed start must not rotate the play logs
+    // (only three are kept), and the text is replayed into the log, or to the console, once the start has gone on. A failure
+    // before that point lands in logs\start-error.txt (not rotated) and, in player mode, in a message box.
+    std::ostringstream early;
+    std::streambuf *const realOut = std::cout.rdbuf(), *const realErr = std::cerr.rdbuf();
+    std::cout.rdbuf(early.rdbuf());
+    std::cerr.rdbuf(early.rdbuf());
+    const auto u8 = [](const std::filesystem::path &p)
+    {
+        const auto t = p.u8string();
+        return std::string(t.begin(), t.end());
+    };
+    const auto flushEarly = [&]
+    {
+        std::cout.rdbuf(realOut);
+        std::cerr.rdbuf(realErr);
+        std::cout << early.str();
+        std::cout.flush();
+        early.str("");
+    };
+    const auto startFailed = [&](const std::string &why, bool box)
+    {
+        std::cout.rdbuf(realOut);
+        std::cerr.rdbuf(realErr);
+        std::cerr << early.str() << "[kessen2] " << why << std::endl;
+        std::error_code e2;
+        std::filesystem::create_directories(kessen2::exeDir() / "logs", e2);
+        if (std::ofstream f(kessen2::exeDir() / "logs" / "start-error.txt", std::ios::trunc); f)
+            f << early.str() << why << "\n";
+        if (box)
+            kessen2::showMessage("Kessen II PC could not start:\n\n" + why, true);
+        return 2;
+    };
     if (!parseArgs(argc, argv, opt))
     {
-        return 2;
+        std::string text = early.str();
+        early.str("");
+        // A dialog unless the invocation looks like a helper or test run (those answer on stdout and in their exit code).
+        bool looksHelper = false;
+        for (int i = 1; i < argc; ++i)
+            for (const char *h : {"--build-game-code", "--prepare", "--get-ai-hud", "--make-hd-textures", "--make-ai-movies",
+                                  "--check-japanese-voice", "--find-disc", "--seconds", "--replay", "--selftest", "--input"})
+                looksHelper = looksHelper || std::strcmp(argv[i], h) == 0;
+        return startFailed(text.empty() ? "the command line is not valid" : text, !looksHelper);
     }
     std::error_code ec;
+    const bool helperMode = opt.buildGameCode || opt.prepare || opt.getAiHud || opt.makeHdTextures || opt.makeAiMovies ||
+                            opt.checkJapaneseVoice;
+    const bool testRun = opt.seconds > 0 || opt.replay || opt.selfTest || kessen2::hasInputScript();
+    const bool playerMode = !helperMode && !testRun && !opt.findDisc;
+    // Where is the disc? Player mode and --find-disc only (helper modes and test runs keep what they did): --iso as given
+    // (checked), else the remembered path, beside the program, its game folder, the working folder's game/, and last a
+    // file picker, whose choice is checked and remembered at once.
+    if (playerMode || opt.findDisc)
+    {
+        std::string why;
+        if (opt.isoGiven)
+        {
+            if (!kessen2::checkUsDisc(opt.iso, why))
+                return startFailed("The disc image " + u8(opt.iso) + " cannot be used: " + why + ".", playerMode);
+        }
+        else
+        {
+            std::filesystem::path found;
+            std::string how, message;
+            std::vector<std::string> notes;
+            const bool ok = kessen2::findDisc(kessen2::readRememberedIso(), found, how, notes);
+            for (const std::string &n : notes)
+                std::cout << "[kessen2] " << n << std::endl;
+            if (ok)
+            {
+                opt.iso = found;
+                std::cout << "[kessen2] disc image (" << how << "): " << u8(found) << std::endl;
+            }
+            else if (kessen2::askForDisc(found, message))
+            {
+                opt.iso = found;
+                kessen2::Settings s = kessen2::loadSettings();
+                s.iso = u8(std::filesystem::absolute(found, ec));
+                const bool saved = kessen2::saveSettings(s);
+                std::cout << "[kessen2] disc image (chosen" << (saved ? ", remembered" : ", NOT remembered: kessen2.ini cannot be written")
+                          << "): " << u8(found) << std::endl;
+            }
+            else
+                return startFailed(message + (playerMode ? " Start it again and choose your disc image, or start it with --iso <disc.iso>, "
+                                                           "or put your US disc image (.iso) beside kessen2.exe."
+                                                         : ""),
+                                   playerMode);
+        }
+        if (opt.findDisc)
+        {
+            flushEarly();
+            std::cout << "disc " << u8(opt.iso) << std::endl;
+            return 0;
+        }
+    }
+    // Past the disc: from here on the log (player mode, started from a console or by double-click) gets everything.
+    if (playerMode && kessen2::winStdoutIsConsole())
+    {
+        std::cout.rdbuf(realOut);
+        std::cerr.rdbuf(realErr);
+        kessen2::winRedirectLog(kessen2::exeDir() / "logs" / "kessen2.log");
+        std::cout << early.str();
+        std::cout.flush();
+        early.str("");
+        std::error_code e2;
+        std::filesystem::remove(kessen2::exeDir() / "logs" / "start-error.txt", e2); // a stale reason would mislead
+    }
+    else
+        flushEarly();
     if (opt.buildGameCode || opt.prepare)
     {
 #if defined(K2_PLAYER_BUILD) && K2_PLAYER_BUILD
         // The game code first (docs/first-start-build.md step 3): "progress 1 Already built" when it is current.
         if (!std::filesystem::is_regular_file(opt.iso, ec))
         {
-            std::cout << "The disc image was not found: " << opt.iso.string() << std::endl;
+            std::cout << "The disc image was not found: " << u8(opt.iso) << std::endl;
             return kessen2::kBuildWrongDisc;
         }
         const int buildRc = kessen2::buildGameCodeConsole(opt.iso);
@@ -540,7 +655,7 @@ int main(int argc, char *argv[])
     {
         if (!std::filesystem::is_regular_file(opt.iso, ec))
         {
-            std::cout << "The disc image was not found: " << opt.iso.string() << std::endl;
+            std::cout << "The disc image was not found: " << u8(opt.iso) << std::endl;
             return 2;
         }
         const int texturesRc = kessen2::hdTexturesMake(opt.iso);
@@ -558,7 +673,7 @@ int main(int argc, char *argv[])
     {
         if (!std::filesystem::is_regular_file(opt.iso, ec))
         {
-            std::cout << "The disc image was not found: " << opt.iso.string() << std::endl;
+            std::cout << "The disc image was not found: " << u8(opt.iso) << std::endl;
             return 2;
         }
         const int moviesRc = kessen2::aiMoviesMake(opt.iso);
@@ -603,8 +718,21 @@ int main(int argc, char *argv[])
     }
     if (!std::filesystem::is_regular_file(opt.iso, ec) || !std::filesystem::is_regular_file(opt.elf, ec))
     {
-        std::cerr << "[kessen2] need the disc image (" << opt.iso.string() << ") and the boot ELF ("
-                  << opt.elf.string() << ")\n";
+        std::cerr << "[kessen2] need the disc image (" << u8(opt.iso) << ") and the boot ELF ("
+                  << u8(opt.elf) << ")\n";
+        if (playerMode) // the play log was already rotated by now: keep the reason where the next start finds it too
+        {
+            std::error_code e3;
+            std::filesystem::create_directories(kessen2::exeDir() / "logs", e3);
+            if (std::ofstream f(kessen2::exeDir() / "logs" / "start-error.txt", std::ios::trunc); f)
+                f << "need the disc image (" << u8(opt.iso) << ") and the boot program (" << u8(opt.elf)
+                  << "); the reason is in kessen2.log\n";
+        }
+        if (playerMode)
+            kessen2::showMessage("Kessen II PC could not start: the disc image or its boot program was not found (" +
+                                     u8(opt.iso) + ").\n\nStart it with --iso <disc.iso>, or put your US disc image "
+                                     "(.iso) beside kessen2.exe.",
+                                 true);
         return 2;
     }
 
@@ -621,16 +749,15 @@ int main(int argc, char *argv[])
 
     // Player mode: a normal start, not a test run. Settings from kessen2.ini, the launcher, a log file, the main
     // build's engines (PCSX2 hardware GS, VU1 on its worker thread). Test runs keep the old defaults.
-    const bool testRun = opt.seconds > 0 || opt.replay || opt.selfTest || kessen2::hasInputScript();
     if (!testRun)
     {
-        if (kessen2::winStdoutIsConsole())
-            kessen2::winRedirectLog(kessen2::exeDir() / "logs" / "kessen2.log");
         kessen2::Settings s = kessen2::loadSettings();
         kessen2::logSystemInfo();
         kessen2::updaterCleanup();
         if (!opt.checkUpdates.empty())
             s.checkUpdates = opt.checkUpdates == "on";
+        if (opt.uiScale >= 100)
+            kessen2::setLauncherUiScaleOverride(opt.uiScale); // this run only; never saved by itself
         if (kessen2::updaterCheckAndApply(s.checkUpdates)) // started the new version: this one ends
             return 0;
         if (opt.launcher == 1 || (opt.launcher == -1 && s.launcher))
@@ -870,7 +997,7 @@ int main(int argc, char *argv[])
         kessen2::installVu1(runtime);
         kessen2::installGs(runtime, opt.gs);
         runtime.eeScheduler().setHostTimeCatchUp(opt.hostCatchUp);
-        std::cout << "[kessen2] elf=" << paths.elfPath.string() << " iso=" << paths.cdImage.string() << std::endl;
+        std::cout << "[kessen2] elf=" << u8(paths.elfPath) << " iso=" << u8(paths.cdImage) << std::endl; // UTF-8: a path outside the ANSI code page must not throw
 
         if (opt.seconds > 0)
         {

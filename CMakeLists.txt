@@ -63,7 +63,7 @@ add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cp
     app/hle_audit.cpp app/vu0_ps2.cpp app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
     app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/fig_engine2.cpp app/flip_counter.cpp app/timeline_log.cpp
     app/ee_sampler.cpp app/settings.cpp app/player.cpp app/launcher.cpp app/win_platform.cpp app/frame_stats.cpp app/early_env.cpp
-    app/game_code.cpp app/ai_hud.cpp app/hd_textures.cpp app/hd_textures_disc.cpp app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp app/updater.cpp app/sysinfo.cpp app/boot_elf.cpp app/first_start_build.cpp app/cpu_check.cpp ${K2_RC})
+    app/game_code.cpp app/ai_hud.cpp app/hd_textures.cpp app/hd_textures_disc.cpp app/ai_movies.cpp app/ai_movies_play.cpp app/wide2d.cpp app/jp_voice.cpp app/updater.cpp app/sysinfo.cpp app/boot_elf.cpp app/disc_finder.cpp app/portable_fetch.cpp app/first_start_build.cpp app/cpu_check.cpp ${K2_RC})
 set_source_files_properties(app/updater.cpp app/main.cpp app/first_start_build.cpp PROPERTIES COMPILE_DEFINITIONS "K2_VERSION=\"${PROJECT_VERSION}\"")
 # K2_CLANG_GAME_DIR: use game-code libraries prebuilt with clang (tools/build_game_clang.py; docs/first-start-build.md
 # step 1) instead of compiling generated code with MSVC. Everything else is built as usual.

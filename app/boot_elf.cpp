@@ -202,4 +202,34 @@ namespace kessen2
             return error = "could not write the extraction marker", false;
         return true;
     }
+
+    bool checkUsDisc(const fs::path &iso, std::string &why)
+    {
+        std::error_code ec;
+        if (!fs::is_regular_file(iso, ec))
+            return why = "the file does not exist", false;
+        std::ifstream f(iso, std::ios::binary);
+        if (!f)
+            return why = "the file could not be opened", false;
+        uint8_t pvd[kSector];
+        f.seekg(16 * kSector);
+        if (!f.read(reinterpret_cast<char *>(pvd), sizeof pvd) || std::memcmp(pvd + 1, "CD001", 5) != 0)
+            return why = "it is not a disc image in .iso form (ISO 9660)", false;
+        f.seekg(0, std::ios::end);
+        const uint64_t imageSize = uint64_t(f.tellg());
+        std::vector<Entry> root;
+        if (!readDir(f, imageSize, le32(pvd + 156 + 2), le32(pvd + 156 + 10), root))
+            return why = "the disc's directory cannot be read", false;
+        for (const Entry &e : root)
+            if (!e.dir && _stricmp(e.name.c_str(), "SLUS_202.75") == 0)
+            {
+                std::vector<uint8_t> data;
+                if (!readFile(f, e, data))
+                    return why = "the boot program SLUS_202.75 cannot be read", false;
+                if (sha256(data) != kKnownSha256)
+                    return why = "its boot program differs from the US release's (another release or a changed copy)", false;
+                return true;
+            }
+        return why = "it is not the US release of Kessen II (SLUS_202.75 is missing)", false;
+    }
 }
