@@ -2619,3 +2619,10 @@ sheet 31 ms at first, 5 to 11 ms after drawing its words in parallel (same pixel
 - Faces (the user, same day): `realesrgan-x4plus` redrew eyes. These pictures take `realesr-animevideov3` and are
   then matched to the original (back-projection: the 4x picture shrunk back differs by under 1 of 255). Compared on
   seven faces (`work/look/others.py`). Open: the user's look in game.
+
+## Save import (GitHub issue 3, built 2026-12-13, unreleased)
+
+- `app/card_import.{h,cpp}`: `kessen2 --import-card FILE [--overwrite]` and the launcher row "Import Save". Reads a raw PCSX2/PS2 card image (512- or 528-byte pages, spare bytes skipped, not verified) or a flat PSU into `game\disc\mc0\BASLUS-20275DATA` (US only, one save directory per import). Stages first, refuses an existing save without `--overwrite`, takes a verified backup (`backups\import-mc0-*`), keeps the old save until the new one is in place.
+- Found by testing against mymcplus: a subdirectory's own "." entry holds 0 as count; the count comes from the parent's entry.
+- Tests: `tools/test-card-import.cpp` (build with `work\cardtestuild.bat` style: cl /std:c++20 tools	est-card-import.cpp app\card_import.cpp; `selftest <scratch parent>`, 95 checks) and `python tools/test-card-import.py` (card and PSU made by mymcplus from a local save; 10 checks). Codex reviewed five rounds; accepted, not fixed: ECC bytes not verified, non-Windows branches not hardened, a crash between creating `.import-old` and its marker leaves a folder the next import asks the user to move away.
+- NOT yet done: the in-game proof (user launches the game, loads the imported save, saves again, restarts, loads it again) and a release. The reporter's own card has not been seen; the format risk is a real PS2 dump with an ECC layout or a card from another tool.

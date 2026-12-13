@@ -19,6 +19,11 @@ namespace kessen2
     // again after a wrong one (3 tries). False when the player cancels or runs out of tries; `message` says why.
     bool askForDisc(std::filesystem::path &chosen, std::string &message);
 
+    // The launcher's "Import Save": a file dialog for a PS2 memory card image or a PSU save. False when cancelled.
+    bool pickSaveFile(std::filesystem::path &chosen);
+    // A Yes/No message box ("Kessen II PC"); false (No) when message boxes are off (K2_NO_MESSAGE_BOX).
+    bool askYesNo(const std::string &text);
+
     // A message box ("Kessen II PC"); does nothing when K2_NO_MESSAGE_BOX is set (unattended runs).
     void showMessage(const std::string &text, bool error);
 }

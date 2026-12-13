@@ -40,6 +40,7 @@
 #include "launcher.h"
 #include "updater.h"
 #include "boot_elf.h"
+#include "card_import.h"
 #include "disc_finder.h"
 #include "first_start_build.h"
 #include <fstream>
@@ -113,6 +114,8 @@ namespace
         bool makeHdTextures = false;                        // --make-hd-textures: the HD texture step, then exit
         bool makeAiMovies = false, prepare = false;         // --make-ai-movies: the AI movie step, then exit
         bool getAiHud = false;                              // --get-ai-hud: the battle HUD's upscaler, then exit
+        std::filesystem::path importCard;                   // --import-card FILE: a PCSX2 card image or PSU into mc0, then exit
+        bool overwriteSave = false;                         // --overwrite: with --import-card, replace a save already there
         bool findDisc = false;                              // --find-disc: find (or pick) and remember the disc, print it, exit
         bool buildGameCode = false;                         // --build-game-code: build game\code from the disc, then exit
         int windowHeight = 0, internalRes = 0, resWidth = -1, resHeight = -1; // -1: not given; 0: desktop
@@ -292,6 +295,20 @@ namespace
             {
                 opt.prepare = true; // RecompLauncher's build step: the game code (player build), then the asked extras
             }
+            else if (a == "--import-card")
+            {
+                const char *v = next();
+                if (!v)
+                {
+                    std::cerr << "[kessen2] missing value for --import-card\n";
+                    return false;
+                }
+                opt.importCard = wide.path(i, v);
+            }
+            else if (a == "--overwrite")
+            {
+                opt.overwriteSave = true;
+            }
             else if (a == "--find-disc")
             {
                 opt.findDisc = true;
@@ -421,7 +438,7 @@ namespace
             else
             {
                 std::cerr << "[kessen2] unknown argument " << a
-                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-8] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--build-game-code] [--find-disc] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--check-updates on|off|--no-update-check] [--ee-loop-cycles N] [--ui-scale 100-200] [--shots-dir <folder> [--shot-every N]]\n";
+                          << "\nusage: kessen2 [--iso <disc.iso>] [--elf <SLUS_202.75>] [--seconds N] [--no-idle-skip] [--no-host-catchup] [--probe LIST] [--vu1 microvu|pcsx2interp|interp] [--gs cpu|pcsx2] [--spu2 toolkit|pcsx2] [--aspect auto|4:3|16:10|16:9|21:9|32:9] [--launcher|--no-launcher] [--display borderless|fullscreen|windowed] [--resolution desktop|WxH] [--internal-res 1-8] [--movies 4:3|zoom] [--ai-movies on|off] [--make-ai-movies] [--hd-textures on|off] [--make-hd-textures] [--prepare] [--build-game-code] [--find-disc] [--import-card <card.ps2|save.psu> [--overwrite]] [--voice english|japanese] [--japanese-iso <disc.iso>] [--check-japanese-voice] [--fps-counter on|off] [--rumble on|off] [--card-backup on|off] [--present-new-only on|off] [--sharpening on|off] [--fine-depth on|off] [--far-soldiers on|off] [--smooth-60 on|off] [--check-updates on|off|--no-update-check] [--ee-loop-cycles N] [--ui-scale 100-200] [--shots-dir <folder> [--shot-every N]]\n";
                 return false;
             }
         }
@@ -555,15 +572,35 @@ int main(int argc, char *argv[])
         bool looksHelper = false;
         for (int i = 1; i < argc; ++i)
             for (const char *h : {"--build-game-code", "--prepare", "--get-ai-hud", "--make-hd-textures", "--make-ai-movies",
-                                  "--check-japanese-voice", "--find-disc", "--seconds", "--replay", "--selftest", "--input"})
+                                  "--check-japanese-voice", "--find-disc", "--import-card", "--seconds", "--replay", "--selftest", "--input"})
                 looksHelper = looksHelper || std::strcmp(argv[i], h) == 0;
         return startFailed(text.empty() ? "the command line is not valid" : text, !looksHelper);
     }
     std::error_code ec;
     const bool helperMode = opt.buildGameCode || opt.prepare || opt.getAiHud || opt.makeHdTextures || opt.makeAiMovies ||
-                            opt.checkJapaneseVoice;
+                            opt.checkJapaneseVoice || !opt.importCard.empty();
     const bool testRun = opt.seconds > 0 || opt.replay || opt.selfTest || kessen2::hasInputScript();
     const bool playerMode = !helperMode && !testRun && !opt.findDisc;
+    if (!opt.importCard.empty())
+    {
+        // Needs no disc: the card folder next to the exe, a verified backup under backups\ before any overwrite.
+        flushEarly();
+        kessen2::ImportOptions io;
+        io.overwrite = opt.overwriteSave;
+        io.backupRoot = kessen2::exeDir() / "backups";
+        std::string message, error;
+        // The card folder is mc0 beside the boot ELF, as the runtime and the start-up backup have it (game\disc\mc0).
+        const std::filesystem::path cardDir =
+            (std::filesystem::is_regular_file(opt.elf, ec) ? std::filesystem::absolute(opt.elf).parent_path()
+                                                           : kessen2::exeDir() / "game" / "disc") / "mc0";
+        if (kessen2::importCard(opt.importCard, cardDir, io, message, error))
+        {
+            std::cout << message << std::endl;
+            return 0;
+        }
+        std::cout << "Import failed: " << error << std::endl;
+        return 1;
+    }
     // Where is the disc? Player mode and --find-disc only (helper modes and test runs keep what they did): --iso as given
     // (checked), else the remembered path, beside the program, its game folder, the working folder's game/, and last a
     // file picker, whose choice is checked and remembered at once.
@@ -762,6 +799,7 @@ int main(int argc, char *argv[])
             return 0;
         if (opt.launcher == 1 || (opt.launcher == -1 && s.launcher))
         {
+            kessen2::setLauncherCardFolder(std::filesystem::absolute(opt.elf).parent_path() / "mc0");
             if (!kessen2::runLauncher(s))
             {
                 std::cout << "[kessen2] launcher: quit" << std::endl;

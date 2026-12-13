@@ -163,3 +163,6 @@ project's shaders. On Windows the same file is used instead of the system's.
 - The inflate routine follows **puff.c** by Mark Adler (zlib distribution, `contrib/puff`, zlib license; the algorithm is
   public knowledge): rewritten in our own code, with the same structure of canonical Huffman decoding. Downloads use
   Windows' own WinHTTP; nothing else is bundled.
+
+## Save import (app/card_import.cpp)
+Reads PS2 memory card images and PSU exports (GitHub issue 3). The file layouts were written from the descriptions in Ross Ridge's mymc (public domain, https://github.com/ps2dev/mymc) and PCSX2's PS2-MemoryCardFileSystem notes; no code was taken. The tests cross-check against cards and exports made by mymcplus. Requested by the issue's reporter; design reviewed by Codex (five rounds).

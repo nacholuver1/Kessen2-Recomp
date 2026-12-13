@@ -43,6 +43,18 @@ executable, no assets, no generated game code.
 Everything stays in the program's folder (portable). Settings and logs are written there; send the log
 file when you report a problem.
 
+## Bringing a PS2 or PCSX2 save over
+The port keeps its memory card as plain folders (`game\disc\mc0\BASLUS-20275DATA`), so a card image cannot just be
+copied in. Use the launcher's **Import Save** row, or `kessen2.exe --import-card <file>`, with:
+- a PCSX2 memory card (`.ps2`, `.mc2`, `.mcd`; 8 MB, with or without error-correction bytes), or a card dumped from a
+  real PS2 in the same format; or
+- a PSU export of the save (uLaunchELF, mymc). `.max`, `.cbs` and `.xps` files: convert to PSU first.
+
+Only the **US** release's save (`BASLUS-20275...`) is read; a Japanese or European save is refused and the message
+lists what the file holds. Close the game first. If your card already holds a save, nothing changes unless you confirm
+(or add `--overwrite`); a verified copy of the memory card goes to `backups\` first. Credit for the format knowledge:
+Ross Ridge's mymc (public domain) and PCSX2's card-format notes.
+
 ## Steam Deck and Linux (untested, experimental)
 There is no native Linux build. The Windows zip may run on a Steam Deck through Proton, but **nobody has tried it yet**:
 we have no Deck, so we cannot say it starts, how long the first-start build takes under Proton, or how fast it runs.

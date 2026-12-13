@@ -8,6 +8,8 @@
 #include "launcher.h"
 #include "ai_hud.h"
 #include "ai_movies.h"
+#include "card_import.h"
+#include "disc_finder.h"
 #include "hd_textures.h"
 
 #include "settings.h"
@@ -173,8 +175,12 @@ namespace kessen2
 
         // ---- rows ----
         enum Page { kMain, kKeys, kPad, kGfx, kMouse };
+        // The memory card folder the game will open, set by main (mc0 beside the boot ELF).
+        std::filesystem::path g_cardFolder;
+        std::filesystem::path cardFolder() { return g_cardFolder.empty() ? exeDir() / "game" / "disc" / "mc0" : g_cardFolder; }
+
         enum MainRow { kStart, kAspect, kWide2d, kDisplay, kResolution, kGraphics, kMovies, kAiMovies, kHdTextures, kVoice, kFps, kSmooth60, kVsync, kFrameGen, kDiag, kVolume, kSoundEngine, kKeyboard, kController, kMouseRow,
-                       kButtonIcons, kMenuFont, kBattleHud, kRumble, kCardBackup, kLauncherRow, kUiScale, kLogs, kShots, kReset, kQuit, kMainRows };
+                       kButtonIcons, kMenuFont, kBattleHud, kRumble, kCardBackup, kImportSave, kLauncherRow, kUiScale, kLogs, kShots, kReset, kQuit, kMainRows };
         enum GfxRow { gUpscale, gRenderer, gAntiAliasing, gFilter, gAniso, gEdgeAA, gSharpen, gFineDepth, gFarSoldiers, gBack, kGfxRows };
 
         // The mouse page: three settings, one row per mouse button or wheel direction, Back.
@@ -364,6 +370,7 @@ namespace kessen2
             case kBattleHud: return "Battle HUD";
             case kRumble: return "Rumble";
             case kCardBackup: return "Memory Card Backup";
+            case kImportSave: return "Import Save";
             case kLauncherRow: return "Show Launcher at Start";
             case kUiScale: return "Launcher Text Size";
             case kLogs: return "Open Logs Folder";
@@ -423,7 +430,7 @@ namespace kessen2
             case kCardBackup: return s.cardBackup ? "On" : "Off";
             case kLauncherRow: return s.launcher ? "On" : "Off";
             case kUiScale: return std::to_string(s.uiScale) + "%";
-            case kKeyboard: case kController: case kGraphics: return ">";
+            case kKeyboard: case kController: case kGraphics: case kImportSave: return ">";
             case kMouseRow: return ">";
             default: return "";
             }
@@ -488,6 +495,7 @@ namespace kessen2
                 }
                 return "Redrawn names and numbers; the frames are upscaled by AI on this PC.";
             case kCardBackup: return "Copies the memory card to the backups folder at each start; the newest five are kept.";
+            case kImportSave: return "Brings your save over from a PS2 memory card image (PCSX2 .ps2) or a PSU file. US release only.";
             case kLauncherRow: return "Off: the game starts at once. Start with --launcher to see this screen again.";
             case kUiScale: return "Bigger text for small or far screens; the list then scrolls. Only this screen changes.";
             case kLogs: return "The game's log files, for bug reports.";
@@ -606,6 +614,25 @@ namespace kessen2
             case kKeyboard: if (enter || dir > 0) { st.page = kKeys; st.sel = 0; } return 0;
             case kController: if (enter || dir > 0) { st.page = kPad; st.sel = 0; } return 0;
             case kMouseRow: if (enter || dir > 0) { st.page = kMouse; st.sel = 0; } return 0;
+            case kImportSave:
+                if (enter)
+                {
+                    std::filesystem::path f;
+                    if (!pickSaveFile(f))
+                        return 0;
+                    ImportOptions io;
+                    io.backupRoot = exeDir() / "backups";
+                    std::string msg, err;
+                    if (!importCard(f, cardFolder(), io, msg, err) && err.rfind(kImportExists, 0) == 0 &&
+                        askYesNo("Your memory card already holds this save. Replace it with the one from the file?\n\nThe memory card is backed up to the backups folder first."))
+                    {
+                        io.overwrite = true;
+                        err.clear();
+                        importCard(f, cardFolder(), io, msg, err);
+                    }
+                    showMessage(err.empty() ? msg : "The save was not imported: " + err, !err.empty());
+                }
+                return 0;
             case kLogs: if (enter) winOpenFolder(exeDir() / "logs"); return 0;
             case kShots: if (enter) winOpenFolder(exeDir() / "Screenshots"); return 0;
             case kReset:
@@ -666,6 +693,7 @@ namespace kessen2
     }
 
     void setLauncherUiScaleOverride(int percent) { g_uiScaleOverride = percent; }
+    void setLauncherCardFolder(const std::filesystem::path &mc0) { g_cardFolder = mc0; }
 
     bool runLauncher(Settings &s)
     {

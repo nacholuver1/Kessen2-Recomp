@@ -84,6 +84,29 @@ namespace kessen2
         }
     }
 
+    bool pickSaveFile(fs::path &chosen)
+    {
+        std::vector<wchar_t> buf(32768, L'\0');
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof ofn;
+        ofn.lpstrFilter = L"PS2 memory card or save (*.ps2;*.mc2;*.mcd;*.bin;*.psu)\0*.ps2;*.mc2;*.mcd;*.bin;*.psu\0All files (*.*)\0*.*\0\0";
+        ofn.lpstrFile = buf.data();
+        ofn.nMaxFile = DWORD(buf.size());
+        ofn.lpstrTitle = L"Choose a PS2 memory card image (PCSX2 .ps2) or a PSU save";
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER | OFN_HIDEREADONLY;
+        if (!GetOpenFileNameW(&ofn))
+            return false;
+        chosen = fs::path(std::wstring(buf.data()));
+        return true;
+    }
+
+    bool askYesNo(const std::string &text)
+    {
+        if (GetEnvironmentVariableW(L"K2_NO_MESSAGE_BOX", nullptr, 0))
+            return false;
+        return MessageBoxW(nullptr, widen(text).c_str(), L"Kessen II PC", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+    }
+
     void showMessage(const std::string &text, bool error)
     {
         if (GetEnvironmentVariableW(L"K2_NO_MESSAGE_BOX", nullptr, 0))
