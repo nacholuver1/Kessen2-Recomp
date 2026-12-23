@@ -3327,7 +3327,13 @@ on this disk).
   test (`truth` renders exist in `battle/w*/r_truth`, not scored), real-time cost.
 
 **Data (`work/interp/battle/`, about 100 GB):** `battle.trace` 54 GB, `w*/trim.trace` 41 GB together (rebuildable with
-`orig.sh`). Keep until the user has judged; then ask before deleting. Videos: `videos/w{1..4}-order-{60fps,slow}.mp4`
+`orig.sh`). **Deleted 2026-12-23** with the user's approval: every `.trace` file under `work/interp/` and
+`work/stage4/` (51 files, 236.6 GB; list in `work/deleted-traces-2026-12-23.txt`), so trace paths named anywhere in
+this document no longer exist and `orig.sh` has no input. Scripts, notes and videos were kept. The same day, also
+approved: the `.png` screenshots and rendered frames under `work/{interp,stage4,stage5,seams,icons,shots,bloom,fireboxes}`
+(25,324 files, 50.5 GB; list in `work/deleted-pictures-2026-12-23.txt`; texture dumps and replacement textures kept), so
+picture paths named in the docs for those folders are gone too, and replay scripts that compared against a reference
+screenshot there need a fresh one. Videos: `videos/w{1..4}-order-{60fps,slow}.mp4`
 (panels: original, blend all, `agree`, block order).
 
 **Next:** (1) diagnose the distant flicker (clips 1-6) before changing rules; (2) move block order into `blend.py` with
