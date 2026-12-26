@@ -13,6 +13,18 @@ body:
       description: Shown in the launcher or the first line of the log.
     validations:
       required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Windows 10
+        - Steam Deck (Proton)
+        - Linux (Proton / Wine)
+        - Other
+    validations:
+      required: true
   - type: textarea
     id: what
     attributes:

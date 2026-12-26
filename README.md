@@ -29,7 +29,7 @@ executable, no assets, no generated game code.
 - Keyboard and mouse as a controller.
 - Input record and replay for testing.
 
-## Using it (the Windows zip, once released)
+## Using it (the Windows zip)
 1. Dump your own US Kessen II disc (SLUS-20275) to an `.iso`.
 2. Start `kessen2.exe` (or use [RecompLauncher](https://recomplauncher.com), which reads
    `recomplauncher.json`) and choose the `.iso`. Windows 10/11 64-bit, a CPU with AVX2 (any since about 2015).
@@ -91,7 +91,7 @@ that draws in-between pictures without speeding up the game logic. The full list
 fast and smooth, is in [docs/improvements.md](docs/improvements.md).
 
 ## Known issues
-See `docs/release-notes-1.0.0.md` (draft) for the current list.
+Each release lists them in its notes on the [Releases](../../releases) page.
 
 ## Building
 Needs Visual Studio 2022, CMake and the PS2Recomp toolchain. `sh tools/run-pipeline.sh` goes from the disc
