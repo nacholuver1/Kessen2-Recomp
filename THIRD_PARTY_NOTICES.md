@@ -96,7 +96,9 @@ header change are not taken).
 ## FFmpeg (movie decoding, sharper-movies step)
 The runtime's LGPL FFmpeg build (System233/ffmpeg-msvc-prebuilt n7.1-241205, `lgpl-amd64-shared`) ships as DLLs, and
 its `ffmpeg.exe` sits next to `kessen2.exe` for the opt-in sharper-movies step (`--make-ai-movies`), run as a separate
-program. LGPL-2.1-or-later; source at https://ffmpeg.org.
+program. LGPL-2.1-or-later: the licence text is in `licenses/FFmpeg-LGPL-2.1.txt`. The build reports version `b08d796`
+(FFmpeg n7.1); source at https://github.com/FFmpeg/FFmpeg/tree/b08d7969c550a804a59511c7b83f2dd8cc0499b8, build scripts at
+https://github.com/System233/ffmpeg-msvc-prebuilt/tree/n7.1-241205.
 
 The step itself follows our own Crimson Skies PC (`src/common/ai_movies.cpp`).
 
@@ -111,6 +113,29 @@ Not shipped: downloaded on the player's PC when asked (the launcher's Battle HUD
 SHA-256: `realesrgan-ncnn-vulkan` v0.2.5.0 from https://github.com/xinntao/Real-ESRGAN/releases (program MIT; ncnn
 BSD-3-Clause; the `realesrgan-x4plus-anime` model BSD-3-Clause). The download step follows our own Crimson Skies PC.
 
+## Licence texts in the release (`licenses\`)
+One file per component, named after it, copied unchanged from the sources the build uses (`xxHash.txt` is the notice at
+the head of `xxhash.h`):
+- **In `kessen2.exe`:** raylib and its GLFW, Dear ImGui, rlImGui, and from PCSX2's `3rdparty`: cpuinfo, D3D12 Memory
+  Allocator, fast_float, fmt, LZMA, simpleini, Vulkan headers and VMA, WIL, xxHash. Also the helper libraries bundled
+  with raylib (`raylib-bundled-libraries.txt`) and rlImGui's Font Awesome icons.
+- **In `compiler\ps2_recomp.exe` and `ps2_analyzer.exe`:** ELFIO, fmt, libdwarf (LGPL-2.1), nlohmann/json,
+  rabbitizer, toml11.
+- **DLLs:** FFmpeg (`FFmpeg-LGPL-2.1.txt`) and SDL2.
+- **Built into the FFmpeg DLLs:** FriBidi (LGPL-2.1-or-later; the same licence text, `FFmpeg-LGPL-2.1.txt`), libass,
+  libvpx.
+- **Other DLLs from the FFmpeg package:** zlib 1.3.1 (`zlib1.dll`), Brotli, FreeType, HarfBuzz, libjxl (with Highway and
+  skcms), libwebp, OpenEXR (with libdeflate), Imath.
+- **DLLs from PCSX2's dependency bundle:** zlib 1.3.2 (`z.dll`), zstd, libpng, libjpeg-turbo, DXC, shaderc (with
+  glslang, SPIRV-Tools, SPIRV-Headers).
+- **In `kessen2.exe` from PCSX2's `3rdparty`, also:** xbyak.
+
+The text for DXC is the LICENSE.TXT of the source project's main branch (the shipped `dxcompiler.dll` is Microsoft's
+build 1.9.2609.5), and xbyak's is from its master branch; the others match the version or commit the build scripts name.
+
+Portions of this software are copyright The FreeType Project (https://freetype.org). All rights reserved.
+This software is based in part on the work of the Independent JPEG Group.
+
 ## Corresponding source of a release (GPL-3.0)
 A release zip is built from these exact sources; every one is public:
 - **This project:** https://github.com/nacholuver1/Kessen2-Recomp at the release's tag (`v<version>`); the tag's commit is
@@ -122,7 +147,7 @@ A release zip is built from these exact sources; every one is public:
 - **LLVM** (`compiler\clang.exe`, `lld-link.exe`): the official release `llvmorg-23.1.6`
   (https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.6), source commit
   `5b10d2d74929eae78912771222c9855af97496f4`; fetched by `tools/fetch-llvm.py`.
-- **FFmpeg** (`ffmpeg.exe` and DLLs): System233/ffmpeg-msvc-prebuilt n7.1 (see its section); LGPL source at https://ffmpeg.org.
+- **FFmpeg** (`ffmpeg.exe` and DLLs): System233/ffmpeg-msvc-prebuilt n7.1 (see its section); FFmpeg commit `b08d7969c550a804a59511c7b83f2dd8cc0499b8`.
 
 ## Studied, not copied
 - **PCSX2** (https://github.com/PCSX2/pcsx2, GPL-3.0+): used as the reference for correct behaviour.

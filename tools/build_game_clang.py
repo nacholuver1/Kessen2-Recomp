@@ -17,7 +17,9 @@ import argparse, glob, hashlib, os, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CS = r"D:\Crimson Skies - High Road to Revenge\dist\CrimsonSkiesRecomp-1.11.0-win64\compiler"
+# The pinned official LLVM that the release ships (tools/fetch-llvm.py fills work/llvm).
+LLVM = os.path.join(ROOT, "work", "llvm")
+CS = os.path.join(LLVM, "clang-dir")
 # The MSVC Release defines of k2_generated. The guest header reads none of them; kept so both compilers see the same.
 DEFS = ["-DNDEBUG", "-DWIN32", "-D_WINDOWS", "-DPS2_RUNTIME_LOGS=1", "-DPS2X_ENABLE_IOP_RPC_TRACE=1",
         "-DPLATFORM_DESKTOP", "-DGRAPHICS_API_OPENGL_33"]
@@ -186,7 +188,7 @@ def main():
     ap.add_argument("--march", default="x86-64-v2")
     # Clang's own headers (<immintrin.h> etc.): without them clang falls back to MSVC's intrin.h, which leaves every
     # _mm_* call an unresolved external. Must match the clang version (LLVM 21/19 header sets do not compile).
-    ap.add_argument("--resource-dir", default=os.path.join(ROOT, "work", "s1", "clang-res"))
+    ap.add_argument("--resource-dir", default=os.path.join(LLVM, "clang-res"))
     ap.add_argument("--generated", default=os.path.join(ROOT, "generated"))
     ap.add_argument("--out", default=os.path.join(ROOT, "out", "clang-game"))
     ap.add_argument("--print-digest", action="store_true", help="print the inputs' digest (CMake checks it)")

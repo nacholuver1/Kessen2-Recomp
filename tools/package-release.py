@@ -8,7 +8,7 @@ Ships only: kessen2.exe, the runtime DLLs, ffmpeg.exe (LGPL build, for --make-ai
 compiler/ (what the player's PC needs to build the game code from their disc: our recompiler and analyzer, clang and
 lld-link with LLVM's licence, clang's resource headers, the runtime include tree, the guest sources, the committed
 function rows and the resident overrides, and manifest.txt with every compiler/ file's SHA-256),
-recomplauncher.json, LICENSE, THIRD_PARTY_NOTICES.md, README.md. Never: game code (kessen2_game.dll,
+recomplauncher.json, LICENSE, THIRD_PARTY_NOTICES.md, licenses/ (third-party licence texts), README.md. Never: game code (kessen2_game.dll,
 kessen2_overlays.dll, kessen2_audit.dll, kessen2_ovl_*.dll or any DLL naming a k2Register* function), anything under
 game/, settings, saves, logs, movies, textures, hud/, tools/, dev exes, .lib/.pdb files.
 The version comes from CMakeLists.txt (project VERSION). The zip name is the one the updater looks for.
@@ -87,7 +87,7 @@ for name in ("recomplauncher.json", "LICENSE", "THIRD_PARTY_NOTICES.md"):
 # (the status block and the "Using it" heading), so the repository stays truthful until a zip exists.
 _readme = (root / "README.md").read_text(encoding="utf-8").replace("\r\n", "\n")
 _m = re.search(r"> \*\*Status: (?:source only for now|released).*?\n\n(?=## Features)", _readme, re.S)
-_USING = "## Using it (the Windows zip, once released)\n"
+_USING = "## Using it (the Windows zip)\n"
 if not _m or _USING not in _readme:
     sys.exit("README.md no longer has the source-only status block or the 'Using it' heading this packager rewrites")
 _zip_status = (
@@ -116,6 +116,9 @@ def tree(src, dest, suffixes=None):
         sys.exit(f"nothing in {src}")
     return got
 
+
+# licenses/: the licence texts of what the zip ships.
+files += tree(root / "licenses", "licenses", {".txt"})
 
 # compiler/: the player-side build's inputs (app/first_start_build.cpp reads exactly these paths).
 compiler = [
