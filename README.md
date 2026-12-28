@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/banner.png" alt="Kessen II Recompiled" width="520">
+</p>
+
 # Kessen II PC
 
 <a href="https://github.com/nacholuver1/Kessen2-Recomp/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/nacholuver1/Kessen2-Recomp/total?style=flat-square&label=downloads"></a> <a href="https://github.com/nacholuver1/Kessen2-Recomp/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/nacholuver1/Kessen2-Recomp?style=flat-square&label=release"></a> <img alt="Windows x64" src="https://img.shields.io/badge/Windows_x64-0078D6?style=flat-square"> <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square"></a>
