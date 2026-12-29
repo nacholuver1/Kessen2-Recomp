@@ -1,4 +1,4 @@
-**Kessen II PC 1.0.5.** Source and build instructions: https://github.com/nacholuver1/Kessen2-Recomp (tag `v1.0.5`; the zip was built from commit COMMIT and the PS2Recomp fork commit 1b1f84a).
+**Kessen II PC 1.0.5.** Source and build instructions: https://github.com/nacholuver1/Kessen2-Recomp (tag `v1.0.5`; the zip was built from commit 984620c and the PS2Recomp fork commit 1b1f84a).
 
 Fixes the **launcher acting twice on one click or key press** (issue #5). **Verified on Windows only; Proton is still untested.**
 
@@ -23,7 +23,7 @@ You need your own US Kessen II disc (SLUS-20275) as an `.iso`. This download con
 
 Tested on: **AMD Ryzen 7 5700X (8 cores, 16 threads), NVIDIA GeForce RTX 4070 SUPER, 32 GB RAM, Windows 11**.
 
-SHA256 of the zip: `ZIPHASH`
-VirusTotal: VTLINE
+SHA256 of the zip: `4b96c9abf6e133516ee5a7490bb52c931711dced63668908fc598ed212af0cb1`
+VirusTotal: (2026-12-29) `kessen2.exe` 6ecf2fa1804bdb78c2b3b0bc55e8fba2bfd08449635b6d009442bf25078dc3c7: 0 of 70 (Microsoft: undetected).
 
 Reviewed by Codex; written with the help of Claude (AI assistance).
