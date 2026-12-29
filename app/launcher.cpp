@@ -662,12 +662,23 @@ namespace kessen2
             return st.page == kMain ? kMainRows : st.page == kGfx ? kGfxRows : st.page == kMouse ? kMouseRowCount : st.page == kKeys ? kInCount + 2 : kPadButtonInputs + 2;
         }
 
-        // A key or button pressed this frame for a binding capture; 0 none.
+        // The key pressed this frame for a binding capture; 0 none. The whole queue is read: Escape wins, then
+        // Backspace or Delete, then the first other key.
         int capturedKey()
         {
+            int first = 0;
+            // IsKeyPressed too: raylib drops presses past its 16-slot queue.
+            bool escape = IsKeyPressed(KEY_ESCAPE), clear = IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_DELETE);
             for (int k = GetKeyPressed(); k != 0; k = GetKeyPressed())
-                return k;
-            return 0;
+            {
+                if (k == KEY_ESCAPE)
+                    escape = true;
+                else if (k == KEY_BACKSPACE || k == KEY_DELETE)
+                    clear = true;
+                else if (first == 0)
+                    first = k;
+            }
+            return escape ? KEY_ESCAPE : clear ? KEY_BACKSPACE : first;
         }
 
         int capturedPadButton()
@@ -780,9 +791,12 @@ namespace kessen2
             {
                 const bool keys = st.page == kKeys;
                 int &slot = keys ? s.keys[st.capture] : s.pad[st.capture];
-                if (IsKeyPressed(KEY_ESCAPE) || GetTime() - st.captureStart > 8.0)
+                // The press queue, not IsKeyPressed: a tap that is already released when polled is only in the queue,
+                // and Escape was then saved as the binding (issue 5).
+                const int k = capturedKey();
+                if (k == KEY_ESCAPE || GetTime() - st.captureStart > 8.0)
                     st.capture = -1;
-                else if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_DELETE))
+                else if (k == KEY_BACKSPACE) // Delete too (capturedKey)
                 {
                     slot = 0;
                     st.capture = -1;
@@ -790,7 +804,7 @@ namespace kessen2
                 }
                 else if (keys)
                 {
-                    if (const int k = capturedKey(); k != 0)
+                    if (k != 0)
                     {
                         slot = k;
                         st.capture = -1;
@@ -912,7 +926,10 @@ namespace kessen2
 
             // ---- draw ----
             if (st.page != pageAtStart) // a page change this frame: lay the new page out first, draw next frame
+            {
+                PollInputEvents(); // EndDrawing normally does this; without it the next pass sees the same press again (issue 5)
                 continue;
+            }
             BeginDrawing();
             ClearBackground(kInk);
             backdrop(W, H, float(GetTime()));
