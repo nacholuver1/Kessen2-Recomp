@@ -141,7 +141,7 @@ A release zip is built from these exact sources; every one is public:
 - **This project:** https://github.com/nacholuver1/Kessen2-Recomp at the release's tag (`v<version>`); the tag's commit is
   named in the release notes.
 - **PS2Recomp fork** (recompiler, analyzer, runtime headers, runtime): https://github.com/nacholuver1/PS2Recomp,
-  branch `kessen2-next`, commit `a7e07ff1d93363810099256fd26ebcff0d7755a3` (the submodule pin of this project).
+  branch `kessen2-next`, commit `1b1f84a3738bd47458870e3fa042125d6e8b5747` (the submodule pin of this project).
 - **PCSX2 source used by kzgs, kzvu and kzspu2:** https://github.com/PCSX2/pcsx2 at commit
   `646df006a4688063e56c0826e7ea4b8bb0c112c4`, fetched and trimmed by `tools/fetch-pcsx2.sh`.
 - **LLVM** (`compiler\clang.exe`, `lld-link.exe`): the official release `llvmorg-23.1.6`

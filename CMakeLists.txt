@@ -19,7 +19,7 @@ if(CMAKE_BUILD_TYPE)
     message(FATAL_ERROR "Leave CMAKE_BUILD_TYPE empty (configure with -U CMAKE_BUILD_TYPE): with it set, the runtime is "
                         "built with /fp:fast and computes differently from the tested builds")
 endif()
-project(Kessen2PC VERSION 1.0.3 LANGUAGES C CXX)
+project(Kessen2PC VERSION 1.0.4 LANGUAGES C CXX)
 # /Brepro: reproducible link (no timestamp). The 1.0.1 release exe linked without it drew Microsoft's machine-learning
 # verdict Trojan:Win32/Wacatac.B!ml on VirusTotal (1 of 68); linked with it (and, separately, with /OPT:NOICF) it scanned
 # 0 of 69 (2026-12-12). Global linker flags, outside K2_SYMBOLS (that block is off in the player build).
@@ -56,12 +56,10 @@ if(NOT K2_GENERATED_SOURCES AND NOT K2_PLAYER_BUILD)
 endif()
 
 # Version from one place (project VERSION): the log line, the updater and the exe's VERSIONINFO.
+# No VERSIONINFO resource since 1.0.4: with it the exe drew Microsoft's machine-learning verdict
+# Trojan:Win32/Wacatac.B!ml on VirusTotal (1 of 70); the same build without it scanned 0 of 70 (2026-12-29).
+# The version still reaches the log and the updater through K2_VERSION. app/kessen2.rc.in is kept for a later retry.
 set(K2_RC "")
-if(WIN32)
-    string(REPLACE "." "," K2_VERSION_COMMAS "${PROJECT_VERSION}.0")
-    configure_file("${CMAKE_SOURCE_DIR}/app/kessen2.rc.in" "${CMAKE_BINARY_DIR}/kessen2.rc" @ONLY)
-    set(K2_RC "${CMAKE_BINARY_DIR}/kessen2.rc")
-endif()
 add_executable(kessen2 app/main.cpp app/kessen2_overrides.cpp app/screenshots.cpp app/probes.cpp app/input_script.cpp app/input_record.cpp app/selftest.cpp app/mouse_pad.cpp
     app/hle_audit.cpp app/vu0_ps2.cpp app/overlay_manager.cpp app/vu1_microvu.cpp app/gs_pcsx2.cpp app/spu2_pcsx2.cpp
     app/perf_split.cpp app/fig_interp.cpp app/fig_helper.cpp app/fig_present.cpp app/fig_replay.cpp app/fig_engine2.cpp app/flip_counter.cpp app/timeline_log.cpp
