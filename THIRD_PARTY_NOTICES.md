@@ -191,3 +191,6 @@ project's shaders. On Windows the same file is used instead of the system's.
 
 ## Save import (app/card_import.cpp)
 Reads PS2 memory card images and PSU exports (GitHub issue 3). The file layouts were written from the descriptions in Ross Ridge's mymc (public domain, https://github.com/ps2dev/mymc) and PCSX2's PS2-MemoryCardFileSystem notes; no code was taken. The tests cross-check against cards and exports made by mymcplus. Requested by the issue's reporter; design reviewed by Codex (five rounds).
+
+## Invocation stack reuse (fork `EeScheduler.cpp`)
+Reported by GitHub user dorugeber (issue 4), who also supplied the diagnosis and the recycling patch the fix is based on.
